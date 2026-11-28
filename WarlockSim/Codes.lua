@@ -336,6 +336,7 @@ function WL.encodeBuild(b)
     o.aw = {}
     for k, w in pairs(b.actWhen) do o.aw[k] = condJson(w) end
   end
+  if type(b.gearOf) == 'string' and b.gearOf ~= '' then o.g = b.gearOf end   -- sim v232: whose Pre-BiS gear list (kept for the website)
   return WL.BUILD_CODE_PREFIX .. WL.base64Encode(WL.jsonEncode(o))
 end
 function WL.decodeBuild(code)
@@ -347,6 +348,7 @@ function WL.decodeBuild(code)
   local migrated
   b.talents, migrated = WL.migrateTalents(o.talents)
   if #migrated > 0 then b.migrated = migrated end              -- what a patch changed in this build
+  if type(o.g) == 'string' and o.g ~= '' then b.gearOf = sub(o.g, 1, 40) end   -- sim v232: the build it came from (the website's gear list)
   if type(o.rotation) == 'table' then
     local rot = {}
     for i = 1, #o.rotation do rot[i] = tostring(o.rotation[i]) end

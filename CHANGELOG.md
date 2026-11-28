@@ -3,6 +3,14 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.18.14
+
+- From the website (its v232): Shadow Demo renews Demonic Brand with Searing Pain when the brand has less than 3 s left,
+  and it does not Life Tap for mana in the last 15 s of Bane of Doom, so the explosion lands with your damage bonuses up.
+  Shadow Demo gains about 4 to 7 DPS; the other builds do not change. A character played with the Shadow Demo priority
+  gets the same timing.
+- Build codes keep the website's note of which ready build a copy came from.
+
 ## v0.18.13
 
 - New in the consumables on the Raid setup page (the website's v228):

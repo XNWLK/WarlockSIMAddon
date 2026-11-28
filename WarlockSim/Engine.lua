@@ -754,7 +754,11 @@ local PICK = {
   end,
   searingPainBrand = function(S)
     if (S.build.talents.demonicBrand or 0) == 0 or not S.build.pet then return nil end
-    return (not S.buff('brand') or not ((S.brandCharges or 0) > 0)) and 'searingPain' or nil
+    if not S.buff('brand') or not ((S.brandCharges or 0) > 0) then return 'searingPain' end
+    -- sim v232: also when the brand has less than `sec` s left (build.params.searingPainBrand.sec; default 0 = as before)
+    local p = S.build.params and S.build.params.searingPainBrand
+    local sec = (p and p.sec ~= nil) and p.sec or 0
+    return (S.buffs.brand - S.t < sec) and 'searingPain' or nil
   end,
   soulFireShards = function(S) return (S.ready('soulFire') and (S.buff('decimation') or S.shards > 0)) and 'soulFire' or nil end,
   wrackDots = function(S)
