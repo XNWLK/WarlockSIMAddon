@@ -36,7 +36,7 @@ function CHK.fight(race, i)
   end
   return '{"seed":' .. num(seed) .. ',"duration":' .. num(dur) .. ',"total":' .. num(r.total) .. ',"endMana":' .. num(r.endMana) .. ',"minMana":' .. num(r.minMana)
     .. ',"healthMin":' .. num(r.health.min) .. ',"healthEnd":' .. num(r.health.finish) .. ',"lifeTaps":' .. num(r.lifeTaps) .. ',"threat":' .. num(r.threat)
-    .. ',"idle":' .. num(r.idle) .. ',"clipped":' .. num(r.clipped) .. ',"exDmg":' .. num(r.exDmg) .. ',"pushbacks":' .. num(r.pushbacks) .. ',"petRegen":' .. num(r.petRegen)
+    .. ',"idle":' .. num(r.idle) .. ',"clipped":' .. num(r.clipped) .. ',"exDmg":' .. num(r.exDmg) .. ',"pushbacks":' .. num(r.pushbacks) .. ',"chanEnds":' .. num(r.chanEnds) .. ',"chanDelay":' .. num(r.chanDelay) .. ',"chanPushEnds":' .. num(r.chanPushEnds) .. ',"chanRecasts":' .. num(r.chanRecasts) .. ',"petRegen":' .. num(r.petRegen)
     .. ',"rows":{' .. table.concat(rows, ',') .. '}}'
 end
 function CHK.table(race)

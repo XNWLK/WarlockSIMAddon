@@ -3,6 +3,20 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.18.15
+
+- From the website (its v233, from public combat logs): reaction time around channels.
+  - After a channel (Wrack, Drain Life, Hellfire, Rain of Fire) that runs to its end, the next spell starts 150 ms later,
+    because you cannot queue a spell during a channel.
+  - A channel cut short for a spell higher in the priority is cut 150 ms (and your latency) after the tick, not right on
+    it. A tick that lands in that time still counts.
+  - Wrack DS loses about 16 DPS at the website's default settings; the other ready builds do not change.
+- Two new settings on the Raid setup page under *More fight settings*: *Channel end delay (ms)* (0 = none) and *Reaction
+  before cutting a channel short* (on / off). With 0 and off, channels work as before. Settings saved or codes made
+  before this version get the new defaults.
+- The Wrack filler can cast Wrack again on itself after a tick you choose, if a build code says so. The ready builds do
+  not use it, and the helper bar does not follow it.
+
 ## v0.18.14
 
 - From the website (its v232): Shadow Demo renews Demonic Brand with Searing Pain when the brand has less than 3 s left,

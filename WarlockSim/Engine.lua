@@ -1108,8 +1108,13 @@ function WL.valText(x)
   end
   return type(x) == 'number' and numText(x) or tostring(x)
 end
+-- A Wrack line that casts Wrack again on itself after its tick N (the Wrack filler's number, sim v233) says so.
+function WL.recastText(r)
+  local n = r and tonumber(r.recastTick)
+  return (n and n > 0) and (', cast again on itself after its tick ' .. numText(n)) or ''
+end
 function WL.ruleText(r, build)
-  return (r.name and (r.name .. ': ') or '') .. ((WL.SPELLS[r.spell] or {}).name or tostring(r.spell)) .. (r.when and (' if ' .. WL.condText(r.when, build)) or '')
+  return (r.name and (r.name .. ': ') or '') .. ((WL.SPELLS[r.spell] or {}).name or tostring(r.spell)) .. (r.when and (' if ' .. WL.condText(r.when, build)) or '') .. WL.recastText(r)
 end
 -- Faults in a rule's condition (unknown spell, aura, operator, variable, a number that is not one).
 function WL.condErrors(n, build, where, depth, out)

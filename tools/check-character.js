@@ -46,6 +46,20 @@ for bi = 1, #WL.BUILDS do
     bad[#bad + 1] = 'character build of ' .. b.key .. ': ' .. table.concat(cb.rotation, ',') .. ' / ' .. table.concat(notes, ' ') .. ' / ' .. table.concat(WL.validateBuild(cb), ' ')
   end
 end
+-- the Wrack filler's number (cast again on itself after its tick) goes with the rotation you picked; left out without the Wrack talent
+do
+  local w = WL.copy(WL.BUILD_BY_KEY.wrack_ds)
+  w.params = w.params or {}; w.params.wrack = { tick = 4 }
+  local cb = WL.characterBuild({ talents = w.talents, pet = w.pet, sacrifice = w.sacrifice, oil = w.oil }, w)
+  n = n + 1
+  if not (cb.params and cb.params.wrack and cb.params.wrack.tick == 4) or WL.actionParams(cb, 'wrack').tick ~= 4 then bad[#bad + 1] = 'the tick of the Wrack filler is lost' end
+  local none = WL.characterBuild({ talents = {}, pet = nil, sacrifice = nil, oil = 'none' }, w)
+  n = n + 1
+  if none.params and none.params.wrack then bad[#bad + 1] = 'the Wrack filler has a tick without Wrack in the list' end
+  local plain = WL.characterBuild({ talents = w.talents, pet = w.pet, sacrifice = w.sacrifice, oil = w.oil }, WL.BUILD_BY_KEY.wrack_ds)
+  n = n + 1
+  if WL.actionParams(plain, 'wrack').tick ~= 0 then bad[#bad + 1] = 'the ready build casts Wrack on itself' end
+end
 -- a character without any talents can still be simulated with every template
 for bi = 1, #WL.BUILDS do
   local cb, notes = WL.characterBuild({ talents = {}, pet = nil, sacrifice = 'imp', oil = 'none' }, WL.BUILDS[bi])

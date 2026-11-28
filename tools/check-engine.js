@@ -263,6 +263,42 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['fight.duration', 200]], { builds: ['wrack_ds'] }),
   S('wrack DS cooldowns: custom timeline, every row unplaced', [['options.activesPolicy', 'custom'], ['options.activesTimeline', {}], ['options.activesAmpLeft', 12],
     ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true]], { builds: ['wrack_ds', 'sm_ruin_classic'] }),
+  // sim v233: the reaction time after a channel (fight.channelEndDelayMs), clips after a reaction time (fight.clipReaction),
+  // Wrack cast again on itself after its tick N (params.wrack.tick; recastTick of an own rule)
+  S('channel reaction: both off (the rules before v233)', [['fight.channelEndDelayMs', 0], ['fight.clipReaction', false]],
+    { builds: ['wrack_ds', 'wrack_succubus', 'sm_ruin_classic', 'aff_pact_succ_drain'] }),
+  S('channel reaction: end delay 300', [['fight.channelEndDelayMs', 300]], { builds: ['wrack_ds', 'wrack_succubus', 'sm_ruin_classic', 'aff_pact_succ_drain'], has: ['chanEnds', 'chanDelay', 'clipped'] }),
+  S('channel reaction: end delay 0, clip reaction on', [['fight.channelEndDelayMs', 0]], { builds: ['wrack_ds', 'wrack_succubus'] }),
+  S('channel reaction: end delay 5000', [['fight.channelEndDelayMs', 5000]], { builds: ['wrack_ds'], rotation: r => r.slice(0, -1).concat(['drainLife']) }),
+  S('channel reaction: latency 100, Wrack', [['fight.latencyMs', 100]], { builds: ['wrack_ds', 'wrack_succubus'], has: ['chanEnds', 'clipped'] }),
+  S('channel reaction: latency 100, Drain Life filler', [['fight.latencyMs', 100]], { builds: ['wrack_ds', 'sm_ruin_classic', 'aff_pact_succ_drain'],
+    rotation: r => r.slice(0, -1).concat(['drainLife']), has: ['chanEnds', 'clipped'] }),
+  S('channel reaction: clip reaction off', [['fight.clipReaction', false]], { builds: ['wrack_ds', 'wrack_succubus', 'sm_ruin_classic'], has: ['chanEnds', 'clipped'] }),
+  S('channel reaction: pushback, Wrack', [['fight.hitEvery', 2]], { builds: ['wrack_ds', 'wrack_succubus'], has: ['chanEnds', 'chanPushEnds', 'clipped'] }),
+  S('channel reaction: pushback, Drain Life filler, latency 60', [['fight.hitEvery', 2], ['fight.latencyMs', 60]], { builds: ['wrack_ds', 'sm_ruin_classic', 'aff_pact_succ_drain'],
+    rotation: r => r.slice(0, -1).concat(['drainLife']), has: ['chanEnds', 'chanPushEnds'] }),
+  S('channel reaction: pushback, clip reaction off, end delay 300', [['fight.hitEvery', 2], ['fight.clipReaction', false], ['fight.channelEndDelayMs', 300]],
+    { builds: ['wrack_ds', 'wrack_succubus'], has: ['chanPushEnds'] }),
+  S('channel reaction: Hellfire filler, 3 targets', [['fight.targets', 3]], { builds: ['destro_incin_imp', 'demo_pact_fire'], rotation: r => r.slice(0, -1).concat(['hellfire']), has: ['clipped'] }),
+  S('channel reaction: nothing but Hellfire, 3 targets', [['fight.targets', 3]], { builds: ['destro_incin_imp', 'demo_pact_fire'], rotation: () => ['curseOfElements', 'hellfire'], has: ['chanEnds'] }),
+  S('channel reaction: Rain of Fire filler, 3 targets, pushback', [['fight.targets', 3], ['fight.hitEvery', 2], ['fight.latencyMs', 50]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire'], rotation: r => r.slice(0, -1).concat(['rainOfFire']), has: ['chanEnds'] }),
+  S('channel reaction: Wrack again after tick 5', [], { builds: ['wrack_ds', 'wrack_succubus'], mod: b => { b.params = Object.assign({}, b.params, { wrack: { tick: 5 } }); }, has: ['chanRecasts', 'clipped'] }),
+  S('channel reaction: Wrack again after tick 3, latency 50', [['fight.latencyMs', 50]], { builds: ['wrack_ds', 'wrack_succubus'],
+    mod: b => { b.params = Object.assign({}, b.params, { wrack: { tick: 3 } }); }, has: ['chanRecasts'] }),
+  S('channel reaction: Wrack again after tick 5, end delay 1500', [['fight.channelEndDelayMs', 1500]], { builds: ['wrack_ds'],
+    mod: b => { b.params = Object.assign({}, b.params, { wrack: { tick: 5 } }); }, has: ['chanEnds', 'clipped'] }),
+  S('channel reaction: Wrack again after tick 2, pushback, clip reaction off', [['fight.hitEvery', 2], ['fight.clipReaction', false]], { builds: ['wrack_ds', 'wrack_succubus'],
+    mod: b => { b.params = Object.assign({}, b.params, { wrack: { tick: 2 } }); }, has: ['chanPushEnds', 'chanRecasts'] }),
+  S('channel reaction: an own Wrack line again after tick 4', [], { builds: ['wrack_ds', 'wrack_succubus'],
+    mod: b => { b.rules = [{ spell: 'wrack', recastTick: 4 }]; b.rotation = b.rotation.map(k => k === 'wrack' ? 'rule:0' : k); }, has: ['chanRecasts'] }),
+  S('channel reaction: an own Drain Life line again after tick 2', [], { builds: ['sm_ruin_classic', 'wrack_ds'],
+    mod: b => { b.rules = [{ spell: 'drainLife', recastTick: 2 }]; b.rotation = b.rotation.slice(0, -1).concat(['rule:0']); }, has: ['chanRecasts'] }),
+  S('channel reaction: move every 20 s for 3 s', [['fight.moveEvery', 20], ['fight.moveDuration', 3]], { builds: ['wrack_ds', 'wrack_succubus', 'sm_ruin_classic'], has: ['chanEnds'] }),
+  S('channel reaction: move, Wrack again after tick 5, latency 30', [['fight.moveEvery', 25], ['fight.moveDuration', 4], ['fight.latencyMs', 30]], { builds: ['wrack_ds', 'wrack_succubus'],
+    mod: b => { b.params = Object.assign({}, b.params, { wrack: { tick: 5 } }); }, has: ['chanRecasts'] }),
+  S('channel reaction: a Wrack and a Drain Life in a timeline', [['fight.latencyMs', 40]], { builds: ['wrack_ds', 'wrack_succubus'], has: ['chanEnds', 'clipped'],
+    timeline: [{ t: 0, k: 'corruption' }, { t: 2, k: 'wrack' }, { t: 12, k: 'drainLife' }, { t: 14.2, k: 'baneOfAgony' }, { t: 40, k: 'wrack' }, { t: 60, k: 'lifeTap' }] }),
 ];
 
 const builds = WL.BUILDS.slice();
@@ -284,6 +320,7 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
   sc.patch.forEach(p => setPath(cfg, p[0], p[1]));
   host.run('CHK.setScene(' + toLua(sc.patch) + ')');
   let sceneFights = 0, sceneBad = 0;
+  const seen = {};                                        // what the sim's fights of this scene had (sc.has: it must have had some)
   builds.filter(b => !sc.builds || sc.builds.indexOf(b.key) >= 0).forEach((b0, bi) => {
     const b = JSON.parse(JSON.stringify(b0));
     if (sc.rotation) b.rotation = sc.rotation(b.rotation);
@@ -307,7 +344,10 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
         cmp('total', r.total, o.total); cmp('endMana', r.endMana, o.endMana); cmp('minMana', r.minMana, o.minMana);
         cmp('health.min', r.health.min, o.healthMin); cmp('health.end', r.health.end, o.healthEnd);
         cmp('lifeTaps', r.lifeTaps, o.lifeTaps); cmp('threat', r.threat, o.threat); cmp('idle', r.idle, o.idle); cmp('clipped', r.clipped, o.clipped);
-        cmp('exDmg', r.exDmg, o.exDmg); cmp('pushbacks', r.pushbacks, o.pushbacks); cmp('petRegen', r.petRegen == null ? null : r.petRegen, o.petRegen);
+        cmp('exDmg', r.exDmg, o.exDmg); cmp('pushbacks', r.pushbacks, o.pushbacks);
+        ['chanEnds', 'chanDelay', 'chanPushEnds', 'chanRecasts'].forEach(k => { cmp(k, r[k], o[k]); seen[k] = (seen[k] || 0) + (r[k] || 0); });
+        seen.clipped = (seen.clipped || 0) + r.clipped;
+        cmp('petRegen', r.petRegen == null ? null : r.petRegen, o.petRegen);
         const keys = Object.keys(r.bySpell).filter(k => { const x = r.bySpell[k]; return x.casts || x.dmg || x.misses; });
         const okeys = Object.keys(o.rows).filter(k => { const x = o.rows[k]; return x[0] || x[1] || x[2]; });
         if (sc.noRow && ((r.bySpell[sc.noRow] && (r.bySpell[sc.noRow].casts || r.bySpell[sc.noRow].dmg)) || (o.rows[sc.noRow] && (o.rows[sc.noRow][0] || o.rows[sc.noRow][1])))) diffs.push(sc.noRow + ' plays: it must not');
@@ -318,6 +358,7 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
       }
     });
   });
+  (sc.has || []).filter(k => !(seen[k] > 0)).forEach(k => { bad++; sceneBad++; if (!firstBad) firstBad = sc.name + ': no ' + k + ' in any fight, the scene tests nothing'; });
   console.log((sceneBad ? 'FAIL ' : 'ok   ') + sc.name + ': ' + sceneFights + ' fights' + (sceneBad ? ', ' + sceneBad + ' differ' : ''));
 });
 

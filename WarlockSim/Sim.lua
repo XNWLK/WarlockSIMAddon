@@ -1079,6 +1079,32 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     decideToken = decideToken + 1
     push({ t = t > EPS and t + LAT or t, o = 2, type = 'decide', token = decideToken })
   end
+  -- Channel-end reaction delay (sim v233, in TR): TR.CED = after a channel that ran to its natural end, or to the end a
+  -- pushback cut it to, the next decision is at max(end + CED, gcdReady) (+ latency); never after a clip or a missed channel.
+  -- TR.CLD = the clip reaction: a channel is cut for a higher action CED (+ latency) after the tick that found it (event
+  -- chanClip; the channel runs on until then), -1 = on the tick (fight.clipReaction off). TR.RCD, TR.RECAST[i] = the tick
+  -- after which entry i of the priority casts its channel again on itself (event chanRecast; the Wrack filler's number, a
+  -- rule's recastTick; 0 = never).
+  do
+  TR.CED = max(0, (fight.channelEndDelayMs or 0) / 1000)
+  res.chanEnds = 0; res.chanDelay = 0; res.chanPushEnds = 0; res.chanRecasts = 0
+  TR.noteChanEnd = function(finish)
+    res.chanEnds = res.chanEnds + 1
+    res.chanDelay = res.chanDelay + max(0, min(dur, finish + TR.CED) - max(finish, S.gcdReady))
+  end
+  TR.RCD = TR.CED
+  if fight.clipReaction == false then TR.CLD = -1 else TR.CLD = TR.CED end
+  TR.RECAST = {}
+  for i = 1, #ROT do
+    if ROT[i] == 'wrack' then
+      local p = build.params and build.params.wrack
+      TR.RECAST[i] = p and tonumber(p.tick) or 0
+    else
+      local a = ACTS[i]
+      TR.RECAST[i] = a and a.rule and tonumber(a.rule.recastTick) or 0
+    end
+  end
+  end
   local MV = ((fight.moveEvery or 0) > 0 and (fight.moveDuration or 0) > 0) and { every = fight.moveEvery, dur = fight.moveDuration } or nil
   local function isMoving(t)
     if not MV then return false end
@@ -1141,7 +1167,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
     res.pushbacks = res.pushbacks + 1; res.pushbackTime = res.pushbackTime + lost
     S.busyUntil = c and c.finish or S.cast.finish
-    scheduleDecide(max(S.busyUntil, S.gcdReady))
+    if c then scheduleDecide(max(S.busyUntil + TR.CED, S.gcdReady))   -- a channel cut short ends on its own (not a clip)
+    else scheduleDecide(max(S.busyUntil, S.gcdReady)) end
   end
 
   -- The next extra tick of DoT d while Wrack channels: the next half-way point between two of its normal ticks (strict:
@@ -1481,7 +1508,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       for i = 1, nCh do push({ t = S.t + i * s.tickEvery, o = 0, type = 'chanTick', key = key, inst = id, i = i - 1 }) end
       S.busyUntil = S.t + chDur; S.gcdReady = S.t + gcdT
       r.castTime = r.castTime + chDur
-      scheduleDecide(S.busyUntil)
+      scheduleDecide(max(S.busyUntil + TR.CED, S.gcdReady))   -- the decision after its natural end
     elseif castT > EPS then
       S.busyUntil = S.t + castT; S.gcdReady = S.t + gcdT
       rr.castTime = rr.castTime + castT
@@ -1979,7 +2006,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if SPELLS[ev.key].aoe then aoeTick(ev.key, ev.i) else periodicTick(ev.key, c.snap, ev.i, true) end
     local last = ev.i == (c.ticks or tbl[ev.key].ticks) - 1
     if last then
-      S.channel = nil; return
+      TR.noteChanEnd(S.t); S.channel = nil; return
     end
     if SPELLS[ev.key].selfDamage and S.health <= selfTick(ev.key) then   -- the next Hellfire tick would kill you
       S.channel = nil; res.clipped = res.clipped + 1
@@ -1993,11 +2020,19 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       S.busyUntil = S.t; scheduleDecide(S.t); return
     end
     -- Clip the channel when something higher in the priority list is ready (and the GCD allows it).
+    if c.clipAt ~= nil then return end                     -- the clip is already on its way (chanClip)
     if S.t >= S.gcdReady - EPS and not c.tl then
       local idx = c.idx ~= nil and c.idx or indexOf(ROT, ev.key)
       local higher = pickAction(idx or (#ROT + 1))
+      -- its own action casts it again after tick RECAST[idx] (the channel is cut RCD later, chanRecast)
+      local rt = not higher and idx and TR.RECAST[idx] or 0
+      if rt > 0 and ev.i == rt - 1 and ACTS[idx] and ACTS[idx].pick(S) == ev.key and canCastNow(ev.key) and healthOk(ev.key) then
+        push({ t = S.t + TR.RCD + LAT, o = 1, type = 'chanRecast', inst = c.inst }); return
+      end
       -- Wrack cast over a running Wrack is clipped like any channel: the new one runs its own ticks (sim v176).
-      if higher then
+      if higher and TR.CLD >= 0 then                       -- the clip reaction (chanClip)
+        c.clipAt = S.t + TR.CLD + LAT; push({ t = c.clipAt, o = 1, type = 'chanClip', inst = c.inst })
+      elseif higher then
         S.channel = nil; res.clipped = res.clipped + 1
         local r = row(ev.key); r.castTime = r.castTime - (c.finish - S.t)
         S.busyUntil = S.t
@@ -2113,7 +2148,17 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     elseif ty == 'chanEnd' then
       local ch = S.channel
       if ch and ch.inst == ev.inst and not (ch.finish > S.t + EPS) then
-        S.channel = nil
+        TR.noteChanEnd(S.t); res.chanPushEnds = res.chanPushEnds + 1; S.channel = nil
+      end
+    elseif ty == 'chanRecast' or ty == 'chanClip' then     -- the channel is cast again on itself / cut for a higher action (sim v233)
+      local ch = S.channel
+      if ch and ch.inst == ev.inst and not (ch.finish <= S.t + EPS) then   -- else: ended or cut in the meantime
+        if ty == 'chanRecast' then res.chanRecasts = res.chanRecasts + 1 end
+        S.channel = nil; res.clipped = res.clipped + 1
+        local r = row(ch.key); r.castTime = r.castTime - (ch.finish - S.t)
+        S.busyUntil = S.t
+        decideToken = decideToken + 1
+        push({ t = S.t, o = 2, type = 'decide', token = decideToken })   -- now: the reaction time is already in its time
       end
     end
     if tick then

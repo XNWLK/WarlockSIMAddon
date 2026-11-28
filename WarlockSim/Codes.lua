@@ -265,6 +265,11 @@ function WL.applySettings(c, o)
       end
     end
   end
+  -- A code (or saved settings) from before the reaction after a channel existed gets the sim's defaults for it, not whatever is set now.
+  if type(o.fight) == 'table' then
+    if o.fight.channelEndDelayMs == nil then c.fight.channelEndDelayMs = WL.DEFAULT_CONFIG.fight.channelEndDelayMs end
+    if o.fight.clipReaction == nil then c.fight.clipReaction = WL.DEFAULT_CONFIG.fight.clipReaction end
+  end
   local pairsOf = { { 'buffs', 'buffs' }, { 'debuffs', 'debuffs' }, { 'cons', 'consumables' } }
   for i = 1, 3 do
     local raw, tgt = type(o[pairsOf[i][1]]) == 'table' and o[pairsOf[i][1]] or {}, c[pairsOf[i][2]] or {}
@@ -325,7 +330,7 @@ function WL.encodeBuild(b)
   if p then o.p = p end
   if type(b.rules) == 'table' and #b.rules > 0 then           -- rules, groups and variables of the build's own
     o.rules = WL.jsonArray()
-    for i = 1, #b.rules do local r = b.rules[i]; o.rules[i] = { spell = r.spell, when = condJson(r.when), name = r.name } end
+    for i = 1, #b.rules do local r = b.rules[i]; o.rules[i] = { spell = r.spell, when = condJson(r.when), name = r.name, recastTick = r.recastTick } end
   end
   if hasKeys(b.groups) then o.groups = {}; for k, g in pairs(b.groups) do o.groups[k] = WL.jsonArray(copy(g)) end end
   if hasKeys(b.vars) then
@@ -367,7 +372,9 @@ function WL.decodeBuild(code)
     for i = 1, #o.rules do
       local r = o.rules[i]
       if type(r) == 'table' and type(r.spell) == 'string' then
-        b.rules[#b.rules + 1] = { spell = r.spell, when = type(r.when) == 'table' and r.when or nil, name = r.name ~= nil and sub(tostring(r.name), 1, 40) or nil }
+        local tick = tonumber(r.recastTick)
+        b.rules[#b.rules + 1] = { spell = r.spell, when = type(r.when) == 'table' and r.when or nil, name = r.name ~= nil and sub(tostring(r.name), 1, 40) or nil,
+                                  recastTick = tick and tick > 0 and tick <= 5 and floor(tick + 0.5) or nil }   -- sim v233: a Wrack line cast again on itself after its tick N
       end
     end
   end

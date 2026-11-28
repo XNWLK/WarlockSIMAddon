@@ -93,6 +93,25 @@ step('how many Druids and Priests', `local boxes = {}
   MOCK.click("Full buffs"); assert(b.innervate.count == 3, "a preset keeps the counts")
   MOCK.click("Back to the sim's settings"); assert(WLX.cfg.buffs.innervate.count == 1 and WLX.cfg.buffs.powerInfusion.count == 1, "the sim's settings set 1")
   return "Innervate 3, Power Infusion 9 -> 5, a preset keeps them, the sim's settings set 1"`);
+step('More fight settings: the channel end delay and the reaction before a clip', `local F = function() return WLX.cfg.fight end
+  assert(F().channelEndDelayMs == 150 and F().clipReaction == true, "the sim's settings: " .. tostring(F().channelEndDelayMs) .. " " .. tostring(F().clipReaction))
+  local dl, cl = MOCK.find("FontString", "Channel end delay (ms)"), MOCK.find("FontString", "Reaction before cutting a channel short")
+  local e, c; for _, f in ipairs(MOCK.frames) do if f.__kind == "EditBox" and f.parent == dl.parent then e = f elseif f.__kind == "CheckButton" and f.parent == cl.parent then c = f end end
+  assert(e and c, "no box / check box"); WLX.refresh(); assert(e.text == "150" and c.checked == true, "shown: " .. e.text .. " " .. tostring(c.checked))
+  e:SetText("220"); e.scripts.OnEnterPressed(e); assert(F().channelEndDelayMs == 220, "typed"); e:SetText("9999"); e.scripts.OnEnterPressed(e); assert(F().channelEndDelayMs == 2000, "at most 2000")
+  e:SetText("-5"); e.scripts.OnEnterPressed(e); assert(F().channelEndDelayMs == 0 and e.text == "0", "at least 0"); e:SetText("abc"); e.scripts.OnEnterPressed(e); assert(F().channelEndDelayMs == 0, "no number: no change")
+  c:SetChecked(false); c.scripts.OnClick(c); assert(F().clipReaction == false, "off"); WLX.refresh(); assert(c.checked == false and e.text == "0", "shown after")
+  assert(WLX.characterConfig().fight.channelEndDelayMs == 0 and WLX.characterConfig().fight.clipReaction == false, "your character is simmed with it")
+  MOCK.click("Full buffs"); assert(F().channelEndDelayMs == 0 and F().clipReaction == false, "a buff preset leaves the fight alone")
+  WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(F().channelEndDelayMs == 0 and F().clipReaction == false, "kept over a reload")
+  MOCK.click("Back to the sim's settings"); assert(F().channelEndDelayMs == 150 and F().clipReaction == true, "back to the sim's settings"); assert(e.text == "150" and c.checked == true, "shown after the reset")
+  local tips = {}; for i, w in ipairs({ e, c }) do w.scripts.OnEnter(w); tips[i] = GameTooltip.text; w.scripts.OnLeave(w) end
+  assert(tips[1]:find("after a channel", 1, true) and tips[2]:find("exactly on the tick", 1, true), "tooltips")
+  -- each in a row of its own, nothing over another, inside the page at the window's smallest width (a letter counted as 6 wide)
+  local function x(o) return o.points[1][4] end
+  assert(dl.parent ~= cl.parent and dl.parent.height == 24 and cl.parent.height == 24, "rows of their own")
+  assert(x(dl) + #dl.text * 6 <= x(e) - 5, "the box over its label"); local right = math.max(x(e) + e.width, x(c) + c.width + 2 + #cl.text * 6); assert(right <= 620 - 118 - 3 * 12 - 28, "wider than the page: " .. right)
+  return "220; 9999 -> 2000; -5 -> 0; off and on; rows up to " .. right .. " wide"`);
 step('sim builds with your gear', 'WLX.db.options.weights = false; MOCK.click("Rank builds"); ' + pump + '; local r = WLX.lastResult; WLX.lastRank = r; assert(r.kind == "rank" and #r.rows == #WLX.BUILDS + 1, "rows " .. tostring(r.rows and #r.rows)); return r.rows[1].build.short .. " first with " .. string.format("%.1f", r.rows[1].res.dps) .. ", my character at place " .. (function() for i = 1, #r.rows do if r.rows[i].build.key == "character" then return i end end end)()');
 step('click a ranking row and go back', `local row; for _, f in ipairs(MOCK.frames) do if f.__kind == "Button" and f.onClick and f.shown then row = f; break end end
   assert(row, "no clickable row"); row.scripts.OnClick(row); assert(MOCK.findLike("FontString", "back to the ranking"), "no way back shown")
@@ -271,7 +290,7 @@ step('what if: +10 spell power gains, a typed change, nothing entered', `WLX.db.
   MOCK.click("Sim this change"); ${pump}; local r4 = WLX.lastResult; assert(r4.kind == "whatif" and r4.delta.fireSp == 20 and r4.diff >= 0, "+20 Fire power: " .. tostring(r4.delta.fireSp) .. " " .. tostring(r4.diff))
   MOCK.click("Clear")
   WLX.db.options.fights = 10; return string.format("+10 SP: %+.1f DPS +- %.1f; -2%% hit: %+.1f DPS; +20 Shadow power: %+.1f; +20 Fire power: %+.1f", r.diff, r.err, r2.diff, r3.diff, r4.diff)`);
-step('item sim fights box; minimap button, its clicks, hiding it', `local box; for _, f in ipairs(MOCK.frames) do if f.__kind == "EditBox" and f.text == "150" then box = f end end; assert(box, "no item fights box")
+step('item sim fights box; minimap button, its clicks, hiding it', `local box; local lab = MOCK.find("FontString", "Fights per item sim"); for _, f in ipairs(MOCK.frames) do if f.__kind == "EditBox" and f.text == "150" and f.parent == lab.parent then box = f end end; assert(box, "no item fights box")
   box:SetText("400"); box.scripts.OnEnterPressed(box); assert(WLX.db.options.itemFights == 400, "item fights: " .. tostring(WLX.db.options.itemFights)); box:SetText("5"); box.scripts.OnEnterPressed(box); assert(WLX.db.options.itemFights == 20, "at least 20"); WLX.db.options.itemFights = 150
   local b = WarlockSimMinimapButton; assert(b and b.shown, "no minimap button"); local was = WarlockSimFrame:IsShown()
   b.scripts.OnClick(b, "LeftButton"); assert(WarlockSimFrame:IsShown() ~= was, "a click opens / closes the window"); b.scripts.OnClick(b, "LeftButton")
@@ -362,6 +381,9 @@ step('Sim: the DPS is on screen before the stat weights are done', `WLX.db.optio
   assert(MOCK.find("FontString", "in spell power"), "stat weights shown at the end")`);
 step('Sim again with nothing changed: the result is there at once', `local before = WLX.lastResult.res.dps; MOCK.click("Sim"); assert(not WLX.jobRunning(), "it simmed again")
   assert(WLX.lastResult.remembered and WLX.lastResult.res.dps == before, "not the remembered result"); assert(MOCK.findLike("FontString", "Nothing has changed since this was simmed"), "no word about it")
+  local F = WLX.cfg.fight; F.channelEndDelayMs = 200; MOCK.click("Sim"); assert(WLX.jobRunning(), "another channel end delay is another sim"); WLX.cancelJob(); F.channelEndDelayMs = 150
+  F.clipReaction = false; MOCK.click("Sim"); assert(WLX.jobRunning(), "no reaction before a clip is another sim"); WLX.cancelJob(); F.clipReaction = true
+  MOCK.click("Sim"); assert(not WLX.jobRunning() and WLX.lastResult.remembered, "set back: the remembered result")
   WLX.db.options.fights = 13; MOCK.click("Sim"); assert(WLX.jobRunning(), "another number of fights is another sim"); WLX.cancelJob(); WLX.db.options.fights = 10; WLX.db.options.weights = false`);
 step('the builds appear one by one; asked again, they are there at once', `WLX.db.options.fights = 11; MOCK.click("Rank builds"); assert(WLX.jobRunning(), "another number of fights: a new sim"); local seen = false; local n = 0
   while WLX.jobRunning() do MOCK.frame(); n = n + 1; if not seen and MOCK.findLike("FontString", "more to come") then seen = true end; if n > 3000000 then error("never ends") end end
@@ -374,6 +396,12 @@ step('the fight: 180 s by default, a saved 120 s of the versions before moves ov
   WLX.cfg.fight.duration = 120; WLX.saveSettings(); WarlockSimDB.options.fightDefault = nil; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.duration == 180, "moved over: " .. tostring(WLX.cfg.fight.duration))
   WLX.cfg.fight.duration = 120; WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.duration == 120, "a choice made afterwards stays")
   WLX.cfg.fight.duration = 180; WLX.saveSettings()`);
+step('saved settings of the versions before get the new fight settings at their defaults', `WLX.cfg.fight.latencyMs = 80; WLX.cfg.fight.channelEndDelayMs = 0; WLX.cfg.fight.clipReaction = false; WLX.saveSettings()
+  local s = WarlockSimDB.settings.fight; assert(s.latencyMs == 80 and s.channelEndDelayMs == 0 and s.clipReaction == false, "saved")
+  MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.channelEndDelayMs == 0 and WLX.cfg.fight.clipReaction == false, "a choice of yours stays")
+  s = WarlockSimDB.settings.fight; s.channelEndDelayMs = nil; s.clipReaction = nil   -- saved by a version without them
+  MOCK.fire("ADDON_LOADED", "WarlockSim"); local f = WLX.cfg.fight; assert(f.latencyMs == 80 and f.channelEndDelayMs == 150 and f.clipReaction == true, "old settings: " .. tostring(f.latencyMs) .. " " .. tostring(f.channelEndDelayMs) .. " " .. tostring(f.clipReaction))
+  f.latencyMs = 0; WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); WLX.refresh()`);
 step('the tip fits on one line', `WLX.refresh(); local t = MOCK.findLike("FontString", "^|cff9482c9Tip:|r "); assert(t, "no tip"); local plain = t.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
   assert(#plain <= 60, "the tip is " .. #plain .. " characters: " .. plain); return plain`);
 step('a worn trinket and main-hand enchant with an effect count in the fight, and go with the item in an item sim', `MOCK.items[18820] = { name = 'Talisman of Ephemeral Power', loc = 'INVTYPE_TRINKET', class = 4, sub = 0, api = {},

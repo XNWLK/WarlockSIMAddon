@@ -87,6 +87,28 @@ variants.forEach((v, i) => {
   n++;
 }
 
+// sim v233: a code without the reaction after a channel gets the sim's defaults (not what is set now), on both sides; a code
+// with it keeps its values both ways
+{
+  const oldSnap = norm(WL.settingsSnapshot(norm(WL.DEFAULT_CONFIG))); delete oldSnap.fight.channelEndDelayMs; delete oldSnap.fight.clipReaction;
+  const KEYS = ['channelEndDelayMs', 'clipReaction'];
+  const cases = [[oldSnap, 150, true]];
+  [[0, false], [150, true], [275, false], [0, true]].forEach(([d, r]) => { const s = norm(oldSnap); s.fight.channelEndDelayMs = d; s.fight.clipReaction = r; cases.push([s, d, r]); });
+  const half = norm(oldSnap); half.fight.channelEndDelayMs = 90; cases.push([half, 90, true]);      // one key of the two
+  const noFight = norm(oldSnap); delete noFight.fight; cases.push([noFight, 333, false]);            // no fight part at all: what is set now stays
+  cases.forEach(([s, d, r]) => {
+    const code = 'WFS1:' + b64(JSON.stringify(s));
+    const back = host.eval('local o = WLX.decodeSettings(' + q(code) + '); local c = WLX.copy(WLX.DEFAULT_CONFIG); c.fight.channelEndDelayMs = 333; c.fight.clipReaction = false; local u = WLX.applySettings(c, o); ' +
+      'return #u .. "|" .. c.fight.channelEndDelayMs .. "|" .. tostring(c.fight.clipReaction) .. "|" .. WLX.encodeSettings(c)').split('|');
+    assert.strictEqual(back.slice(0, 3).join('|'), '0|' + d + '|' + r, 'channel reaction out of ' + JSON.stringify(s.fight));
+    const c2 = norm(WL.DEFAULT_CONFIG); c2.fight.channelEndDelayMs = 333; c2.fight.clipReaction = false; WL.applySettings(c2, WL.decodeSettings(code));
+    assert.deepStrictEqual(KEYS.map(k => c2.fight[k]), [d, r], 'the page does the same');
+    const c3 = norm(WL.DEFAULT_CONFIG); assert.strictEqual(WL.applySettings(c3, WL.decodeSettings(back[3])).length, 0);
+    assert.deepStrictEqual(KEYS.map(k => c3.fight[k]), [d, r], 'the page reads the addon\'s code');
+    n++;
+  });
+}
+
 // builds: page -> addon -> page
 const builds = WL.BUILDS.concat(WL.RETIRED_BUILDS || []);
 builds.push(Object.assign(norm(WL.BUILDS[0]), { short: 'Tïmeline "test" \ build', timeline: [{ t: 0, k: 'curseOfElements' }, { t: 12.345, k: 'soulFire' }], rotation: ['shadowBoltR2LowMana', 'bane', 'isbUpkeepR2', 'shadowBoltR2'] }));
@@ -140,6 +162,29 @@ builds.forEach(b => {
   const e2 = host.eval('local b = WLX.decodeBuild(' + q(WL.encodeBuild(bad)) + '); return table.concat(WLX.validateBuild(b), "\\n")').split('\n').sort();
   assert.deepStrictEqual(e2.map(x => x.replace(/ - /g, ' — ').replace(/\.\.\./g, '…')), e1, 'the same problems in a build with faulty rules');
   n++;
+}
+// sim v233: the Wrack filler's "cast again on itself after its tick _" (params.wrack.tick) and a rule's recastTick
+{
+  const wb = () => norm(WL.BUILDS.filter(b => b.key === 'wrack_ds')[0]);
+  [0, 1, 3, 5].forEach(t => {
+    const b = wb(); b.params = Object.assign(b.params || {}, { wrack: { tick: t } });
+    const back = host.eval('local b, err = WLX.decodeBuild(' + q(WL.encodeBuild(b)) + '); if not b then return "ERR " .. err end; return WLX.encodeBuild(b) .. "|" .. tostring(b.params.wrack and b.params.wrack.tick) .. "|" .. WLX.actionLabel(b, "wrack")').split('|');
+    assert.strictEqual(back[1].replace('.0', ''), String(t), 'the Wrack filler\'s tick in the addon'); assert.deepStrictEqual(norm(WL.decodeBuild(back[0]).params), norm(b.params), 'and back on the page');
+    assert.strictEqual(back[2], WL.actionLabel(b, 'wrack'), 'its label');
+    n++;
+  });
+  const ticks = [1, 2, 3, 4, 5, 2.4, 2.5, 0.4, 0, -1, 6, 5.01, '3', 'x', null, undefined];
+  ticks.forEach(t => {
+    const b = wb(); b.rules = [{ spell: 'corruption', when: { t: 'dot', spell: 'corruption', op: '<=', v: 0 } }, { spell: 'wrack', name: 'Filler' }]; if (t !== undefined) b.rules[1].recastTick = t;
+    b.rotation = b.rotation.map(a => a === 'wrack' ? 'rule:1' : a);
+    const code = WL.encodeBuild(b), page = WL.decodeBuild(code);
+    const back = host.eval('local b, err = WLX.decodeBuild(' + q(code) + '); if not b then return "ERR " .. err end; return WLX.encodeBuild(b) .. "|" .. tostring(b.rules[2].recastTick) .. "|" .. WLX.actionLabel(b, "rule:1")').split('|');
+    const want = page.rules[1].recastTick;
+    assert.strictEqual(back[1].replace('.0', ''), want === undefined ? 'nil' : String(want), 'recastTick ' + t);
+    assert.deepStrictEqual(norm(WL.decodeBuild(back[0]).rules), norm(WL.decodeBuild(WL.encodeBuild(page)).rules), 'rules back on the page, recastTick ' + t);
+    assert.strictEqual(back[2], WL.actionLabel(page, 'rule:1'), 'the line\'s words, recastTick ' + t);
+    n++;
+  });
 }
 // codes made before the patch of 2026-10-16: the removed totems and the sword box load quietly, Malediction moves to Grim Reach
 {
