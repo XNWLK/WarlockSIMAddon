@@ -24,6 +24,7 @@ what each spell contributes and what each stat is worth to you.
   more), main-hand enchants like Revelation and the Blade of Eternal Darkness's proc count in the fight.
 - **The helper** (off by default): on a raid boss, a small bar shows the spell the sim would cast next, the two after it,
   cooldowns to use with it and the seconds the boss has left — and the rotation follows that time.
+- **History:** the last 10 bosses you killed, how close you came to the sim in the same time, and what cost you the most.
 - **Codes:** settings and build codes from the website go in and out; *My gear* sends everything you wear to the
   website's gear builder.
 - **Your settings:** the website's presets (Default, Self-buffed, Full buffs) or your own raid buffs, debuffs on the boss and
@@ -67,6 +68,7 @@ the window, and its bottom right corner to make it bigger or smaller. It opens o
 | **Items** | The last 10 items you simmed, newest first, with their answer; click one to sim it again. Also: the numbers on your character sheet on or off, the click that sims an item and how many fights it plays. |
 | **Builds** | *Rank builds* plays every build of the website with **your** gear numbers and puts them in order — which build is best for your gear. Your own character, with the talents you have now, is in the list in gold. Click a build for its spells; *Use this rotation* makes its priority list yours. |
 | **Raid setup** | The website's three presets — *Default*, *Self-buffed*, *Full buffs* — or your own raid buffs, debuffs on the boss and consumables (each list opens with a click). The fight: length, 1–3 targets, when cooldowns and trinkets are used, boss type and zone; under *More fight settings* precast, movement, hits taken and latency. |
+| **History** | Your last 10 boss kills (raid and dungeon; wipes are not kept). Open the page and they are simmed with your character and Raid setup as they were then, for the same time. Click a kill: your percentage of the sim, what it cost you (biggest mistake first), DoT uptimes, Life Taps, casts and damage per spell beside the sim's. Your damage comes from the game's own damage meter, so it has to be on. |
 | **Codes** | Paste a settings code or a build code from the website, or make one to open there (*My settings*, *My build*). *My gear* makes a gear code of everything you wear (items and enchants) for the website's gear builder. Loaded builds are listed, each with a *Remove* button. |
 | **Options** | Number of fights, stopping early once the result is exact enough, stat weights on or off, how much of each frame the sim may take, the helper bar (on, and where it sits), the minimap button. |
 

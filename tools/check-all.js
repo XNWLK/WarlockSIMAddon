@@ -13,16 +13,16 @@ const cores = Math.max(1, (os.cpus() || []).length);
 // inherited by the checks it starts), so a game on the same PC keeps its speed (Xn, 2026-11-22: "dont drain my performance").
 try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch (e) { /* not allowed: run as is */ }
 const workers = oneByOne ? 1 : Math.max(1, Math.min(cores - 1, parseInt(process.env.CHECK_WORKERS, 10) || cores - 1));
-const pieces = oneByOne ? 1 : Math.max(1, Math.min(16, workers - 6));   // the engine check's pieces, beside the 7 other checks
+const pieces = oneByOne ? 1 : Math.max(1, Math.min(16, workers - 7));   // the engine check's pieces, beside the 8 other checks
 const fightsPerScene = full ? '4' : '1';
 
-const runs = [['check-api.js'], ['check-limits.js'], ['check-codes.js'], ['check-character.js'], ['check-items.js'], ['check-ui.js'], ['check-helper.js']]
+const runs = [['check-api.js'], ['check-limits.js'], ['check-codes.js'], ['check-character.js'], ['check-items.js'], ['check-ui.js'], ['check-helper.js'], ['check-history.js']]
   .map(r => ({ name: r[0], file: r[0], args: r.slice(1), env: {} }));
 for (let i = 0; i < pieces; i++) {
   runs.push({ name: 'check-engine.js', file: 'check-engine.js', args: [fightsPerScene], env: { CHECK_SHARD: i + '/' + pieces }, piece: i });
 }
 // the longest first, so the short ones fill the gaps (order of the runs only, not of the report)
-const LONG = ['check-engine.js', 'check-ui.js', 'check-character.js', 'check-helper.js'];
+const LONG = ['check-engine.js', 'check-ui.js', 'check-character.js', 'check-helper.js', 'check-history.js'];
 const queue = runs.slice().sort((a, b) => (LONG.indexOf(a.name) < 0 ? 99 : LONG.indexOf(a.name)) - (LONG.indexOf(b.name) < 0 ? 99 : LONG.indexOf(b.name)));
 
 const t0 = Date.now();

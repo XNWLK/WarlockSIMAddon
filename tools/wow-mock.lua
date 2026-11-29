@@ -111,16 +111,19 @@ function MOCK.click(text) local b = MOCK.find('Button', text); assert(b.scripts.
 -- the game's functions the addon calls
 local clock = os.clock
 function debugprofilestop() return clock() * 1000 end
-function GetTime() return clock() end
+function GetTime() return MOCK.time or clock() end          -- MOCK.time: a clock a check sets by hand
 time, date = os.time, os.date
 function strtrim(s) return (s:gsub('^%s+', ''):gsub('%s+$', '')) end
 function strsplit(sep, s) local out = {}; for part in (s .. sep):gmatch('(.-)%' .. sep) do out[#out + 1] = part end; return table.unpack(out) end
-function issecretvalue() return false end
+-- a value the game hides: nothing can be done with it
+function MOCK.secret() return setmetatable({ __secret = true }, { __index = function() error('a secret value was looked into') end, __concat = function() error('a secret value was joined') end,
+  __len = function() error('a secret value was counted') end }) end
+function issecretvalue(v) return type(v) == 'table' and rawget(v, '__secret') == true end
 function InCombatLockdown() return MOCK.combat or false end
 function GetBuildInfo() return '1.60.1', '99999', 'Oct 1 2026', 16001 end
 function UnitClass() return 'Warlock', MOCK.class or 'WARLOCK' end
 function UnitRace() return 'Orc', 'Orc' end
-function UnitName() return 'Tester' end
+function UnitName(u) local x = MOCK.units[u]; return x and x.name or 'Tester' end
 function GetRealmName() return 'Mock' end
 function UnitLevel() return MOCK.level or 60 end
 function UnitStat(_, i) local v = ({ 60, 62, 430, 420, 260 })[i]; return v - 30, v, 30, 0 end
@@ -133,13 +136,14 @@ function GetManaRegen() return 30, 8 end
 function GetSpellPenetration() return 0 end
 function UnitHealthMax() return 5200 end
 function UnitPowerMax() return 7100 end
-function UnitExists(u) return u == 'pet' and MOCK.pet ~= nil end
-function UnitGUID(u) return u == 'pet' and ('Pet-0-4615-1-959-' .. MOCK.pet .. '-0200320073') or 'Player-1-0001' end
+function UnitExists(u) return (u == 'pet' and MOCK.pet ~= nil) or MOCK.units[u] ~= nil end
+function UnitGUID(u) if u == 'pet' then return MOCK.pet and ('Pet-0-4615-1-959-' .. MOCK.pet .. '-0200320073') or nil end; return 'Player-1-0001' end
 function GetInventoryItemID() return 18873 end
 MOCK.pet = '416'
+MOCK.units, MOCK.spellNames = {}, {}            -- the target and boss1..5: { name, class = 'worldboss' / 'elite' / ... }; names of spells
 MOCK.auras = { { name = 'Arcane Intellect', spellId = 10157 }, { name = 'Demon Armor', spellId = 11735 }, { name = 'Burning Fel', spellId = 18791 }, { name = 'Greater Blessing of Kings', spellId = 25898 } }
 C_UnitAuras = { GetAuraDataByIndex = function(_, i) return MOCK.auras[i] end }
-C_Spell = { GetSpellName = function(id) return 'Spell ' .. id end, GetSpellTexture = function(id) return 136197 end }
+C_Spell = { GetSpellName = function(id) return MOCK.spellNames[id] or ('Spell ' .. id) end, GetSpellTexture = function(id) return 136197 end }
 C_Item = { GetItemInfoInstant = function(id) return id, 'Weapon', 'Staves', 'INVTYPE_2HWEAPON', 1, 2, 10 end, GetWeaponEnchantInfo = function() return true, 100000, 0, 2628 end }
 C_SpecializationInfo = { GetActiveSpecGroup = function() return 1 end, GetCombatConfigIDForSpecGroup = function() return 777 end }
 -- the talent tree: the talents of MOCK.talents (set by the test from a ready build), found by node id
@@ -254,3 +258,49 @@ end
 function MOCK.slotName(id) for _, n in ipairs({ 'Head', 'Neck', 'Shoulder', 'Back', 'Chest', 'Wrist', 'Hands', 'Waist', 'Legs', 'Feet', 'Finger0', 'Finger1', 'Trinket0', 'Trinket1', 'MainHand', 'SecondaryHand', 'Ranged' }) do
   if _G['Character' .. n .. 'Slot']:GetID() == id then return 'Character' .. n .. 'Slot' end end end
 tinsert, tremove = table.insert, table.remove
+
+-- boss fights: units, your life and mana, the zone, and the game's damage meter
+function UnitClassification(u) local x = MOCK.units[u]; return x and x.class or 'normal' end
+function UnitIsUnit(a, b) return MOCK.units[a] ~= nil and MOCK.units[a] == MOCK.units[b] end
+function UnitIsDeadOrGhost() return MOCK.dead or false end
+function UnitPower() return MOCK.mana end
+function GetInstanceInfo() return MOCK.zone or 'Molten Core', 'raid' end
+function GetRealZoneText() return MOCK.zone or 'Molten Core' end
+function GetSpellBaseCooldown(id) return 0, (MOCK.offGcd or {})[id] and 0 or 1500 end
+C_Item.GetItemSpell = function(id) local x = MOCK.itemSpells and MOCK.itemSpells[id]; if x then return x[1], x[2] end end
+Enum.DamageMeterType = { DamageDone = 0, EnemyDamageTaken = 10 }
+-- MOCK.meter = nil (no meter) or { off = true } or { sessions = { { id, name, sec, total, spells = { { id, amount, pet } }, boss } }, hidden = true }
+C_DamageMeter = {
+  IsDamageMeterAvailable = function() return MOCK.meter ~= nil and not MOCK.meter.off, '' end,
+  GetAvailableCombatSessions = function()
+    local out = {}
+    for i, x in ipairs(MOCK.meter and MOCK.meter.sessions or {}) do out[i] = { sessionID = x.id, name = x.name, durationSeconds = x.sec } end
+    return out
+  end,
+  GetCombatSessionFromID = function(id, kind)
+    for _, x in ipairs(MOCK.meter.sessions) do
+      if x.id == id then
+        local hide = MOCK.meter.hidden or MOCK.combat
+        local function v(n) if hide then return MOCK.secret() end; return n end
+        if kind == 10 then return { combatSources = x.boss and { { name = v(x.name), sourceGUID = v('Creature-0-1'), sourceCreatureID = 11502, isLocalPlayer = false, totalAmount = v(x.boss) } } or {} } end
+        return { combatSources = { { name = v('Someone'), sourceGUID = v('Player-1-0002'), isLocalPlayer = false, totalAmount = v(999999) },
+                                   { name = v('Tester'), sourceGUID = v('Player-1-0001'), isLocalPlayer = true, totalAmount = v(x.total) } }, durationSeconds = v(x.sec), totalAmount = v(x.total) }
+      end
+    end
+    error('no such session')
+  end,
+  GetCombatSessionSourceFromID = function(id, kind, guid)
+    for _, x in ipairs(MOCK.meter.sessions) do
+      if x.id == id then
+        local hide = MOCK.meter.hidden or MOCK.combat
+        local function v(n) if hide then return MOCK.secret() end; return n end
+        if kind == 10 then return { combatSpells = { { spellID = 1, totalAmount = v(x.boss), creatureName = '', combatSpellDetails = { unitName = v('Tester'), amount = v(x.boss) } } } } end
+        assert(guid == 'Player-1-0001', 'asked for another player')
+        local out = {}
+        for i, q in ipairs(x.spells) do out[i] = { spellID = v(q[1]), totalAmount = v(q[2]), creatureName = v(q[3] or '') } end
+        return { combatSpells = out, totalAmount = v(x.total) }
+      end
+    end
+    error('no such session')
+  end,
+}

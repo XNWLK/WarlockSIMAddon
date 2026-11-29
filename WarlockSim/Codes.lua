@@ -316,7 +316,7 @@ local function condJson(n)
     o.c = WL.jsonArray()
     for i = 1, #n.c do o.c[i] = condJson(n.c[i]) end
   elseif n.t == 'not' then o.c = condJson(n.c) end
-  if type(n.v) == 'table' then o.v = { var = n.v.var } end
+  if type(n.v) == 'table' then o.v = copy(n.v) end            -- a named number, a cast time, the execute threshold
   return o
 end
 local function hasKeys(t) return type(t) == 'table' and next(t) ~= nil end

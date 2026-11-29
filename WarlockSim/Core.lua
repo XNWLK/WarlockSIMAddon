@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.18.15'
+WL.VERSION = '0.19.0'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -141,24 +141,27 @@ end
 function WL.raceKey() return (WL.char and WL.char.raceKey) or WL.db.options.race or 'human' end
 
 -- The settings for a sim with your character's numbers: your settings, with the gear found from the character sheet.
-function WL.characterConfig()
-  local cfg = copy(WL.cfg)
-  if WL.char and WL.char.gear then
-    cfg.gear = copy(WL.char.gear)
-    if WL.db.options.stone == 'sheet' then                             -- the stone is in your numbers already: no stone added
+-- For another character, settings or options than the ones of now (a kill of the History page) they are handed in.
+function WL.characterConfig(ch, base, o)
+  ch, o = ch or WL.char, o or WL.db.options
+  local cfg = copy(base or WL.cfg)
+  if ch and ch.gear then
+    cfg.gear = copy(ch.gear)
+    if o.stone == 'sheet' then                                         -- the stone is in your numbers already: no stone added
       for _, c in pairs(cfg.consumables or {}) do if c.group == 'stone' then c.on = false end end
     end
   end
-  if WL.char and WL.char.worn then cfg.gearBuilder = WL.wornGearBuilder(WL.char.worn) end   -- trinkets / main-hand enchant with an effect
-  if WL.char and (tonumber(WL.char.level) or 0) > 0 then cfg.combat.casterLevel = WL.char.level end   -- resistances: your level
+  if ch and ch.worn then cfg.gearBuilder = WL.wornGearBuilder(ch.worn) end   -- trinkets / main-hand enchant with an effect
+  if ch and (tonumber(ch.level) or 0) > 0 then cfg.combat.casterLevel = ch.level end   -- resistances: your level
   return cfg
 end
 -- Your character as a build: talents and demon from the game, the priority list from the chosen ready build.
-function WL.characterBuildNow()
-  local ch, o = WL.char, WL.db.options
+-- (ch, o: as above; given: the build the list is taken from, when it is already known.)
+function WL.characterBuildNow(ch, o, given)
+  ch, o = ch or WL.char, o or WL.db.options
   if not ch then return nil, { 'Your character is read when you press Sim, out of combat.' } end
   local templates = WL.templates()
-  local tpl = WL.findTemplate(o.template) or WL.findTemplate(WL.bestTemplate(ch.talents, templates, ch.pet)) or templates[1]
+  local tpl = given or WL.findTemplate(o.template) or WL.findTemplate(WL.bestTemplate(ch.talents, templates, ch.pet)) or templates[1]
   local pet, sac = ch.pet, ch.sacrifice
   if o.pet ~= 'auto' then pet = o.pet ~= 'none' and o.pet or nil end
   if o.sacrifice ~= 'auto' then sac = o.sacrifice ~= 'none' and o.sacrifice or nil end

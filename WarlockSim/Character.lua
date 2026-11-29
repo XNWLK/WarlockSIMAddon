@@ -62,6 +62,7 @@ end
 local NEEDS_PET = { searingPainBrand = true, lifeTapPet = true, swapToImp = true, swapToSuccubus = true }
 local SWAP_TALENTS = { 'demonicSacrifice', 'demonicPact', 'felDomination' }
 -- char: { talents, pet, sacrifice, oil }; template: a build whose priority list is used.
+-- The build's own rules ('rule:N'), groups ('group:Name') and variables go with the list, as copies.
 -- Returns the build and a list of plain sentences about what had to be changed.
 function WL.characterBuild(char, template)
   local t, notes = char.talents or {}, {}
@@ -77,9 +78,52 @@ function WL.characterBuild(char, template)
   if b.sacrifice and b.pet and b.sacrifice == b.pet then
     notes[#notes + 1] = 'The sacrificed demon cannot be the one that is out: the sacrifice was dropped.'; b.sacrifice = nil
   end
-  local dropped = {}
-  for i = 1, #template.rotation do
-    local a = template.rotation[i]
+  -- The build's variables that can be read (a build saved by an older version of the addon can have lost numbers of its
+  -- conditions). What refers to one that cannot is not readable either, so this goes on until nothing more falls out.
+  local good = { vars = type(template.vars) == 'table' and copy(template.vars) or {} }
+  local function readable(cond) return #WL.condErrors(cond, good, '') == 0 end   -- the test of WL.validateBuild
+  local again = true
+  while again do
+    again = false
+    for k, v in pairs(good.vars) do
+      local ok = type(v) == 'table' and type(k) == 'string' and #k <= 30 and k:match('^%a[%w_ %-]*$') ~= nil
+      if ok and v.cond ~= nil then ok = readable(v.cond)
+      elseif ok then ok = type(v.num) == 'number' and v.num == v.num and math.abs(v.num) ~= math.huge end
+      if not ok then good.vars[k] = nil; again = true end
+    end
+  end
+  local actWhen = type(template.actWhen) == 'table' and template.actWhen or {}
+  local dropped, broken = {}, {}                               -- names of what is left out: talent or demon missing; condition not readable
+  local function leaveOut(a, list)
+    if list[a] then return end
+    list[a] = true
+    local n = a:match('^rule:(%d+)$')
+    local r = n and template.rules[tonumber(n) + 1]
+    if r and not readable(r.when) then list[#list + 1] = (r.name and (r.name .. ': ') or '') .. WL.SPELLS[r.spell].name   -- its condition has no words
+    elseif not r and not readable(actWhen[a]) then list[#list + 1] = WL.actionLabel({ params = template.params }, a)
+    else list[#list + 1] = WL.actionLabel(template, a) end
+  end
+  -- The build's own rules: those whose spell you know (the talent it needs, if any). They move up over the ones left out,
+  -- so 'rule:N' in the list and in the groups gets its new number.
+  local rules, newKey = {}, {}
+  local from = type(template.rules) == 'table' and template.rules or {}
+  for i = 1, #from do
+    local r = from[i]
+    if type(r) == 'table' and indexOf(WL.RULE_SPELLS, r.spell) then
+      local need = WL.SPELLS[r.spell].talent
+      if need and not has(need) then newKey[i - 1] = dropped       -- left out: the list it is named in
+      elseif not readable(r.when) then newKey[i - 1] = broken
+      else rules[#rules + 1] = copy(r); newKey[i - 1] = string.format('rule:%d', #rules - 1) end
+    end
+  end
+  -- An entry of the list as it is kept, or nil.
+  local function kept(a)
+    local n = type(a) == 'string' and a:match('^rule:(%d+)$')
+    if n then
+      local k = newKey[tonumber(n)]
+      if type(k) == 'table' then leaveOut(a, k); return nil end
+      return k
+    end
     local A = WL.ACTIONS[a]
     local ok = A ~= nil
     local g = WL.GATED_ACTIONS[a]
@@ -91,24 +135,68 @@ function WL.characterBuild(char, template)
       for j = 1, 3 do if not has(SWAP_TALENTS[j]) then ok = false end end
       if b.pet == (a == 'swapToImp' and 'imp' or 'succubus') then ok = false end
     end
-    if ok then
-      if not indexOf(b.rotation, a) then b.rotation[#b.rotation + 1] = a end
-    elseif A then dropped[#dropped + 1] = WL.actionLabel(template, a) end
+    if not A then return nil end
+    if not ok then leaveOut(a, dropped); return nil end
+    if not readable(actWhen[a]) then leaveOut(a, broken); return nil end   -- cast without its condition it would be wrong
+    return a
   end
-  if type(template.actWhen) == 'table' then                    -- conditions on the actions that were kept (Wrack waits for its DoTs)
-    for k, w in pairs(template.actWhen) do
-      if indexOf(b.rotation, k) then b.actWhen = b.actWhen or {}; b.actWhen[k] = copy(w) end
+  local groups = {}                                            -- [name] = its kept entries (one level: a group holds no group)
+  local function group(name)
+    local g = type(template.groups) == 'table' and template.groups[name]
+    if type(g) ~= 'table' then return nil end
+    if not groups[name] then
+      local l = {}
+      for i = 1, #g do l[#l + 1] = kept(g[i]) end
+      groups[name] = l
     end
+    return #groups[name] > 0 and groups[name] or nil
   end
-  local filler                                                 -- a filler with a condition is no filler: the one below it is
-  for i = 1, #b.rotation do local A = WL.actionOf(b.rotation[i], b); if A and A.filler then filler = i; break end end
+  for i = 1, #template.rotation do
+    local a = template.rotation[i]
+    local name = type(a) == 'string' and a:match('^group:(.+)$')
+    local k
+    if name then k = group(name) and a or nil else k = kept(a) end   -- a group with nothing left goes too
+    if k and not indexOf(b.rotation, k) then b.rotation[#b.rotation + 1] = k end
+  end
+  for name, l in pairs(groups) do if #l == 0 then groups[name] = nil end end
+  if next(groups) ~= nil then b.groups = groups end            -- the groups the list uses
+  if #rules > 0 then b.rules = rules end
+  if next(good.vars) ~= nil then b.vars = good.vars end        -- named conditions and numbers
+  local all = WL.expandGroups(b)
+  for k, w in pairs(actWhen) do                                -- conditions on the actions that were kept (Wrack waits for its DoTs)
+    if indexOf(all, k) then b.actWhen = b.actWhen or {}; b.actWhen[k] = copy(w) end
+  end
+  -- The filler: a built-in one or a rule without a condition, also inside a group. A filler with a condition is no filler:
+  -- the one below it is.
+  local filler
+  for i = 1, #b.rotation do
+    local name = b.rotation[i]:match('^group:(.+)$')
+    local l = name and b.groups[name] or { b.rotation[i] }
+    for j = 1, #l do
+      local A = WL.actionOf(l[j], b)
+      if A and A.filler then
+        filler = i
+        if name then for x = #l, j + 1, -1 do table.remove(l, x) end end   -- nothing below the filler is ever cast
+        break
+      end
+    end
+    if filler then break end
+  end
   if not filler then
-    b.rotation[#b.rotation + 1] = 'shadowBolt'
+    if b.actWhen and b.actWhen.shadowBolt then                 -- Shadow Bolt is in the list with a condition: the filler is a line of its own
+      b.rules = b.rules or {}
+      b.rules[#b.rules + 1] = { spell = 'shadowBolt' }
+      b.rotation[#b.rotation + 1] = string.format('rule:%d', #b.rules - 1)
+    else b.rotation[#b.rotation + 1] = 'shadowBolt' end
     notes[#notes + 1] = 'Shadow Bolt is the filler: you do not have the talent for the filler of "' .. (template.short or template.key or '?') .. '".'
   elseif filler < #b.rotation then
     for i = #b.rotation, filler + 1, -1 do table.remove(b.rotation, i) end
   end
   if #dropped > 0 then notes[#notes + 1] = 'Left out of the priority list (talent or demon missing): ' .. table.concat(dropped, '; ') .. '.' end
+  if #broken > 0 then
+    notes[#notes + 1] = 'Left out of the priority list, because ' .. (#broken == 1 and 'this line of the loaded build is' or 'these lines of the loaded build are') ..
+      ' incomplete (the condition cannot be read): ' .. table.concat(broken, '; ') .. '. Load the build code again on the Codes page to bring ' .. (#broken == 1 and 'it' or 'them') .. ' back.'
+  end
   if template.timeline then
     b.timeline = {}
     for i = 1, #template.timeline do
@@ -118,7 +206,7 @@ function WL.characterBuild(char, template)
     end
     if #b.timeline == 0 then b.timeline = nil end
   end
-  b.params = WL.cleanParams(b.params, b.rotation)
+  b.params = WL.cleanParams(b.params, WL.expandGroups(b))
   return b, notes
 end
 

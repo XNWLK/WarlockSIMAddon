@@ -2073,9 +2073,30 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if P.c.spell then push({ t = 0, o = 2, type = 'petAct', gen = P.gen }) end
     if P.c.melee then push({ t = 0, o = 0, type = 'petSwing', gen = P.gen }) end
   end
+  -- Addon only (the History page): opt.track = { up = {}, busy = 0, fights = 0, endMana = 0 } adds up how long each DoT and
+  -- Curse of the Elements was on the boss and how long a cast, a channel or the global cooldown ran. It only looks: the
+  -- state between two events. Without opt.track nothing of it runs.
+  if opt.track then
+    local K, last = opt.track, 0
+    TR.track = function(t)
+      if K.see then K.see(last, S, bySpell) end          -- the checks look over its shoulder
+      if t > dur then t = dur end
+      if t <= last then return end
+      local b = min(t, max(S.busyUntil, S.gcdReady))
+      if b > last then K.busy = K.busy + (b - last) end
+      for k, d in pairs(dots) do
+        local e = min(d.expires, t)
+        if e > last then K.up[k] = (K.up[k] or 0) + (e - last) end
+      end
+      local c = min(buffs.coe or 0, t)
+      if c > last then K.up.coe = (K.up.coe or 0) + (c - last) end
+      last = t
+    end
+  end
   while HN > 0 do
     if WK.any then syncWrack() end                         -- Wrack started or stopped since the last event
     local ev = pop()
+    if TR.track then TR.track(ev.t) end
     if ev.t > dur + EPS then break end
     updateTime(ev.t)
     local ty = ev.type
@@ -2167,6 +2188,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
   end
 
+  if TR.track then TR.track(dur); opt.track.fights = opt.track.fights + 1; opt.track.endMana = opt.track.endMana + S.mana end
+
   local petDmg = 0
   for k, r in pairs(bySpell) do if sub(k, 1, 4) == 'pet:' then petDmg = petDmg + r.dmg end end
   res.petDmg = petDmg
@@ -2191,6 +2214,7 @@ local HP_FIELDS = { 'tap', 'self', 'healed', 'leech', 'sac', 'blocked' }
 -- Monte-Carlo wrapper: averages `iterations` fights. opt.onFight(i, n) is called after each fight (progress).
 -- Addon only (not in the sim's engine): opt.stop(i, dps of fight i) -> true ends the run after fight i ("exact
 -- enough"); every average is then over the fights played. Without opt.stop the run is exactly the sim's.
+-- opt.track (addon only too): handed to every fight, see there.
 function WL.simulate(build, raceKey, cfg, opt)
   opt = opt or {}
   local n = opt.iterations or cfg.fight.iterations
@@ -2204,7 +2228,7 @@ function WL.simulate(build, raceKey, cfg, opt)
   local onFight, stop, planned = opt.onFight, opt.stop, n
   for i = 0, planned - 1 do
     local fseed, fdur = WL.fightParams(cfg, i)
-    local r = WL.simulateOnce(build, raceKey, cfg, { stats = stats, table = tbl, seed = fseed, duration = fdur })
+    local r = WL.simulateOnce(build, raceKey, cfg, { stats = stats, table = tbl, seed = fseed, duration = fdur, track = opt.track })
     dpsList[i + 1] = r.dps; durSum = durSum + r.duration; lifeTaps = lifeTaps + r.lifeTaps; movingTaps = movingTaps + (r.movingTaps or 0)
     clipped = clipped + r.clipped; minMana = min(minMana, r.minMana); oom = oom + r.oom
     tapPct = tapPct + 100 * (r.tapTime or 0) / r.duration; idleSec = idleSec + r.idle; spiRegen = spiRegen + (r.manaFromSpirit or 0); sacMana = sacMana + (r.manaFromSac or 0)

@@ -70,8 +70,8 @@ step('the sim\'s totals equal the sheet', `local b = WLX.characterBuildNow(); lo
   assert(math.abs(s.int - 420) < 0.01 and math.abs(s.sta - 430) < 0.01 and math.abs(s.spi - 260) < 0.01 and math.abs(s.sp - 712) < 0.01 and math.abs(s.critPct - 18.4) < 0.01, "totals " .. s.int .. " " .. s.sta .. " " .. s.spi .. " " .. s.sp .. " " .. s.critPct)`);
 step('Sim with stat weights (it reads the character first)', 'local before = WLX.char; MOCK.click("Sim"); assert(WLX.char ~= before, "not read again"); assert(WLX.jobRunning(), "no job started"); ' +
   'assert(MOCK.find("FontString", "Sheet") and MOCK.find("FontString", "712") and MOCK.find("FontString", "733") and MOCK.find("FontString", "Shadow") and MOCK.find("FontString", "As gear"), "the numbers table"); ' + pump + '; assert(MOCK.find("FontString", "in spell power"), "the stat weights table")' + '; local r = WLX.lastResult; assert(r and r.kind == "single" and r.res.dps > 200, "no result"); assert(r.weights and r.weights.sp ~= nil); return string.format("%.1f DPS, 1 SP = %.2f DPS, %d fights", r.res.dps, r.weights.sp, r.fights)');
-step('the window: seven pages, the last one opened comes back, made bigger and smaller', `assert(WLX.db.options.whatifOwn == true, "What if: your own change is open by default")
-  local keys = { "dps", "whatif", "items", "builds", "raid", "codes", "options" }
+step('the window: eight pages, the last one opened comes back, made bigger and smaller', `assert(WLX.db.options.whatifOwn == true, "What if: your own change is open by default")
+  local keys = { "dps", "whatif", "items", "builds", "history", "raid", "codes", "options" }
   for _, k in ipairs(keys) do WLX.selectPage(k); assert(WLX.db.options.page == k, "page " .. k) end
   WLX.selectPage("nonsense"); assert(WLX.db.options.page == "dps", "an unknown page opens My DPS")
   local f = WarlockSimFrame; f.scripts.OnSizeChanged(f, 1200, 1000); f.scripts.OnSizeChanged(f, 600, 470)
@@ -451,6 +451,266 @@ step('an item that completes a set bonus: the item, the set bonus and the total'
   ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}
   MOCK.equipped[1], MOCK.equipped[5], MOCK.equipped[7] = keep[1], keep[2], keep[3]; WLX.doReadCharacter(); ${pump}
   return string.format('a third Magister piece: item %+.1f, set bonus %+.1f, total %+.1f DPS', it, st, total)`);
+// The History page, against made-up kills (the real ones come from History.lua, which has its own check).
+lua('HT = {}; local real = WLX.history; HT.real = real; HT.page = WLX.db.options.page\n' + `
+  local function find(kind, text, parent) for _, f in ipairs(MOCK.frames) do if f.__kind == kind and f.text == text and (not parent or f.parent == parent) then return f end end; error('no ' .. kind .. ' "' .. text .. '"') end
+  HT.back = find('Button', '< All bosses'); HT.p = HT.back.parent; HT.find = find
+  function HT.plain(t) return (tostring(t):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
+  -- is it (and everything it is in) shown?
+  function HT.on(f) while f do if f.shown == false then return false end; f = f.parent end; return true end
+  function HT.see(pattern) for _, f in ipairs(MOCK.frames) do if f.__kind == 'FontString' and HT.on(f) and HT.plain(f.text):find(pattern) then
+    local q = f; while q do if q == HT.p then return f end; q = q.parent end end end end
+  function HT.row(i) local r = HT.p.rows[i]; local t = {}; for c = 1, #r.cells do t[c] = HT.plain(r.cells[c].text) end; return t, r end
+  function HT.stub(list, view, pending, start)
+    WLX.history = { list = function() return list end, view = view or function() end, pending = function() return pending or 0 end, start = start or function() return false, 'no start' end }
+    return WLX.history
+  end
+  -- nothing over another, nothing outside: the texts of each row, the rows under each other, all inside the page
+  function HT.rowOk(r, w, what)
+    local last = 0
+    local cells = {}; for _, c in ipairs(r.cells) do if c.shown then cells[#cells + 1] = c end end
+    table.sort(cells, function(a, b) return a.points[1][4] < b.points[1][4] end)
+    for _, c in ipairs(cells) do
+      local x = c.points[1][4]; assert(#c.points == 1 and x >= last, what .. ': "' .. c.text .. '" over another, from ' .. x .. ' (' .. last .. ')')
+      last = x + c.width; assert(c.width > 8 and last <= w, what .. ': "' .. c.text .. '" ends at ' .. last .. ' of ' .. w)
+    end
+    if r.back.shown and r.back.wSet then assert(r.back.width <= w, what .. ': bar') end
+  end
+  function HT.geometry(ww, wh)
+    local f = WarlockSimFrame; f.scripts.OnSizeChanged(f, ww, wh)
+    local p, w, h = HT.p, ww - 118 - 4 * 12 + 4, wh - 34 - 50 - 8
+    assert(p.pw - 8 == w and p.ph == h, 'page size ' .. p.pw .. ' ' .. w)
+    if p.list.shown then
+      HT.rowOk(p.listHead, w, 'list head'); local bottom = 28
+      for i, r in ipairs(p.rows) do if r.shown then HT.rowOk(r, w, 'row ' .. i); local y = 28 - r.points[1][5]; assert(y >= bottom, 'rows'); bottom = y + r.height end end
+      assert(bottom <= h, 'the list ends at ' .. bottom .. ' of ' .. h)
+    end
+    if p.scroll.shown then
+      local inner, blocks = w - 24, {}
+      assert(p.child.width <= inner, 'wider than the scroll frame: ' .. p.child.width)
+      for _, l in ipairs(p.lines) do assert(l.points[1][4] + l.width <= inner, 'headline') end
+      assert(p.lines[1].points[1][4] >= p.big.width, 'the headline over the big number')
+      blocks[1] = { 0, p.top.height }
+      for _, pool in ipairs({ p.rowPool, p.headPool, p.parPool }) do for _, r in ipairs(pool) do if r.shown then
+        blocks[#blocks + 1] = { -r.points[1][5], r.h or r.height }
+        if r.cells then HT.rowOk(r, p.child.width, 'detail'); assert(r.width <= p.child.width) else assert(r.points[1][4] + r.width <= p.child.width, 'a sentence too wide') end
+      end end end
+      table.sort(blocks, function(a, b) return a[1] < b[1] end)
+      for i = 2, #blocks do assert(blocks[i][1] >= blocks[i - 1][1] + blocks[i - 1][2], 'one over another at ' .. blocks[i][1]) end
+      local e = blocks[#blocks]; assert(e[1] + e[2] <= p.child.height, 'below the end of the page'); return p.child.height
+    end
+  end
+  HT.sizes = function() HT.geometry(620, 470); HT.geometry(1200, 1000); return HT.geometry(620, 470) end
+  -- ten kills: every colour, no meter numbers, not simmed, next to nothing known
+  local t = time()
+  HT.kills = {
+    { name = 'Ragnaros', zone = 'Molten Core', at = t, seconds = 161.4, dps = 612.3, simDps = 728.1, pct = 84.1 },
+    { name = 'Majordomo Executus the Very Long Named', zone = 'Molten Core', at = t - 86400 * 2, seconds = 59.6, dps = 700, simDps = 735, pct = 95.2 },
+    { name = 'Golemagg', zone = 'Molten Core', at = t - 86400 * 3, seconds = 3601, dps = 640, simDps = 749, pct = 85.4 },
+    { name = 'Shazzrah', at = t - 86400 * 4, seconds = 80, simDps = 702 },
+    { name = 'Geddon', at = t - 86400 * 5, seconds = 80, dps = 577 },
+    { name = 'Garr', at = t - 86400 * 6, seconds = 80 },
+    {}, { name = 'Magmadar', dps = 1234.5, simDps = 1111, pct = 111.1 }, { name = 'Lucifron', pct = 94.6, dps = 1, simDps = 1 }, { name = 'Last', at = 'x', seconds = 'y', dps = 'z' } }
+  HT.detail = { title = 'Ragnaros', sub = 'Molten Core, 29 Nov 20:14, 2:41', dps = 612.3, simDps = 728.1, simErr = 4.2, pct = 84.1, better = 6, build = 'Wrack DS',
+    costs = { { what = 'Time not casting', detail = '12.4 s of the fight you cast nothing while you could have; the sim: 1.0 s on average', dps = 31.5 }, { what = 'Corruption not up', detail = 'up 81%; the sim: 97%', dps = 14.2 },
+      { what = 'Too many Life Taps by a very long sentence', dps = 3.14 }, { what = 'No number' }, {} },
+    costNote = 'The rest is luck and the order of your casts.',
+    facts = { { label = 'Not casting', you = '12.4 s (8%)', sim = '1.0 s', behind = true }, { label = 'Life Taps', you = '4', sim = '3.2' }, { label = 'Only a label' }, {} },
+    spells = { { key = 'shadowBolt', name = 'Shadow Bolt', spellId = 11661, casts = 34, simCasts = 38.2, dmg = 41200, simDmg = 47000, diff = -5800, behind = true },
+      { key = 'corruption', name = 'Corruption of a very long name indeed, rank seven', casts = 8, simCasts = 9, dmg = 9120, simDmg = 9999, diff = 879 }, { key = 'soulFire' }, {} },
+    notes = { 'Your gear was read two minutes before the pull; a change since then does not count in the sim of this fight, and that is a sentence over more than one line.' } }
+`);
+step('History: empty, and with nothing behind it', `local f = WarlockSimFrame; if not f:IsShown() then WLX.toggleWindow() end
+  for _, h in ipairs({ 'none', 'empty', 'nils', 'errors', 'ten' }) do
+    if h == 'none' then WLX.history = nil elseif h == 'empty' then HT.stub({}) elseif h == 'nils' then WLX.history = { list = function() end, view = function() end, pending = function() end, start = function() end }
+    elseif h == 'errors' then local function bad() error('broken') end; WLX.history = { list = bad, view = bad, pending = bad, start = bad } end
+    if h ~= 'ten' then
+      WLX.selectPage('history'); HT.sizes(); assert(HT.see('^No boss kills yet') and HT.see('Wipes are not counted') and HT.see('damage meter'), h .. ': no sentence')
+      assert(not HT.p.list.shown and not HT.p.scroll.shown and not HT.p.sim.shown and not HT.p.back.shown and not WLX.jobRunning(), h .. ': more than the sentence')
+    end
+  end
+  WLX.lastError = nil; WLX.history = HT.real; WLX.selectPage('dps'); WLX.selectPage('history'); WLX.refresh()`);
+step('History: ten kills (colours, no meter numbers, not simmed), small and big window', `HT.stub(HT.kills); WLX.selectPage('history')
+  HT.sizes(); assert(HT.p.list.shown and not HT.p.empty.shown and not HT.p.scroll.shown)
+  local a, r1 = HT.row(1); assert(a[1] == '84%' and a[2] == 'Ragnaros' and a[3]:find('^today %d%d:%d%d$') and a[4] == '2:41' and a[5] == '612' and a[6] == '728', table.concat(a, ' | '))
+  local function raw(i) return HT.p.rows[i].cells[1].text end
+  assert(raw(1):find('ff8040') and raw(2):find('40d040') and raw(3):find('ffd100') and raw(8):find('40d040') and raw(9):find('40d040'), 'colours')
+  assert(HT.row(3)[4] == '60:01' and HT.row(2)[4] == '1:00', 'length')
+  local s = HT.row(4); assert(s[1] == '-' and s[5] == '-' and s[6] == '702', 'no meter numbers: ' .. table.concat(s, ' | '))
+  local g = HT.row(5); assert(g[1] == '-' and g[5] == '577' and g[6] == '-', 'no sim, none waiting')
+  assert(HT.row(7)[2] == 'Unknown boss' and HT.row(10)[4] == '-', 'nothing known')
+  HT.stub(HT.kills, nil, 2); WLX.refresh(); g = HT.row(5); assert(g[1] == '...' and g[6] == '...' and HT.row(4)[1] == '-', 'waiting for the sim: ' .. table.concat(g, ' | '))
+  assert(HT.see('^2 kills not simmed yet') and HT.p.sim.shown, 'the Sim button')
+  for i = 1, 10 do local r = HT.p.rows[i]; r.scripts.OnEnter(r); r.scripts.OnLeave(r) end
+  r1.scripts.OnEnter(r1); assert(GameTooltip.text:find('Molten Core', 1, true)); HT.p.rows[2].scripts.OnEnter(HT.p.rows[2]); assert(GameTooltip.text:find('Majordomo Executus the Very Long Named', 1, true), 'the long name in the tooltip')
+  HT.stub({ HT.kills[1] }); WLX.refresh(); assert(HT.p.rows[1].shown and not HT.p.rows[2].shown, 'one kill')`);
+step('History: a kill and back, everything in its order', `HT.stub(HT.kills, function(e) return HT.detail end); WLX.selectPage('history'); local p = HT.p
+  p.rows[1].scripts.OnClick(p.rows[1]); assert(p.scroll.shown and p.back.shown and not p.list.shown and not p.about.shown and p.title.text == 'Ragnaros')
+  local h = HT.sizes()
+  assert(HT.plain(p.big.text) == '84%' and p.big.text:find('ff8040'), p.big.text); assert(HT.plain(p.lines[1].text) == 'of the sim:  you 612.3 DPS,  the sim 728.1 +- 4.2', p.lines[1].text)
+  assert(p.lines[2].text == HT.detail.sub and p.lines[3].text == "Better than 6% of the sim's fights. The sim played Wrack DS", p.lines[3].text)
+  local function y(pattern) local f = HT.see(pattern); assert(f, 'missing ' .. pattern); while f.parent ~= p.child do f = f.parent end; return -f.points[1][5] end
+  local order = { y('^What it cost you$'), y('^Time not casting$'), y('^Corruption not up$'), y('^The rest is luck'), y('^How you played$'), y('^Not casting$'), y('^Spells$'), y('^Shadow Bolt$'), y('^Your gear was read') }
+  for i = 2, #order do assert(order[i] > order[i - 1], 'order ' .. i) end
+  assert(HT.see('^%-32 DPS$') and HT.see('^%-3.1 DPS$') and HT.see('^34 / 38.2$') and HT.see('^41.2k$') and HT.see('^%-5800$') and HT.see('^%+879$') and HT.see('^9120$'), 'numbers')
+  local first = p.rowPool[1]; first.scripts.OnEnter(first); assert(GameTooltip.text:find('12.4 s of the fight you cast nothing', 1, true) and first.cells[3].text:find('ff6060') and first.back.shown, 'the biggest first')
+  for _, r in ipairs(p.rowPool) do r.scripts.OnEnter(r); r.scripts.OnLeave(r) end; p.top.scripts.OnEnter(p.top); assert(GameTooltip.text:find('Ragnaros', 1, true))
+  HT.back.scripts.OnClick(HT.back); assert(p.list.shown and p.about.shown and not p.scroll.shown and not p.back.shown, 'back')
+  p.rows[4].scripts.OnClick(p.rows[4]); WLX.selectPage('raid'); WLX.selectPage('history'); assert(p.list.shown, 'opened again: the list')
+  -- the opened kill drops out of the ten, or comes back as another table
+  p.rows[2].scripts.OnClick(p.rows[2]); local k2 = {}; for k, v in pairs(HT.kills[2]) do k2[k] = v end; HT.stub({ HT.kills[1], k2 }, function(e) assert(e == k2); return HT.detail end); WLX.refresh(); assert(p.scroll.shown, 'found again')
+  HT.stub({ HT.kills[1] }, function() return HT.detail end); WLX.refresh(); assert(p.list.shown and not p.scroll.shown, 'gone: the list')
+  return 'the longest kill is ' .. h .. ' high'`);
+step('History: a kill with parts missing (each field in turn, no meter, no sim, no costs)', `local p, n = HT.p, 0
+  local function try(v, pending, start) HT.stub(HT.kills, function() return v end, pending, start); p.open(HT.kills[1]); HT.sizes(); n = n + 1 end
+  local keys = {}; for k in pairs(HT.detail) do keys[#keys + 1] = k end
+  for _, k in ipairs(keys) do local v = {}; for a, b in pairs(HT.detail) do if a ~= k then v[a] = b end end; try(v); for _, r in ipairs(p.rowPool) do r.scripts.OnEnter(r) end; p.top.scripts.OnEnter(p.top) end
+  for _, list in ipairs({ 'costs', 'facts', 'spells' }) do for _, e in ipairs(HT.detail[list]) do for k in pairs(e) do
+    local v, e2 = {}, {}; for a, b in pairs(HT.detail) do v[a] = b end; for a, b in pairs(e) do if a ~= k then e2[a] = b end end; v[list] = { e2 }; try(v) end end end
+  try({}); try(nil); assert(HT.see('could not be worked out')); WLX.refresh()
+  try({ dps = 600, simDps = 650, pct = 92.3, costs = {} }); assert(HT.see('^Nothing stands out'), 'no mistakes'); assert(p.big.text:find('ffd100'))
+  try({ simDps = 650, costs = { { what = 'Time not casting', dps = 5 } } }); assert(HT.plain(p.big.text) == '?' and HT.see('damage meter gave no numbers') and HT.see('^Time not casting$') and HT.see('no DPS of yours,  the sim 650'), 'no meter')
+  try({ simDps = 650, costs = {}, notes = { 'The damage meter had nothing.' } }); assert(not HT.see('gave no numbers'), 'said twice')
+  try({ dps = 600, facts = HT.detail.facts, spells = { { name = 'Shadow Bolt', casts = 30, dmg = 12000 } } }, 1); assert(HT.plain(p.big.text) == '600' and HT.see('^Not simmed yet: press Sim') and p.sim.shown and HT.see('^Not casting$') and HT.see('^12.0k$'), 'not simmed yet')
+  try({ dps = 600, simDps = 650, pct = 92.3, costs = {}, costNote = 'Nothing stands out. What is left is luck.', notes = { 'What is left is luck.', 'Another note. Nothing stands out.' } })
+  do local n1, all = 0, {}; for _, t in ipairs(p.parPool) do if t.shown then n1 = n1 + 1; all[n1] = HT.plain(t.text) end end
+    assert(table.concat(all, '|') == 'Nothing stands out.|What is left is luck.|Another note.', 'a sentence twice: ' .. table.concat(all, '|')) end
+  -- a cost note without costs stands alone: never with "no sim" / "not simmed yet" / the meter, simmed or not, while another kill waits or not
+  for _, v in ipairs({ { dps = 600 }, { simDps = 650 }, { dps = 600, simDps = 650 }, {} }) do for wait = 0, 1 do
+    v.costNote = 'Too short a fight to judge.'; v.notes = { 'Too short a fight to judge.' }; try(v, wait)
+    local n1 = 0; for _, t in ipairs(p.parPool) do if t.shown then n1 = n1 + 1; assert(HT.plain(t.text) == v.costNote and t.text:find('aaaaaa'), t.text) end end; assert(n1 == 1, 'sentences: ' .. n1)
+  end end
+  -- a loose meter: numbers, but no percentage and no differences
+  try({ dps = 612, simDps = 728, costNote = 'Not judged.', spells = { { name = 'Shadow Bolt', casts = 30, simCasts = 31, dmg = 12000, simDmg = 13000 } } })
+  assert(HT.plain(p.big.text) == '?' and HT.plain(p.lines[1].text) == 'you 612.0 DPS,  the sim 728.0', p.lines[1].text); do local r; for _, x in ipairs(p.rowPool) do if x.shown then r = x end end; assert(HT.plain(r.cells[5].text) == '-', 'a difference') end
+  try({ dps = 612, simDps = 728 }, 1); assert(HT.see('^There are no numbers of this fight') and not HT.see('[Nn]ot simmed yet'), 'simmed, not judged')
+  try({ dps = 600 }, 0); assert(HT.see('^There is no sim of this fight') and not p.sim.shown, 'never simmed')
+  MOCK.combat = true; try({ dps = 600 }, 1); assert(HT.see('waits until you are out of combat') and p.sim.enabled == false, 'in combat'); MOCK.combat = false; WLX.refresh(); assert(p.sim.enabled)
+  HT.stub(HT.kills); WLX.selectPage('history'); return n .. ' variants'`);
+step('History: a kill whose character is read once more; a kill that will never be simmed beside one that waits', `local p, starts = HT.p, 0
+  local kills = { { name = 'Wait', at = 3, seconds = 60, dps = 500, waiting = true }, { name = 'Never', at = 2, seconds = 60, dps = 400 }, { name = 'Next', at = 1, seconds = 60 } }
+  local h = HT.stub(kills, function(e) return { title = e.name, dps = e.dps, simDps = e.simDps, costNote = e.name == 'Never' and 'It could not be simmed.' or nil } end, 0)
+  h.start = function() starts = starts + 1; return WLX.startJob('Kills', 1, function(j) j.result.kind = 'history'; h.pending = function() return 0 end; coroutine.yield() end) end
+  WLX.selectPage('history'); assert(starts == 0 and not p.sim.shown and HT.row(1)[1] == '...' and HT.row(1)[6] == '...' and HT.row(2)[1] == '-' and HT.row(3)[1] == '-', 'waiting only')
+  local r = p.rows[1]; r.scripts.OnEnter(r); assert(GameTooltip.text:find('read once more half a minute', 1, true), 'the tooltip'); p.open(kills[1]); HT.sizes(); assert(HT.see('^Not simmed yet: your character is read once more') and not p.sim.shown, 'the detail'); HT.back.scripts.OnClick(HT.back)
+  local real = h.start; h.start = function() starts = starts + 1; return false, 'Not now.' end
+  h.pending = function() return 1 end; h.onChange(); assert(starts == 1 and HT.row(1)[1] == '...' and HT.row(2)[1] == '-' and HT.row(3)[1] == '...', 'another kill waits: ' .. HT.row(2)[1]); p.open(kills[2]); assert(HT.see('^It could not be simmed') and not HT.see('[Nn]ot simmed'), 'never'); HT.back.scripts.OnClick(HT.back)
+  -- it is ready: in combat it stays, then the page starts the sim; not with the window closed
+  kills[1].waiting = nil; h.start = real; starts = 0
+  MOCK.combat = true; h.onChange(); assert(starts == 0); MOCK.combat = false; h.onChange(); assert(starts == 1 and WLX.jobRunning(), 'ready: not started'); while WLX.jobRunning() do MOCK.frame() end
+  -- closed: nothing of the page runs, whatever happens
+  local asked = 0; for _, k in ipairs({ 'list', 'view', 'pending', 'start' }) do local f = h[k]; h[k] = function(...) asked = asked + 1; return f(...) end end
+  WLX.toggleWindow(); h.pending = function() asked = asked + 1; return 2 end; asked = 0
+  for i = 1, 50 do MOCK.frame() end; MOCK.fire('PLAYER_REGEN_DISABLED'); MOCK.fire('PLAYER_REGEN_ENABLED'); h.onChange(); WLX.refresh(); assert(asked == 0 and starts == 1 and not WLX.jobRunning(), 'asked with the window closed: ' .. asked)
+  local up = 0; for _, f in ipairs(MOCK.frames) do if f.scripts.OnUpdate then local q = f; while q do if q == p then up = up + 1 end; q = q.parent end end end; assert(up == 0, 'a timer on the page')
+  HT.stub(HT.kills); WLX.toggleWindow(); WLX.selectPage('dps')`);
+step('History: the sim of the kills (opens, Stop, closed and opened again, combat, other sims)', `local p, f, starts, pend = HT.p, WarlockSimFrame, 0, 2
+  local kills = { { name = 'A', at = 1, seconds = 60, dps = 500 }, { name = 'B', at = 2, seconds = 60, dps = 500 } }
+  local h = HT.stub(kills, function(e) return { title = e.name, dps = e.dps, simDps = e.simDps, pct = e.pct, costs = e.simDps and {} or nil } end)
+  h.pending = function() local n = 0; for _, e in ipairs(kills) do if not e.simDps then n = n + 1 end end; return n end
+  local broken
+  h.start = function()
+    starts = starts + 1
+    return WLX.startJob('Your kills', 10, function(j)
+      for _, e in ipairs(kills) do if not e.simDps and not broken then for i = 1, 5 do j.done = j.done + 1; coroutine.yield() end; e.simDps, e.pct = 625, 80; h.onChange() end end
+      for i = 1, 3 do coroutine.yield() end
+      j.result.kind = 'history'
+    end)
+  end
+  local function pump() local n = 0; while WLX.jobRunning() do MOCK.frame(); n = n + 1; assert(n < 1000) end end
+  WLX.selectPage('dps'); local head = MOCK.findLike('FontString', ' DPS  |cffaaaaaa'); local before, last = head and head.text, WLX.lastResult
+  for i = 1, 5 do MOCK.frame() end; assert(starts == 0 and not WLX.jobRunning(), 'simmed with the page closed')
+  -- in combat nothing starts; it starts when the fight is over
+  MOCK.combat = true; WLX.selectPage('history'); p.sim.scripts.OnClick(p.sim); assert(starts == 0 and not WLX.jobRunning() and HT.see('waits until you are out of combat'), 'started in combat')
+  WLX.selectPage('dps'); MOCK.combat = false; MOCK.fire('PLAYER_REGEN_ENABLED'); assert(starts == 0, 'started on another page')
+  MOCK.combat = true; WLX.selectPage('history'); MOCK.combat = false; MOCK.fire('PLAYER_REGEN_ENABLED'); assert(starts == 1 and WLX.jobRunning(), 'not started after the fight')
+  assert(HT.see('^Simming your kills') and not p.sim.shown and HT.row(1)[1] == '...', 'while it runs')
+  p.rows[1].scripts.OnClick(p.rows[1]); assert(HT.see('^Simming%.%.%.$') and HT.plain(p.big.text) == '500', 'the kill while it runs')
+  -- Stop: not again by itself, also not by a new kill; the Sim button does
+  MOCK.frame(); MOCK.click('Stop'); assert(not WLX.jobRunning() and p.sim.shown and HT.see('press Sim'), 'after Stop')
+  h.onChange(); WLX.refresh(); MOCK.fire('PLAYER_REGEN_ENABLED'); assert(starts == 1, 'started again after Stop')
+  p.sim.scripts.OnClick(p.sim); assert(starts == 2 and WLX.jobRunning(), 'the Sim button'); MOCK.click('Stop'); assert(starts == 2)
+  -- closed and opened again
+  WLX.toggleWindow(); assert(not f:IsShown()); h.onChange(); assert(starts == 2 and not WLX.jobRunning(), 'started with the window closed')
+  WLX.toggleWindow(); assert(starts == 3 and WLX.jobRunning() and p.list.shown, 'opened again'); pump()
+  assert(starts == 3 and HT.row(1)[1] == '80%' and HT.row(2)[6] == '625' and not p.sim.shown and HT.see('^Your last boss kills'), 'the result')
+  assert(WLX.lastResult == last and (not head or head.text == before), 'another page was touched'); assert(MOCK.findLike('FontString', 'Your kills are simmed: 10 fights'), 'the line at the bottom')
+  -- a new kill while the page is open; one that cannot be simmed does not go round and round
+  table.insert(kills, 1, { name = 'C', at = 3, seconds = 60, dps = 450 }); h.onChange(); assert(starts == 4); pump(); assert(HT.row(1)[1] == '80%' and starts == 4)
+  broken = true; table.insert(kills, 1, { name = 'D', at = 4, seconds = 60 }); h.onChange(); assert(starts == 5); pump(); for i = 1, 5 do MOCK.frame() end; assert(starts == 5 and not WLX.jobRunning() and p.sim.shown, 'round and round')
+  broken = nil
+  -- another sim is running: it waits for that one, then sims
+  WLX.selectPage('dps'); WLX.startJob('Other', 3, function(j) for i = 1, 3 do coroutine.yield() end; j.result.kind = 'item' end); local keep = WLX.onItemResult; WLX.onItemResult = nil
+  WLX.selectPage('history'); assert(starts == 5 and HT.see('another sim is running'), 'while another sim runs'); pump(); assert(starts == 6, 'after the other sim: ' .. starts); WLX.onItemResult = keep
+  -- an error in it, a start that is refused, partial results
+  table.insert(kills, 1, { name = 'E', at = 5, seconds = 60 }); h.start = function() return false, 'Your character was not read yet.' end; WLX.selectPage('history'); assert(HT.see('Your character was not read yet'), 'why it does not start')
+  h.start = function() starts = starts + 1; return WLX.startJob('Your kills', 1, function() error('oops') end) end
+  WLX.selectPage('history'); pump(); assert(starts == 7 and p.sim.shown and not WLX.jobRunning(), 'after an error'); WLX.lastError = nil
+  WLX.onJobPartial({ kind = 'history' }); WLX.showResult({ kind = 'history' }); assert(WLX.lastResult == last)
+  for _, k in ipairs({ 'dps', 'whatif', 'builds', 'items' }) do WLX.selectPage(k) end; assert(not head or head.text == before, 'My DPS was touched')
+  WLX.history = HT.real; WLX.selectPage('dps'); WarlockSimFrame.scripts.OnSizeChanged(WarlockSimFrame, 660, 520); return starts .. ' sims started'`);
+step('History: a kill played through the real recorder, its real sim, and what the page shows of it (smallest and largest window)', `local p, HI = HT.p, WLX.history; assert(HI == HT.real, 'the real one')
+  local store = WLX.charStore(true); local keep = { store.history, MOCK.meter, MOCK.mana }
+  store.history = nil; MOCK.units = {}; MOCK.time = 100000; MOCK.mana = 3000; MOCK.meter = { sessions = {} }; WLX.doReadCharacter(); ${pump}; if not WarlockSimFrame:IsShown() then WLX.toggleWindow() end; WLX.selectPage('dps')
+  local function wait(s) local to = MOCK.time + s; while MOCK.time < to - 1e-9 do MOCK.time = math.min(to, MOCK.time + 0.1); MOCK.frame() end end
+  local guid = 0
+  local function ev(e, ...) MOCK.fire('UNIT_SPELLCAST_' .. e, 'player', ...) end
+  local function cast(k, len, stop) guid = guid + 1; local g, id = 'Cast-' .. guid, WLX.SPELLS[k].id; ev('SENT', 'Ragnaros', g, id)
+    if len then ev('START', g, id); wait(stop or len); ev(stop and 'INTERRUPTED' or 'SUCCEEDED', g, id); ev('STOP', g, id) else ev('SUCCEEDED', g, id); wait(1.5) end end
+  -- a kill with mistakes: Corruption once, a Life Tap, a cast stopped, 15 s of nothing; a wipe before it is not kept
+  local function fight(kill) local t0 = MOCK.time; MOCK.combat = true; MOCK.fire('ENCOUNTER_START', 672, 'Ragnaros', 9, 40)
+    cast('corruption'); cast('immolate', 1.5); for i = 1, 12 do cast('shadowBolt', 2.5) end; cast('lifeTap'); cast('shadowBolt', 2.5, 1.4); wait(15); for i = 1, 6 do cast('shadowBolt', 2.5) end
+    MOCK.fire('ENCOUNTER_END', 672, 'Ragnaros', 9, 40, kill)
+    table.insert(MOCK.meter.sessions, 1, { id = #MOCK.meter.sessions + 1, name = 'Ragnaros', sec = MOCK.time - t0, total = 41234, boss = 40000,
+      spells = { { WLX.SPELLS.shadowBolt.id, 31000 }, { WLX.SPELLS.immolate.id, 4200 }, { WLX.SPELLS.corruption.id, 2034 }, { 11763, 4000, 'Zun' } } })
+    MOCK.combat = false; MOCK.fire('PLAYER_REGEN_ENABLED'); local T = MOCK.time - t0; wait(3); return T end
+  fight(0); assert(#HI.list() == 0 and HI.pending() == 0, 'a wipe was kept')
+  local T = fight(1); local e = HI.list()[1]; assert(#HI.list() == 1 and e.total == 41234 and not WLX.jobRunning(), tostring(HI.lastError)); wait(35); assert(HI.pending() == 1 and not e.waiting, 'not ready to be simmed'); assert(not WLX.jobRunning(), 'simmed by itself')
+  assert(math.abs(e.seconds - T) < 0.01 and math.abs(e.dps - 41234 / T) < 0.05, 'the length and the DPS'); assert(HI.view(e).simDps == nil)
+  -- opening the page sims it; My DPS keeps its result
+  local last = WLX.lastResult
+  WLX.selectPage('history'); assert(WLX.jobRunning() and HT.see('^Simming your kills'), 'the sim does not start'); ${pump}
+  assert(e.simDps and e.pct and HI.pending() == 0 and WLX.lastResult == last and not p.sim.shown, 'simmed'); HT.sizes()
+  local function f0(x, d) return string.format('%.' .. (d or 0) .. 'f', x) end
+  local function big(x) if x == nil then return '-' end; return math.abs(x) >= 10000 and f0(x / 1000, 1) .. 'k' or f0(x) end
+  local l = HT.row(1); assert(l[1] == f0(e.pct) .. '%' and l[2] == 'Ragnaros' and l[5] == f0(e.dps) and l[6] == f0(e.simDps), table.concat(l, ' | '))
+  p.rows[1].scripts.OnClick(p.rows[1]); assert(p.scroll.shown and p.title.text == 'Ragnaros')
+  -- every row on the screen, from the top down, against HI.view
+  local v, heights = HI.view(e), {}; assert(#v.costs >= 2 and #v.facts >= 5 and #v.spells >= 4 and #v.notes >= 1, 'costs ' .. #v.costs .. ' facts ' .. #v.facts .. ' spells ' .. #v.spells)
+  local function has(list, f, x) for _, r in ipairs(list) do if r[f] == x then return r end end; error('no ' .. x) end
+  assert(has(v.costs, 'what', 'Time not casting') and has(v.costs, 'what', 'Casts you stopped') and has(v.facts, 'label', 'Life Taps').you == '1' and has(v.facts, 'label', 'Not casting').behind and has(v.facts, 'label', 'Mana left').you == '3,000')
+  local sb = has(v.spells, 'key', 'shadowBolt'); assert(sb.casts == 18 and sb.dmg == 31000 and has(v.spells, 'key', 'corruption').casts == 1 and has(v.spells, 'key', 'pet:firebolt').dmg == 4000)
+  assert(math.abs(v.pct - 100 * v.dps / v.simDps) < 1e-9 and v.pct == e.pct and v.simDps == e.simDps)
+  local want = {}
+  for _, c in ipairs(v.costs) do want[#want + 1] = { c.what, c.detail, f0(-c.dps, c.dps < 10 and 1 or 0) .. ' DPS' } end
+  for _, x in ipairs(v.facts) do want[#want + 1] = { x.label, x.you, x.sim or '-', behind = x.behind, col = 2 } end
+  for _, s in ipairs(v.spells) do
+    local n, m = s.casts and f0(s.casts) or '-', s.simCasts and f0(s.simCasts, s.simCasts == math.floor(s.simCasts) and 0 or 1) or '-'
+    want[#want + 1] = { s.name, (n == '-' and m == '-') and '-' or n .. ' / ' .. m, big(s.dmg), big(s.simDmg), s.diff and (s.diff > 0 and '+' or '') .. big(s.diff) or '-', behind = s.behind, col = 1 }
+  end
+  for _, size in ipairs({ { 620, 470 }, { 1200, 1000 } }) do
+    heights[#heights + 1] = HT.geometry(size[1], size[2]); assert(p.scroll.shown and HT.on(p.child))
+    assert(HT.plain(p.big.text) == f0(v.pct) .. '%' and HT.plain(p.lines[1].text) == 'of the sim:  you ' .. f0(v.dps, 1) .. ' DPS,  the sim ' .. f0(v.simDps, 1) .. ' +- ' .. f0(v.simErr, 1) and p.lines[2].text == v.sub, p.lines[1].text)
+    assert(p.lines[3].text == 'Better than ' .. f0(v.better) .. "% of the sim's fights. The sim played " .. v.build, p.lines[3].text)
+    local rows = {}; for _, r in ipairs(p.rowPool) do if r.shown then rows[#rows + 1] = r end end
+    table.sort(rows, function(a, b) return a.points[1][5] > b.points[1][5] end); assert(#rows == #want, #rows .. ' rows, ' .. #want .. ' in the view')
+    for i, x in ipairs(want) do
+      local got = {}; for c, t in ipairs(rows[i].cells) do if t.shown then got[#got + 1] = HT.plain(t.text) end end
+      assert(table.concat(got, ' | ') == table.concat(x, ' | '), size[1] .. ', row ' .. i .. ': ' .. table.concat(got, ' | ') .. '  instead of  ' .. table.concat(x, ' | '))
+      if x.col then assert((rows[i].cells[x.col].text:find('ff9040') ~= nil) == (x.behind == true), 'the colour of ' .. x[1]) end
+      assert(HT.on(rows[i]), 'hidden: ' .. x[1])
+    end
+    local notes = { v.costNote }; for _, n in ipairs(v.notes) do notes[#notes + 1] = n end
+    for _, n in ipairs(notes) do local seen; for _, t in ipairs(p.parPool) do if t.shown and HT.plain(t.text) == n then seen = true end end; assert(seen, 'a sentence is missing: ' .. n) end
+  end
+  HT.back.scripts.OnClick(HT.back); assert(p.list.shown)
+  local said = string.format('%.0f%% of the sim (%.1f / %.1f DPS), %d costs, %d facts, %d spells; the detail is %.0f / %.0f high', v.pct, v.dps, v.simDps, #v.costs, #v.facts, #v.spells, heights[1], heights[2])
+  -- at the next start the saved kill is shown as it was
+  store.history = WLX.copy(store.history); WLX.selectPage('dps'); WLX.selectPage('history'); assert(not WLX.jobRunning() and HT.row(1)[1] == f0(v.pct) .. '%', 'after a reload')
+  store.history, MOCK.meter, MOCK.mana = keep[1], keep[2], keep[3]; MOCK.time = nil; WLX.selectPage('dps'); WarlockSimFrame.scripts.OnSizeChanged(WarlockSimFrame, 660, 520); return said`);
+step('the side menu fits at the smallest size', `local b = 0; local n = 0
+  for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.parent == WarlockSimFrame and f.bg and f.width == 114 then n = n + 1; b = math.max(b, -f.points[1][5] + f.height) end end
+  assert(n == 8 and b <= 470 - 50, n .. ' entries down to ' .. b); return n .. ' entries, down to ' .. b .. ' of 420'`);
 step('/wsim test', 'SlashCmdList.WARLOCKSIM("test"); local t = WLX.db.selfTest; assert(t and t.ok, "self-test failed: " .. table.concat(t and t.lines or {}, " | ")); return t.fights .. " fights match"');
 step('/wsim dump, read, help, close', 'WLX.char.raw = {}; SlashCmdList.WARLOCKSIM("dump"); assert(WLX.db.dump.character.raw.nodeCount == #WLX.TALENTS and #WLX.db.dump.character.raw.auras > 0, "the dump reads the character fresh"); local sa = WLX.db.dump.character.sacrificeAura; assert(sa and sa.name == "Burning Fel" and sa.id == 18791, "the sacrifice buff as the game named it"); SlashCmdList.WARLOCKSIM("read"); SlashCmdList.WARLOCKSIM("help"); SlashCmdList.WARLOCKSIM(""); assert(not WarlockSimFrame:IsShown()); MOCK.fire("PLAYER_LOGOUT"); assert(WLX.db.settings.v == 1)');
 step('a second session starts from the saved settings', 'local saved = WarlockSimDB; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.db == saved and WLX.cfg.fight.duration == 180)');

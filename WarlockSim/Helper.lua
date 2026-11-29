@@ -273,6 +273,14 @@ function H.sync(S, P)
   S.lastSpend, S.spendAt = P.lastSpend or -huge, nil                -- the plan stands where the cast before has ended
 end
 
+-- A rule of the build's own asks only for the talent, the cooldown and its condition, as on the website. Spells the game
+-- would refuse right now are not shown: Conflagrate without your Immolate, Shadowburn and Soul Fire without a Soul Shard.
+local function refused(S, k)
+  if k == 'conflagrate' then return not (S.dotLeft('immolate') > 0) end
+  if k == 'shadowburn' then return not (S.shards > 0) end
+  if k == 'soulFire' then return not (S.shards > 0 or S.buff('decimation')) end
+  return false
+end
 -- The spell the priority list casts at P.t (as the sim's pickAction and decide): its key and its place in the list.
 -- excludeFrom: only actions above that place (a channel is cut for those).
 function H.decide(C, P, S, excludeFrom)
@@ -284,7 +292,7 @@ function H.decide(C, P, S, excludeFrom)
     if a then
       S.nextTarget = 0; S.actionIndex = i
       local ok, k = pcall(a.pick, S)
-      if ok and k and sub(k, 1, 5) ~= 'swap:' and C.tbl[k] then key, idx = k, i; break end
+      if ok and k and sub(k, 1, 5) ~= 'swap:' and C.tbl[k] and not (a.rule and refused(S, k)) then key, idx = k, i; break end
     end
   end
   if not key then return nil end
@@ -551,6 +559,20 @@ function H.startFight(now, t0)
 end
 function H.endFight() H.F = nil end
 
+-- The place in the list of the channel you just started: what stands above it may cut it. A rule of the build's own has
+-- no key of its own spell: it is the line the bar showed if that is a rule for this channel, else the action named like
+-- the spell, else the lowest rule that casts it. (A line's "cast again on itself after its tick N" is not followed by the
+-- helper - as for the Wrack action's own number: it lets a channel run out unless something above it is ready.)
+function H.channelLine(C, k)
+  local i = H.view and H.view.idx
+  local a = i and C.acts[i]
+  if a and a.rule and a.rule.spell == k and H.view.keys[1] == k then return i end
+  i = indexOf(C.rot, k)
+  if i then return i end
+  for j = #C.rot, 1, -1 do a = C.acts[j]; if a and a.rule and a.rule.spell == k then return j end end
+  return #C.rot + 1
+end
+
 function H.onCast(event, unit, castGUID, spellID)
   if unit ~= 'player' then return end
   local now = GetTime()
@@ -569,7 +591,7 @@ function H.onCast(event, unit, castGUID, spellID)
     if not k then return end
     local _, _, _, _, endMs = call(UnitChannelInfo, 'player')
     local s = C.SPELLS[k]
-    F.channel = { key = k, finish = type(endMs) == 'number' and endMs / 1000 or now + (s and s.duration or 0), idx = indexOf(C.rot, k) or (#C.rot + 1) }
+    F.channel = { key = k, finish = type(endMs) == 'number' and endMs / 1000 or now + (s and s.duration or 0), idx = H.channelLine(C, k) }
   elseif event == 'UNIT_SPELLCAST_CHANNEL_STOP' then
     F.channel = nil
   elseif event == 'UNIT_SPELLCAST_STOP' or event == 'UNIT_SPELLCAST_FAILED' or event == 'UNIT_SPELLCAST_INTERRUPTED' then
@@ -614,7 +636,7 @@ function H.plan(now)
     local k, ki = H.decide(C, P, S)
     if not k then break end
     v.keys[n] = k
-    if n == 1 then v.extras = H.extras(C, P, S, k, ki); F.actOpen = P.actOpen or F.actOpen end
+    if n == 1 then v.idx = ki; v.extras = H.extras(C, P, S, k, ki); F.actOpen = P.actOpen or F.actOpen end
     local s = C.SPELLS[k]
     local done = (k == 'lifeTap' or (s and s.kind == 'channel')) and P.t or P.t + H.castTime(C, P, k)
     local nextT = P.t + H.occupies(C, P, k) + C.lat

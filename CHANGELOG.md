@@ -3,6 +3,27 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.0
+
+- New page **History**: the last 10 bosses you killed (raid and dungeon, per character; wipes are not kept), and how you
+  did next to what the sim does with your character in the same time.
+  - First your percentage of the sim, then *What it cost you*: time not casting, casts you stopped, DoTs that ran out or
+    were cast again too early, Life Taps you did not need, dead time and your demon, each as the DPS it took, biggest first.
+  - Then the facts (not casting, how long each DoT was up, Life Taps, mana left) and your casts and damage per spell, each
+    beside the sim's.
+  - Your damage comes from the game's own damage meter, which addons can read after combat; your casts are noted during
+    the fight. With the meter off, the kill is kept without damage.
+  - The sim plays your talents, gear and Raid setup as they were at the kill, on one boss for the same time. It runs only
+    while the History page is open, never in combat. Your damage includes hits on adds.
+  - Your character is read once more when you have been out of combat for half a minute, so that trinkets and potions still
+    running at the end of the fight do not count; the kill can be simmed after that.
+- Your own character with a loaded build's priority list now plays that build's own rules, groups and variables too. Before,
+  they were left out without a word. A line whose talent you do not have, or whose condition cannot be read, is named in
+  the notes. The helper bar follows these lines as well.
+- A loaded build keeps numbers like a cast time or the execute % in its conditions after a reload. If you loaded such a
+  build before this version, load its code again.
+- After installing, restart the game (a new file); `/reload` is not enough.
+
 ## v0.18.15
 
 - From the website (its v233, from public combat logs): reaction time around channels.

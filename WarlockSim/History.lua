@@ -1,0 +1,1148 @@
+-- The History page's data: the last 10 bosses you killed, and how you did next to what the sim does in the same time.
+--
+-- Recording: while an encounter runs (and 15 s before it) the game's reports of your own casts are noted, nothing else;
+-- they are looked at once, after the kill, and only the sums are kept (never the list of casts). A wipe is thrown away.
+-- Your damage comes from the game's own damage meter, which addons can read out of combat only. Anything the game hides
+-- ("secret values") counts as unknown.
+-- With each kill go your character, the Raid setup and your choices as they were then, so the sim of it stays the same
+-- whatever you change later. The sim itself runs when the History page asks for it (HI.start), never by itself.
+--
+-- A kill (WarlockSimDB.chars[you].history[i], newest first, at most MAX_KILLS):
+--   v, name, zone, at, seconds   the boss, when, how long
+--   dps, total, petDmg, boss     from the meter (nil without it); boss = your damage on the boss alone, when readable
+--   loose    the meter's fight was clearly longer than the boss (its damage is not this fight's alone)
+--   waiting  your character is still to be read without the procs of the fight; not simmed until then
+--   spells = { { id, name, key, pet, dmg }, ... }   the meter's rows; key = the sim's name for it
+--   casts = { [key] = n }, busy, dead, stopped = { n, s }, cut = { [key] = { n, ticks } }, up = { [key] = seconds },
+--   hidden, onBoss, offBoss, bosses, endMana, maxMana, notes, noSim = why it is never simmed
+--   snap = { ch, set, o, tpl, cons }   your character, settings, choices, a loaded build's code, consumables in your numbers
+--   sim = { dps, err, sd, min, max, n, dur, busy, taps, minMana, endMana, maxMana, up, spells, pet, build }, simDps, pct, better
+local ADDON, WL = ...
+if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
+
+local HI = {}
+WL.history = HI
+HI.onChange = nil                                           -- the page's function: the list or a kill has changed
+
+local floor, max, min, huge = math.floor, math.max, math.min, math.huge
+local copy = WL.copy
+local MAX_KILLS = 10
+local BEFORE = 15                  -- seconds of casts kept from before the pull
+local MAX_EVENTS = 20000           -- a fight never has more; a stop for the unforeseen
+local FIRST_LOOK, RETRY, GIVE_UP = 2, 2, 60   -- seconds after combat: the first look at the meter, between looks, the last
+local LAST = 1800                  -- seconds after the kill at which a kill is kept without the meter at the latest
+local CALM, CALM_LAST = 30, 300    -- seconds out of combat before your numbers are read once more (without the procs of the
+                                   -- fight); seconds after the kill at which the first reading counts
+local SHORT, LONG = 15, 1800       -- a shorter fight is not judged; a longer one is simmed this long
+local SIM_FIGHTS = 200
+
+local function isSecret(v) return issecretvalue ~= nil and issecretvalue(v) == true end
+local function plain(v, kind) if v == nil or isSecret(v) or type(v) ~= kind then return nil end; return v end
+-- A call's first results with everything hidden taken out (nil when it fails).
+local function seen(v) if isSecret(v) then return nil end; return v end
+local function pass(ok, a, b, c, d) if not ok then return nil end; return seen(a), seen(b), seen(c), seen(d) end
+local function call(fn, ...) if type(fn) ~= 'function' then return nil end; return pass(pcall(fn, ...)) end
+local function num(v) local n = plain(v, 'number'); if n and n == n and n ~= huge and n ~= -huge then return n end; return nil end
+local function inCombat() return InCombatLockdown ~= nil and InCombatLockdown() and true or false end
+local function spellName(id) return plain(call(C_Spell and C_Spell.GetSpellName, id), 'string') end
+local function changed() if HI.onChange then pcall(HI.onChange) end end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the character and the settings of a kill -> what the sim and the judging need
+-- ---------------------------------------------------------------------------------------------------------------------
+local PET_BY_NPC = { ['416'] = 'imp', ['1863'] = 'succubus', ['417'] = 'felhunter', ['1860'] = 'voidwalker' }
+local OIL_BY_ENCHANT = { [2627] = 'wizardOil', [2628] = 'brilliantWizardOil', [2685] = 'blessedWizardOil' }
+local NO_CHARACTER = 'Read your character first (open the window): without it this kill cannot be simmed.'
+local MELEE = { Melee = true, Attack = true, ['Auto Attack'] = true }
+
+local function petNow()
+  local guid = plain(call(UnitGUID, 'pet'), 'string')
+  local npc = guid and guid:match('^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)')
+  return npc and PET_BY_NPC[npc] or nil
+end
+
+-- The consumables of the Raid setup that were on you when you were read: they are in your numbers already, so the sim of
+-- this kill does not add them once more.
+local function consumablesOnYou(auras, cfg, oil)
+  local byId, byName, out = {}, {}, {}
+  for i = 1, #(auras or {}) do
+    local a = auras[i]
+    if type(a.name) == 'string' then byName[a.name] = true end
+    if a.id then byId[a.id] = true end
+  end
+  local fed = byName['Well Fed'] or byName[spellName(24870) or 'Well Fed']
+  local enchant
+  if oil ~= false then local _; _, _, _, enchant = call(C_Item and C_Item.GetWeaponEnchantInfo) end
+  for k, c in pairs(cfg.consumables or {}) do
+    if not (c.manaRestore or c.spPotion or c.explosive or c.group == 'stone' or c.vs) then   -- c.vs: only against some bosses, never on the sheet
+      local name, sid = call(C_Item and C_Item.GetItemSpell, c.id)
+      if (c.group == 'food' and fed) or (type(sid) == 'number' and byId[sid]) or (type(name) == 'string' and byName[name])
+        or (c.name and byName[c.name]) or (c.oil and OIL_BY_ENCHANT[enchant or 0] == k) then out[#out + 1] = k end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+-- What is kept of a character that was read (Reader.lua): only what the sim needs.
+local function keepCharacter(ch)
+  if type(ch) ~= 'table' or type(ch.sheet) ~= 'table' or type(ch.state) ~= 'table' or type(ch.talents) ~= 'table' then return nil end
+  local state = {}
+  for k, v in pairs(ch.state) do if k ~= 'talents' then state[k] = v end end
+  return copy({ talents = ch.talents, pet = ch.pet, sacrifice = ch.sacrifice, sheet = ch.sheet, state = state, worn = ch.worn, level = ch.level, raceKey = ch.raceKey })
+end
+
+-- Everything that decides the sim of a kill, as it is right now. fight = { pet = the demon seen in the fight, died }.
+-- Returns the snapshot (nil: no character) and a note.
+local function snapshot(fight)
+  local mine, note = WL.char, nil
+  local read = not inCombat() and call(UnitIsDeadOrGhost, 'player') ~= true and call(WL.readCharacter) or nil
+  local ch, cons = keepCharacter(read), nil
+  if ch then
+    cons = consumablesOnYou(read.raw and read.raw.auras, WL.cfg)
+    -- died in the fight: the sacrificed demon's buff is gone, so it is taken from the last time you were read
+    if fight.died and not ch.sacrifice and mine and mine.sacrifice and mine.sacrifice ~= fight.pet then ch.sacrifice = mine.sacrifice end
+    -- the demon you fought with, unless it was sacrificed in the fight
+    if fight.pet and not (not ch.pet and ch.sacrifice == fight.pet) then ch.pet = fight.pet end
+  else
+    ch = keepCharacter(mine)
+    if not ch then return nil, NO_CHARACTER end
+    if fight.pet and ch.sacrifice ~= fight.pet then ch.pet = fight.pet end
+    local list, auras = mine.otherAuras, {}                  -- as they were at that reading
+    for i = 1, #(list or {}) do auras[i] = { name = list[i] } end
+    cons = consumablesOnYou(auras, WL.cfg, mine.weaponEffect and true or false)
+    note = 'Your character could not be read after the fight: the sim uses it as it was last read.'
+  end
+  local o = WL.db.options
+  local snap = { ch = ch, set = copy(WL.settingsSnapshot(WL.cfg)), cons = cons,
+                 o = { pet = o.pet, sacrifice = o.sacrifice, stone = o.stone, race = o.race } }
+  local full = copy(ch)
+  full.state.talents = full.talents
+  local _, _, tpl = WL.characterBuildNow(full, o)
+  if tpl then
+    snap.o.template = tpl.key
+    if tpl.imported then snap.tpl = WL.encodeBuild(tpl) end  -- a loaded build can be removed later: its code goes along
+  end
+  return snap, note
+end
+
+-- The snapshot of a kill as the sim plays it, or nil and why not. Not inside a fight of the sim: nothing here yields.
+local contexts = setmetatable({}, { __mode = 'k' })
+local function buildContext(snap)
+  local ch, o = copy(snap.ch), copy(snap.o)
+  ch.state.talents = ch.talents
+  ch.gear = WL.gearFromSheet(ch.sheet, ch.state)
+  local base = WL.newConfig()
+  WL.applySettings(base, copy(snap.set))
+  local given
+  if snap.tpl then given = WL.decodeBuild(snap.tpl); if given then given.key = o.template or 'import' end end
+  local build, notes, tpl = WL.characterBuildNow(ch, o, given)
+  local cfg = WL.characterConfig(ch, base, o)
+  for i = 1, #(snap.cons or {}) do local c = cfg.consumables[snap.cons[i]]; if c then c.on = false end end
+  cfg.fight.targets, cfg.fight.multiDot, cfg.fight.durationVarPct = 1, false, 0
+  local race = ch.raceKey or o.race or 'human'
+  local stats = WL.computeStats(build, race, cfg)
+  return { build = build, notes = notes, cfg = cfg, race = race, stats = stats, tbl = WL.buildSpellTable(build, stats, cfg), SPELLS = WL.spellsFor(cfg),
+           title = tpl and (tpl.short or tpl.name or tpl.key) or 'My character' }
+end
+local function contextOf(e)
+  if type(e.snap) ~= 'table' then return nil, 'no character' end
+  local c = contexts[e.snap]
+  if c then return c end
+  local ok, r = pcall(buildContext, e.snap)
+  if not ok then return nil, tostring(r) end
+  contexts[e.snap] = r
+  return r
+end
+
+-- The game's spell ids (and names, for other ranks) -> the sim's keys.
+local index
+local function keyOf(id, name)
+  if not index then
+    index = { id = {}, name = {} }
+    for _, list in ipairs({ WL.BOOK_SPELLS or {}, WL.SPELLS }) do
+      for k, s in pairs(list) do
+        if s.id then index.id[s.id] = k; local n = spellName(s.id); if n then index.name[n] = k end end
+        if s.name then index.name[s.name] = k end
+      end
+    end
+    index.id[1260201] = 'touchOfTheGrave'; index.name['Touch of the Grave'] = 'touchOfTheGrave'
+    index.name['Demonic Brand'] = 'pet:brand'
+  end
+  local k = index.id[id]
+  if k then return k end
+  name = name or (id and id > 0 and spellName(id)) or nil
+  return name and index.name[name] or nil
+end
+local function petKeyOf(id, name)
+  for _, p in pairs(WL.DEFAULT_CONFIG.pets) do
+    if p.spell and (p.spell.id == id or p.spell.name == name) then return 'pet:' .. p.spell.key end
+  end
+  if id == 6603 or id == 1 or MELEE[name or ''] then return 'pet:melee' end
+  return keyOf(id, name) == 'pet:brand' and 'pet:brand' or nil
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- recording
+-- ---------------------------------------------------------------------------------------------------------------------
+-- A record: { t, code, spell id (0 = hidden), cast id or nil, on the boss: 1 / 0 / nil = not known, the target's name or nil }
+-- Codes: b cast bar starts, s cast done, x / f / i cast bar stops / fails / is interrupted, c / e channel starts / ends,
+-- d you died, a you are alive again.
+local pre, Rs = {}, {}             -- the casts of the last seconds; the encounters being recorded, by encounter id
+local queue, laters = {}, {}       -- kills waiting for the meter; stored kills whose character is read once more
+local calmFrom, lastTick           -- since when you are out of combat (nil: in combat); when the waiting ones were looked at
+local sent                         -- the last cast the game says you sent: { id, guid, boss, name }
+local frame = CreateFrame('Frame')
+frame:Hide()
+
+-- Is this target the boss? 1 / 0 / nil = cannot be known; and its name.
+local function onBoss(target)
+  local name = plain(target, 'string')
+  if name == '' then name = nil end
+  if next(Rs) == nil then return nil, name end
+  local any = false
+  for _, R in pairs(Rs) do
+    if name and name == R.name then R.bossSeen = true; return 1, name end
+    any = any or R.bossSeen
+  end
+  for i = 1, 5 do
+    local u = 'boss' .. i
+    if call(UnitExists, u) == true then
+      any = true
+      local un = plain(call(UnitName, u), 'string')
+      if name and un == name then return 1, name end
+      if not name and call(UnitIsUnit, 'target', u) == true then return 1, un end
+    end
+  end
+  local tn = plain(call(UnitName, 'target'), 'string')
+  if name and tn and tn ~= name then return nil, name end     -- cast at something that is not your target
+  local cls = plain(call(UnitClassification, 'target'), 'string')
+  if cls == 'worldboss' then for _, R in pairs(Rs) do R.bossSeen = true end; return 1, name or tn end
+  if any and cls and (name or tn) and call(UnitExists, 'target') == true then return 0, name or tn end
+  return nil, name
+end
+
+local function note(code, id, guid, boss, name)
+  local r = { GetTime(), code, id, guid, boss, name }
+  for _, R in pairs(Rs) do if #R.rec < MAX_EVENTS then R.rec[#R.rec + 1] = r end end
+  while pre[1] and (pre[1][1] < r[1] - BEFORE or #pre > 100) do table.remove(pre, 1) end
+  pre[#pre + 1] = r
+end
+local CODES = { UNIT_SPELLCAST_START = 'b', UNIT_SPELLCAST_STOP = 'x', UNIT_SPELLCAST_FAILED = 'f', UNIT_SPELLCAST_INTERRUPTED = 'i',
+                UNIT_SPELLCAST_SUCCEEDED = 's', UNIT_SPELLCAST_CHANNEL_START = 'c', UNIT_SPELLCAST_CHANNEL_STOP = 'e' }
+local function onCast(event, unit, a, b, c)
+  if unit ~= 'player' then return end
+  if event == 'UNIT_SPELLCAST_SENT' then                    -- unit, target, cast id, spell id
+    local boss, name = onBoss(a)
+    sent = { num(c) or 0, plain(b, 'string'), boss, name }
+    return
+  end
+  local code = CODES[event]
+  local guid, id = plain(a, 'string'), num(b) or 0
+  local boss, name
+  if code == 'b' or code == 's' or code == 'c' then
+    if sent and ((guid and sent[2] and guid == sent[2]) or (not (guid and sent[2]) and (sent[1] == id or sent[1] == 0 or id == 0))) then boss, name = sent[3], sent[4]
+    elseif not sent then boss, name = onBoss(nil) end
+  end
+  note(code, id, guid, boss, name)
+end
+
+-- The meter's fights as they are now: { [id] = seconds (or true) }, and the newest id.
+local function meterOn()
+  if type(C_DamageMeter) ~= 'table' then return false end
+  return call(C_DamageMeter.IsDamageMeterAvailable) ~= false
+end
+local function sessions()
+  local ok, list = pcall(function() return C_DamageMeter.GetAvailableCombatSessions() end)
+  if not ok or isSecret(list) or type(list) ~= 'table' then return nil end
+  return list
+end
+local function sessionsNow()
+  local out = {}
+  if not meterOn() then return out end
+  local list = sessions()
+  for i = 1, #(list or {}) do
+    local s = list[i]
+    local ok, id, sec = pcall(function() return s.sessionID, s.durationSeconds end)
+    if ok and num(id) then out[num(id)] = num(sec) or true end
+  end
+  return out
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the damage meter (out of combat)
+-- ---------------------------------------------------------------------------------------------------------------------
+local function meterType(name, n)
+  local t = Enum and Enum.DamageMeterType and Enum.DamageMeterType[name]
+  return t or n
+end
+-- The meter's fight of this kill: the one with the boss's name, else the one that was running at the kill (or the first
+-- after it) and is about as long. Never an older one, never one of a later fight.
+local function pickSession(w)
+  local list, at, named = sessions(), {}, nil
+  local function better(a, b)                                -- which of two with the boss's name
+    if not b then return true end
+    if a.id > w.endId and b.id > w.endId then return a.id < b.id end
+    if a.id <= w.endId and b.id <= w.endId then return a.id > b.id end
+    return a.id > w.endId and b.id ~= w.only
+  end
+  local after
+  for i = 1, #(list or {}) do
+    local s = list[i]
+    local id, name, sec = num(s.sessionID), plain(s.name, 'string'), num(s.durationSeconds)
+    if id then
+      w.anySession = true
+      local was = w.sessions[id]
+      if not (was ~= nil and was ~= true and sec ~= nil and was == sec) then   -- else: over before the pull
+        local x = { id = id, sec = sec }
+        at[id] = x
+        if name == w.name and not (sec and sec < 0.5 * w.seconds) and (id == w.only or better(x, named)) then
+          if not (named and named.id == w.only) then named = x end
+        end
+        if id > w.endId and (not after or id < after.id) then after = x end
+      end
+    end
+  end
+  if named then return named end
+  local x
+  if w.only then x = at[w.only] else x = at[w.endId] or after end
+  if x and (not x.sec or x.sec >= 0.7 * w.seconds) then return x end
+  return nil
+end
+-- Reads your damage. Returns the numbers; or nil and true when it is worth another try.
+local function readMeterRaw(w)
+  local pick = pickSession(w)
+  if not pick then return nil, true end
+  local session = C_DamageMeter.GetCombatSessionFromID(pick.id, meterType('DamageDone', 0))
+  if isSecret(session) or type(session) ~= 'table' or isSecret(session.combatSources) or type(session.combatSources) ~= 'table' then return nil, true end
+  local me
+  for i = 1, #session.combatSources do
+    local s = session.combatSources[i]
+    if not isSecret(s.isLocalPlayer) and s.isLocalPlayer == true then me = s end
+  end
+  if not me then return nil, true end
+  local total = num(me.totalAmount)
+  if not total or total <= 0 then return nil, true end
+  local guid = plain(me.sourceGUID, 'string') or plain(call(UnitGUID, 'player'), 'string')
+  local m = { total = total, sec = pick.sec or num(session.durationSeconds), spells = {} }
+  local src = guid and C_DamageMeter.GetCombatSessionSourceFromID(pick.id, meterType('DamageDone', 0), guid) or nil
+  if isSecret(src) or type(src) ~= 'table' or isSecret(src.combatSpells) or type(src.combatSpells) ~= 'table' then return nil, true end
+  local rows, at = m.spells, {}
+  for i = 1, #src.combatSpells do
+    local x = src.combatSpells[i]
+    local id, dmg = num(x.spellID), num(x.totalAmount)
+    if not id or not dmg then return nil, true end           -- still hidden
+    local pet = plain(x.creatureName, 'string')
+    if pet == '' then pet = nil end
+    local name = spellName(id)
+    local key
+    if pet then key = petKeyOf(id, name) else key = keyOf(id, name) end
+    local tag = (key or id) .. '|' .. (key and '' or pet or '')
+    local r = at[tag]
+    if r then r.dmg = r.dmg + dmg
+    elseif dmg > 0 then
+      r = { id = id, name = name, key = key, pet = pet, dmg = dmg }
+      at[tag] = r; rows[#rows + 1] = r
+    end
+  end
+  -- your damage on the boss alone: only when the meter gives it out
+  pcall(function()
+    local kind, sum = meterType('EnemyDamageTaken', 10), nil
+    local taken = C_DamageMeter.GetCombatSessionFromID(pick.id, kind)
+    local mine = plain(call(UnitName, 'player'), 'string')
+    for i = 1, #taken.combatSources do
+      local s = taken.combatSources[i]
+      if mine and plain(s.name, 'string') == w.name then
+        local boss = C_DamageMeter.GetCombatSessionSourceFromID(pick.id, kind, plain(s.sourceGUID, 'string'), num(s.sourceCreatureID))
+        for j = 1, #boss.combatSpells do
+          local d = boss.combatSpells[j].combatSpellDetails
+          local who, amount = plain(d.unitName, 'string'), num(d.amount)
+          if who and amount and (who == mine or who:match('^([^%-]+)%-') == mine) then sum = (sum or 0) + amount end
+        end
+      end
+    end
+    if sum and sum > 0 and sum <= 1.02 * total then m.boss = sum end
+  end)
+  return m
+end
+local function readMeter(w)
+  if not meterOn() then return nil, false end
+  local ok, m, again = pcall(readMeterRaw, w)
+  if not ok then return nil, true end
+  return m, again
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- from the record to sums
+-- ---------------------------------------------------------------------------------------------------------------------
+local function unionOf(list, T)
+  table.sort(list, function(a, b) return a[1] < b[1] end)
+  local sum, at = 0, 0
+  for i = 1, #list do
+    local a, b = max(at, list[i][1]), min(T, list[i][2])
+    if b > a then sum = sum + (b - a); at = b end
+  end
+  return sum
+end
+-- Is this spell on the global cooldown? One that is not the sim's only when the game says so (procs report themselves as casts).
+local gcdKnown = {}
+local function onGcd(id, key)
+  if (key and WL.SPELLS[key]) or id == 0 then return true end
+  if gcdKnown[id] == nil then
+    local _, g = call(GetSpellBaseCooldown, id)
+    gcdKnown[id] = type(g) == 'number' and g > 0
+  end
+  return gcdKnown[id]
+end
+local BANE = { baneOfAgony = true, baneOfDoom = true }
+
+-- rec: the record, t0: the pull, T: seconds of the fight, C: context of the character (or nil).
+local function analyse(rec, t0, T, C)
+  local SPELLS, tbl = C and C.SPELLS or WL.SPELLS, C and C.tbl or {}
+  local cb = WL.DEFAULT_CONFIG.combat
+  local gcd = max(cb.minGcd, cb.gcd / (C and (1 + C.stats.hastePct / 100) or 1))
+  local snf = C and WL.talentValue(C.build, 'shadowAndFlame', 'procPct') or 0
+  local o = { casts = {}, busy = 0, dead = 0, stopped = { n = 0, s = 0 }, cut = {}, up = {}, hidden = 0, onBoss = 0, offBoss = 0, bosses = 0 }
+  local bossNames = {}
+  local iv, dots, ups = {}, {}, {}
+  local open, pend, chan, chanWas, missed, deadAt, last
+  local function busy(a, b) iv[#iv + 1] = { a, b } end
+  local function endDot(k, d, t) ups[k] = ups[k] or {}; ups[k][#ups[k] + 1] = { d.t, min(d.exp, t) } end
+  local function dotCast(k, t)
+    local s = SPELLS[k]
+    local at = k
+    if BANE[k] then at = 'bane' end
+    local d = dots[at]
+    if d then
+      local used = k == 'immolate' and d.conf or nil         -- Conflagrate took this Immolate
+      if used then endDot(d.key, d, used)
+      else
+        endDot(d.key, d, t)
+        local e, n = tbl[d.key], t - d.t
+        -- cast again within a few seconds: the first one was resisted (a resisted cast cannot be seen from here)
+        if k ~= 'curseOfElements' and d.key == k and e and e.ticks and t < d.exp and n >= min(4, 0.5 * (d.exp - d.t)) then
+          local left = e.ticks - floor((n + 0.35) / SPELLS[k].tickEvery)
+          if left > 0 then
+            local c = o.cut[k] or { n = 0, ticks = 0 }
+            o.cut[k] = c
+            c.n, c.ticks = c.n + 1, c.ticks + left
+          end
+        end
+      end
+    end
+    dots[at] = { key = k, t = t, exp = t + s.duration }
+  end
+  -- a cast is done at t (seconds of the fight)
+  local function done(id, k, t, boss, name)
+    if t > T + 0.2 or t < -3 then return end
+    local s = k and SPELLS[k]
+    if t < 0 and not (s and s.kind ~= 'utility' and k ~= 'lifeTap') then return end   -- the opener counts, a Life Tap before the pull does not
+    -- before the pull a DoT on something unknown may have been the trash in front of the boss
+    if t < -1 and boss ~= 1 and (s.kind == 'dot' or s.kind == 'hybrid') then return end
+    if id == 0 then o.hidden = o.hidden + 1; return end
+    if boss == 1 and name and not bossNames[name] then bossNames[name] = true; o.bosses = o.bosses + 1 end
+    if boss == 1 then o.onBoss = o.onBoss + 1 elseif boss == 0 then o.offBoss = o.offBoss + 1 end
+    k = k or ('id:' .. id)
+    o.casts[k] = (o.casts[k] or 0) + 1
+    if not s or boss == 0 then return end
+    if (s.kind == 'dot' or s.kind == 'hybrid' or k == 'curseOfElements') and s.duration then dotCast(k, t)
+    elseif k == 'conflagrate' and dots.immolate and t < dots.immolate.exp then
+      dots.immolate.conf = dots.immolate.conf or t
+      if snf == 0 then endDot('immolate', dots.immolate, t); dots.immolate = nil end
+    end
+  end
+  local function same(x, r)
+    if x.g and r[4] then return x.g == r[4] end
+    if x.id ~= 0 and r[3] ~= 0 then return x.id == r[3] end
+    return true
+  end
+  local function settle()                                    -- a cast bar that ended without being done: it was stopped
+    local p = pend
+    pend = nil
+    if not p then return end
+    local a, b = max(0, p.t), min(T, p.stop)
+    if b > a then busy(a, b) end
+    if b - a > 0.05 and p.stop < T - 1 then o.stopped.n = o.stopped.n + 1; o.stopped.s = o.stopped.s + (b - a) end
+  end
+  local function stopOpen(t) settle(); pend = open; pend.stop = t; open = nil end
+  local function wake(t)                                     -- you cast again: you are not dead any more
+    if deadAt and t > deadAt + 1 then o.dead = o.dead + max(0, min(T, t) - deadAt); deadAt = nil end
+  end
+  local function endChan(t)
+    if chan then busy(chan.t, max(t, chan.t + gcd)); chanWas = chan; chan = nil end
+  end
+  for i = 1, #rec do
+    local r = rec[i]
+    local t, code, id = r[1] - t0, r[2], r[3]
+    local k = id ~= 0 and keyOf(id) or nil
+    if pend and t > pend.stop + 0.5 then settle() end
+    if code == 'd' then
+      if not deadAt then deadAt = max(0, t) end
+      if open then busy(open.t, t); open = nil end
+      endChan(t)
+    elseif code == 'a' then
+      if deadAt then o.dead = o.dead + max(0, min(T, t) - deadAt); deadAt = nil end
+    elseif code == 'b' then
+      endChan(t)
+      if open then stopOpen(t) end
+      open = { t = t, id = id, g = r[4], boss = r[5], name = r[6] }
+    elseif code == 'c' then
+      if open then stopOpen(t) end
+      endChan(t)
+      chan = { t = t, id = id, key = k }
+      if not (missed and missed.id == id and t - missed.t < 0.5) then done(id, k, t, r[5], r[6]) end
+      if k and SPELLS[k] then wake(t) end
+      missed = nil
+    elseif code == 'e' then
+      if chan and not (chanWas and t - chan.t < 0.05) then endChan(t) end
+    elseif code == 'x' or code == 'i' then
+      if open and same(open, r) then stopOpen(t) end
+    elseif code == 'f' then                                  -- also sent for other presses during a cast: only this very cast
+      if open and open.g and r[4] == open.g then stopOpen(t) end
+    elseif code == 's' then
+      local c = open and same(open, r) and open or nil
+      if not c and pend and same(pend, r) then c = pend; pend = nil end
+      if c then
+        busy(c.t, max(t, c.t + gcd))
+        if c == open then open = nil end
+        wake(c.t)
+        done(id ~= 0 and id or c.id, k or (c.id ~= 0 and keyOf(c.id) or nil), t, c.boss, c.name)
+      elseif chan and (id == chan.id or (k and k == chan.key) or id == 0) then
+        missed = nil                                          -- the channel itself, or a tick of it
+      elseif k and SPELLS[k] and SPELLS[k].kind == 'channel' then
+        missed = { id = id, t = t }
+        busy(t, t + gcd)
+        wake(t)
+        done(id, k, t, r[5], r[6])
+      elseif not open and not (last and last.id == id and t - last.t < 0.3) and not (last and k and last.key == k and t - last.t < 0.3) then
+        if onGcd(id, k) then
+          last = { id = id, key = k, t = t }
+          busy(t, t + gcd)
+          if k and SPELLS[k] then wake(t) end
+          done(id, k, t, r[5], r[6])
+        elseif id ~= 0 then o.casts['id:' .. id] = (o.casts['id:' .. id] or 0) + ((t >= 0 and t <= T) and 1 or 0) end
+      end
+    end
+  end
+  settle()
+  if open then busy(open.t, T) end
+  endChan(T)
+  if deadAt then o.dead = o.dead + max(0, T - deadAt) end
+  for _, d in pairs(dots) do endDot(d.key, d, T) end
+  for k, list in pairs(ups) do o.up[k] = unionOf(list, T) end
+  o.busy = unionOf(iv, T)
+  return o
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- storing a kill
+-- ---------------------------------------------------------------------------------------------------------------------
+local function tableOr(v) if type(v) == 'table' then return v end; return {} end
+-- A saved kill that can be used (the parts that cannot are taken out); false: dropped.
+local function usable(e)
+  if type(e) ~= 'table' or e.v ~= 1 or type(e.name) ~= 'string' or not num(e.at) or not num(e.seconds) or e.seconds <= 0 then return false end
+  e.zone, e.dps, e.total, e.petDmg, e.boss = plain(e.zone, 'string'), num(e.dps), num(e.total), num(e.petDmg), num(e.boss)
+  e.busy, e.dead, e.hidden, e.onBoss, e.offBoss = num(e.busy) or 0, num(e.dead) or 0, num(e.hidden) or 0, num(e.onBoss) or 0, num(e.offBoss) or 0
+  e.bosses, e.loose = num(e.bosses) or 0, e.loose == true or nil
+  e.waiting = nil                                            -- after a reload the first reading of your character counts
+  e.endMana, e.maxMana, e.noSim = num(e.endMana), num(e.maxMana), plain(e.noSim, 'string')
+  e.spells, e.casts, e.cut, e.up, e.notes = tableOr(e.spells), tableOr(e.casts), tableOr(e.cut), tableOr(e.up), tableOr(e.notes)
+  e.stopped = tableOr(e.stopped)
+  e.stopped.n, e.stopped.s = num(e.stopped.n) or 0, num(e.stopped.s) or 0
+  for i = #e.spells, 1, -1 do local r = e.spells[i]; if type(r) ~= 'table' or not num(r.dmg) or not num(r.id) then table.remove(e.spells, i) end end
+  for i = #e.notes, 1, -1 do if type(e.notes[i]) ~= 'string' then table.remove(e.notes, i) end end
+  for k, v in pairs(e.casts) do if type(k) ~= 'string' or not num(v) then e.casts[k] = nil end end
+  for k, v in pairs(e.up) do if type(k) ~= 'string' or not num(v) then e.up[k] = nil end end
+  for k, v in pairs(e.cut) do if type(v) ~= 'table' or not num(v.n) or not num(v.ticks) then e.cut[k] = nil end end
+  local s = e.snap
+  if type(s) ~= 'table' or type(s.ch) ~= 'table' or type(s.ch.sheet) ~= 'table' or type(s.ch.state) ~= 'table' or type(s.ch.talents) ~= 'table'
+    or type(s.set) ~= 'table' or type(s.o) ~= 'table' then e.snap = nil; e.noSim = e.noSim or NO_CHARACTER end
+  local m = e.sim
+  if type(m) ~= 'table' or not num(m.dps) or m.dps <= 0 or type(m.spells) ~= 'table' or type(m.up) ~= 'table' or not num(m.busy) or not num(m.dur) or m.dur <= 0 then
+    e.sim, e.simDps, e.pct, e.better = nil, nil, nil, nil
+  else
+    for k, r in pairs(m.spells) do if type(r) ~= 'table' or not num(r.c) or not num(r.d) then m.spells[k] = nil end end
+    for k, v in pairs(m.up) do if not num(v) then m.up[k] = nil end end
+    e.simDps, e.pct, e.better = m.dps, e.dps and 100 * e.dps / m.dps or nil, num(e.better)
+  end
+  return true
+end
+local checkedList
+function HI.list()
+  local s = WL.charStore and WL.charStore(true)
+  if not s then return {} end
+  if type(s.history) ~= 'table' then s.history = {} end
+  if checkedList ~= s.history then                           -- once after each start: what was saved may be broken
+    local good = {}
+    for i = 1, 100 do
+      local e = s.history[i]
+      if e ~= nil and #good < MAX_KILLS then
+        local ok, use = pcall(usable, e)
+        if ok and use then good[#good + 1] = e end
+      end
+    end
+    s.history = good
+    checkedList = good
+  end
+  return s.history
+end
+
+local function clock(sec) sec = floor(sec + 0.5); return string.format('%d:%02d', floor(sec / 60), sec % 60) end
+
+local METER_OFF = 'The game\'s damage meter was off, so your damage is not known. Turn it on in the game\'s options.'
+local METER_LATE = 'The game did not give out the damage meter\'s numbers in time, so your damage is not known.'
+local METER_NONE = METER_LATE .. ' It may be turned off in the game\'s options.'
+
+-- w: the encounter that ended in a kill; meter: what the damage meter said (or nil); why: a note when it said nothing.
+local function store(w, meter, why)
+  local T = w.seconds
+  local e = { v = 1, name = w.name, zone = w.zone, at = w.at, seconds = T, notes = {} }
+  if not w.snap and not w.snapNote then
+    local ok, snap, said = pcall(snapshot, { pet = w.pet, died = w.died })
+    if ok then w.snap, w.snapNote = snap, said end
+  end
+  e.snap = w.snap
+  local C = contextOf(e)
+  local a = analyse(w.rec, w.t0, T, C)
+  for k, v in pairs(a) do e[k] = v end
+  e.endMana, e.maxMana = w.endMana, w.maxMana
+  if meter then
+    e.total, e.dps, e.spells, e.boss, e.petDmg = meter.total, meter.total / T, meter.spells, meter.boss, 0
+    for i = 1, #meter.spells do local r = meter.spells[i]; if r.pet or (r.key and r.key:sub(1, 4) == 'pet:') then e.petDmg = e.petDmg + r.dmg end end
+    if meter.sec and meter.sec > 1.25 * T + 10 then
+      e.loose = true
+      e.dps = meter.boss and meter.boss / T or nil
+      e.notes[#e.notes + 1] = 'The damage meter counted a longer fight (' .. clock(meter.sec) .. ') than the boss took. ' ..
+        (meter.boss and 'Your DPS is your damage on the boss alone; the spells hold the rest too.' or 'So your DPS on the boss is not known; the spells hold the rest too.')
+    end
+  else
+    e.spells = {}
+    e.notes[#e.notes + 1] = why or METER_LATE
+  end
+  if not e.total then
+    local any = a.hidden > 0
+    for _ in pairs(a.casts) do any = true end
+    if not any then return nil end                           -- no cast of yours and no damage: you were not in it
+  end
+  if not e.snap then e.noSim = w.snapNote or NO_CHARACTER
+  elseif w.snapNote then e.notes[#e.notes + 1] = w.snapNote
+  else
+    e.waiting = true
+    laters[#laters + 1] = { e = e, w = w, till = w.over + CALM_LAST }
+  end
+  local list, at = HI.list(), 1
+  while list[at] and list[at].at > e.at do at = at + 1 end   -- newest first, also when an earlier one had to wait longer
+  table.insert(list, at, e)
+  while #list > MAX_KILLS do table.remove(list) end
+  changed()
+  return e
+end
+
+-- Your numbers once more when the procs of the fight have run out. Returns true when the kill has its final character.
+local function sameWorn(a, b)
+  local x, y = a.worn or {}, b.worn or {}
+  for inv = 1, 18 do if (x.items or {})[inv] ~= (y.items or {})[inv] then return false end end
+  if x.mainEnchant ~= y.mainEnchant or a.level ~= b.level then return false end
+  for k, v in pairs(a.talents) do if b.talents[k] ~= v then return false end end
+  for k, v in pairs(b.talents) do if a.talents[k] ~= v then return false end end
+  return true
+end
+local function readAgain(l)
+  local e = l.e
+  if e.sim or e.snap ~= l.w.snap then return true end
+  if call(UnitIsDeadOrGhost, 'player') == true then return false end
+  local snap, why = snapshot({ pet = l.w.pet, died = l.w.died })
+  if not snap or why then return false end
+  if sameWorn(e.snap.ch, snap.ch) then
+    snap.set, snap.o, snap.tpl = e.snap.set, e.snap.o, e.snap.tpl   -- the settings stay those of the kill
+    snap.ch.sacrifice = e.snap.ch.sacrifice or snap.ch.sacrifice
+    snap.ch.pet = e.snap.ch.pet
+    e.snap = snap
+  end
+  return true
+end
+
+local function look(w)                                       -- one look at the meter; true: the kill is stored
+  if not w.snap and not w.snapNote then                      -- your character right after the fight
+    local ok, snap, said = pcall(snapshot, { pet = w.pet, died = w.died })
+    if ok then w.snap, w.snapNote = snap, said end
+  end
+  local m, again = readMeter(w)
+  local why
+  if not m then
+    if again and w.out < FIRST_LOOK + GIVE_UP and GetTime() < w.over + LAST then return false end
+    why = not again and METER_OFF or (w.anySession and METER_LATE or METER_NONE)
+  end
+  local ok, err = pcall(store, w, m, why)
+  if not ok then HI.lastError = tostring(err) end
+  return true
+end
+-- Out of combat only: the kills that wait for the meter, then the ones whose character is read once more.
+frame:SetScript('OnUpdate', function()
+  local now = GetTime()
+  local dt = min(1, now - (lastTick or now))
+  lastTick = now
+  if inCombat() then calmFrom = nil
+  else
+    calmFrom = calmFrom or now
+    local i = 1
+    while queue[i] do
+      local w, gone = queue[i], false
+      w.out = w.out + dt
+      if w.out >= w.nextLook then
+        w.nextLook = w.out + RETRY
+        gone = look(w)
+      end
+      if gone then table.remove(queue, i) else i = i + 1 end
+    end
+  end
+  for i = #laters, 1, -1 do
+    local l = laters[i]
+    local done = now >= l.till                               -- too long ago: the first reading counts
+    if not done and calmFrom and now - calmFrom >= CALM and now >= (l.next or 0) then
+      l.next = now + RETRY
+      local ok, r = pcall(readAgain, l)
+      done = not ok or r
+    end
+    if done then
+      table.remove(laters, i)
+      l.e.waiting = nil
+      changed()
+    end
+  end
+  if #queue == 0 and #laters == 0 then frame:Hide(); lastTick = nil end
+end)
+
+local function encounterStart(eid, name)
+  local now = GetTime()
+  calmFrom = nil
+  for k, r in pairs(Rs) do if now - r.t0 > 3600 then Rs[k] = nil end end   -- one whose end was never told
+  local R = { name = plain(name, 'string') or 'Boss', t0 = now, rec = {}, sessions = sessionsNow(), pet = petNow() }
+  local inst = call(GetInstanceInfo)
+  R.zone = plain(inst, 'string') or plain(call(GetRealZoneText), 'string')
+  for i = 1, #pre do
+    local r = pre[i]
+    if r[1] >= now - BEFORE then
+      if r[5] == nil and r[6] ~= nil and r[6] == R.name then r = { r[1], r[2], r[3], r[4], 1, r[6] } end
+      R.rec[#R.rec + 1] = r
+    end
+  end
+  if call(UnitIsDeadOrGhost, 'player') == true then R.rec[#R.rec + 1] = { now, 'd', 0 } end
+  Rs[num(eid) or R.name] = R
+end
+local function encounterEnd(eid, name, success)
+  local key = num(eid) or plain(name, 'string') or 'Boss'
+  local r = Rs[key]
+  Rs[key] = nil
+  pre = {}                                                   -- its casts are no opener of the next boss
+  if not r or isSecret(success) or not (success == 1 or success == true) then return end   -- a wipe: nothing is kept
+  r.over = GetTime()
+  r.seconds, r.at = r.over - r.t0, (time and time()) or 0
+  if not (r.seconds > 1) then return end
+  r.endMana, r.maxMana = num(call(UnitPower, 'player', 0)), num(call(UnitPowerMax, 'player', 0))
+  r.pet = r.pet or petNow()
+  for i = 1, #r.rec do if r.rec[i][2] == 'd' and r.rec[i][1] >= r.t0 then r.died = true end end
+  r.endId = 0                                                -- the meter's newest fight at this moment
+  for id in pairs(sessionsNow()) do if id > r.endId then r.endId = id end end
+  if r.endId > 0 and r.sessions[r.endId] == nil then r.only = r.endId end   -- it came up in this fight: it is this fight
+  r.out, r.nextLook = 0, FIRST_LOOK
+  queue[#queue + 1] = r
+  calmFrom = nil
+  frame:Show()
+end
+
+frame:SetScript('OnEvent', function(_, event, a, b, c, d, e)
+  if event == 'ENCOUNTER_START' then pcall(encounterStart, a, b)
+  elseif event == 'ENCOUNTER_END' then pcall(encounterEnd, a, b, e)
+  elseif event == 'PLAYER_DEAD' then note('d', 0)
+  elseif event == 'PLAYER_ALIVE' then if call(UnitIsDeadOrGhost, 'player') ~= true then note('a', 0) end   -- also sent when you release
+  elseif event == 'PLAYER_UNGHOST' then note('a', 0)
+  elseif event == 'PLAYER_REGEN_DISABLED' then calmFrom = nil
+  else pcall(onCast, event, a, b, c, d) end
+end)
+frame:RegisterEvent('ENCOUNTER_START')
+frame:RegisterEvent('ENCOUNTER_END')
+frame:RegisterEvent('PLAYER_DEAD')
+frame:RegisterEvent('PLAYER_ALIVE')
+frame:RegisterEvent('PLAYER_UNGHOST')
+frame:RegisterEvent('PLAYER_REGEN_DISABLED')
+for _, ev in ipairs({ 'UNIT_SPELLCAST_SENT', 'UNIT_SPELLCAST_START', 'UNIT_SPELLCAST_STOP', 'UNIT_SPELLCAST_FAILED', 'UNIT_SPELLCAST_INTERRUPTED',
+                      'UNIT_SPELLCAST_SUCCEEDED', 'UNIT_SPELLCAST_CHANNEL_START', 'UNIT_SPELLCAST_CHANNEL_STOP' }) do
+  if frame.RegisterUnitEvent then frame:RegisterUnitEvent(ev, 'player') else frame:RegisterEvent(ev) end
+end
+WL.logoutHooks[#WL.logoutHooks + 1] = function()             -- a reload while kills wait for the meter: kept without it
+  for i = 1, #queue do pcall(store, queue[i], nil, METER_LATE) end
+  queue = {}
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the sim of the kills
+-- ---------------------------------------------------------------------------------------------------------------------
+local function waits(e) return not e.sim and e.snap ~= nil and not e.noSim and not e.waiting end
+function HI.pending()
+  local n, list = 0, HI.list()
+  for i = 1, #list do if waits(list[i]) then n = n + 1 end end
+  return n
+end
+local function simFights() return max(10, min(SIM_FIGHTS, floor(tonumber(WL.db.options.fights) or SIM_FIGHTS))) end
+
+-- WL.simulate in a coroutine of its own: its pauses are passed on, its error is caught (a pcall could not be paused in).
+local function simSafe(...)
+  local co, args, n = coroutine.create(WL.simulate), { ... }, select('#', ...)
+  local ok, r = coroutine.resume(co, unpack(args, 1, n))
+  while ok and coroutine.status(co) ~= 'dead' do
+    coroutine.yield()
+    ok, r = coroutine.resume(co)
+  end
+  if ok then return r end
+  HI.lastError = tostring(r)
+  return nil, tostring(r)
+end
+function HI.start()
+  if not WL.db then return false, 'Not ready yet.' end
+  if inCombat() then return false, 'You are in combat: your kills are simmed after the fight.' end
+  if WL.jobRunning() then return false, 'A sim is running: wait for it or press Stop.' end
+  local todo, list = {}, HI.list()
+  for i = 1, #list do
+    local e = list[i]
+    if waits(e) then
+      local C, err = contextOf(e)
+      if C then
+        local errs = WL.validateBuild(C.build, true)
+        if #errs > 0 then C, err = nil, errs[1] end
+      end
+      if C then todo[#todo + 1] = e else e.noSim = 'This kill could not be simmed: ' .. tostring(err) end
+    end
+  end
+  if #todo == 0 then return false, 'No kill waits for its sim.' end
+  local n = simFights()
+  local ok = WL.startJob('History: ' .. todo[1].name, n * #todo, function(j)
+    j.result.kind, j.result.count = 'history', 0
+    for i = 1, #todo do
+      local e = todo[i]
+      local C = contextOf(e)
+      j.label = 'History: ' .. e.name
+      if C then
+        local cfg = copy(C.cfg)
+        cfg.fight.duration = min(LONG, e.seconds)
+        local K = { up = {}, busy = 0, fights = 0, endMana = 0 }
+        local res = simSafe(C.build, C.race, cfg, { iterations = n, onFight = function() j.done = j.done + 1 end, stop = WL.singleStop(), track = K })
+        if res then
+          local m = { dps = res.dps, err = res.dpsErr, sd = res.dpsSd, min = res.dpsMin, max = res.dpsMax, n = res.iterations, dur = cfg.fight.duration,
+                      busy = K.busy / K.fights, taps = res.lifeTaps, minMana = res.minMana, endMana = K.endMana / K.fights, maxMana = res.stats.maxMana,
+                      up = {}, spells = {}, pet = 0, build = C.title, commit = WL.SIM_COMMIT }
+          for k, v in pairs(K.up) do m.up[k] = v / K.fights end
+          for k, r in pairs(res.bySpell) do
+            m.spells[k] = { c = floor(r.casts * 100 + 0.5) / 100, d = floor(r.dmg + 0.5) }
+            if k:sub(1, 4) == 'pet:' then m.pet = m.pet + r.dmg end
+          end
+          e.sim, e.simDps = m, m.dps
+          if e.dps then
+            local below = 0
+            for f = 1, #res.dpsList do if res.dpsList[f] < e.dps then below = below + 1 end end
+            e.pct, e.better = 100 * e.dps / m.dps, 100 * below / #res.dpsList
+          end
+        else e.noSim = 'This kill could not be simmed (the sim stopped with an error).' end
+      end
+      j.done = n * i                                         -- a run that stopped early moves the bar on to the next kill
+      j.result.count = j.result.count + 1
+      changed()
+    end
+  end)
+  if not ok then return false, 'A sim is running: wait for it or press Stop.' end
+  return true
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- what the page shows of a kill
+-- ---------------------------------------------------------------------------------------------------------------------
+local function whole(n)
+  local s = tostring(floor(n + 0.5))
+  local neg = s:sub(1, 1) == '-' and '-' or ''
+  s = s:gsub('^%-', ''):gsub('%..*$', '')
+  while true do
+    local t, k = s:gsub('^(%d+)(%d%d%d)', '%1,%2')
+    s = t
+    if k == 0 then break end
+  end
+  return neg .. s
+end
+local function sec(x) return string.format('%.1f s', x) end
+local function times(n, one, many) return n == 1 and one or (n .. ' ' .. many) end
+local function pctOf(x, T) return floor(100 * x / T + 0.5) .. '%' end
+
+-- The name (and a spell id for its picture) of one of the sim's damage rows.
+local function rowName(key)
+  local s = WL.SPELLS[key]
+  if s then return s.name, s.id end
+  if key == 'touchOfTheGrave' then return 'Touch of the Grave', 1260201 end
+  if key == 'pet:melee' then return 'Demon melee' end
+  if key == 'pet:brand' then return 'Demonic Brand' end
+  if key:sub(1, 4) == 'pet:' then
+    for _, p in pairs(WL.DEFAULT_CONFIG.pets) do if p.spell and p.spell.key == key:sub(5) then return p.spell.name .. ' (' .. p.name .. ')', p.spell.id end end
+  elseif key:sub(1, 5) == 'item:' then
+    local c = WL.DEFAULT_CONFIG.consumables[key:sub(6)]
+    return c and c.name or key
+  elseif key:sub(1, 11) == 'trinket:set' then
+    local f = WL.SET_FX and WL.SET_FX[tonumber(key:sub(12))]
+    return f and (f.name .. ' (set bonus)') or key, nil, f and f.name
+  elseif key:sub(1, 8) == 'trinket:' then
+    local id = tonumber(key:sub(9))
+    local f = (WL.TRINKET_FX and WL.TRINKET_FX[id]) or (WL.ITEM_FX and WL.ITEM_FX[id]) or (WL.ENCHANT_FX and WL.ENCHANT_FX[id])
+    return f and f.name or key
+  end
+  return key
+end
+-- The sim's row of an item (trinket, potion, explosive) the meter's spell belongs to, or nil.
+local function itemRow(r, sim)
+  for k in pairs(sim) do
+    local item
+    if k:sub(1, 5) == 'item:' then local c = WL.DEFAULT_CONFIG.consumables[k:sub(6)]; item = c and c.id
+    elseif k:sub(1, 8) == 'trinket:' then item = tonumber(k:sub(9)) or 0 end
+    if item then
+      local name, _, set = rowName(k)
+      if r.name and (r.name == name or r.name == set) then return k end
+      local use, sid
+      if item > 0 then use, sid = call(C_Item and C_Item.GetItemSpell, item) end
+      if (sid and sid == r.id) or (use and use == r.name) then return k end
+    end
+  end
+  return nil
+end
+
+-- Damage rows: yours and the sim's side by side, biggest first.
+local function spellRows(e, sim, scale)
+  local rows, at = {}, {}
+  local function get(key, name, id)
+    local x = at[key]
+    if not x then x = { key = key, name = name, spellId = id }; at[key] = x; rows[#rows + 1] = x end
+    return x
+  end
+  for i = 1, #e.spells do
+    local r = e.spells[i]
+    local key = type(r.key) == 'string' and r.key or nil
+    if not key and sim and not r.pet then key = itemRow(r, sim.spells) end
+    local x
+    if key then local n, id = rowName(key); x = get(key, n, id or r.id)
+    else
+      local n = plain(r.name, 'string') or spellName(r.id) or ('Spell ' .. r.id)
+      local pet = plain(r.pet, 'string')
+      x = get('id:' .. r.id .. (pet or ''), pet and (n .. ' (' .. pet .. ')') or n, r.id)
+    end
+    x.dmg = (x.dmg or 0) + r.dmg
+    x.casts = x.casts or e.casts['id:' .. r.id]
+  end
+  if sim then
+    for k, s in pairs(sim.spells) do
+      if s.c * scale >= 0.05 or s.d * scale >= 0.5 then
+        local n, id = rowName(k)
+        local x = get(k, n, id)
+        if s.c > 0 and k:sub(1, 4) ~= 'pet:' then x.simCasts = floor(s.c * scale * 10 + 0.5) / 10 end
+        if s.d > 0 then x.simDmg = s.d * scale end
+      end
+    end
+  end
+  for k, n in pairs(e.casts) do
+    if WL.SPELLS[k] and k:sub(1, 3) ~= 'id:' then
+      local name, id = rowName(k)
+      local x = get(k, name, id)
+      x.casts = n
+    end
+  end
+  for i = 1, #rows do
+    local x = rows[i]
+    if e.total and not e.loose and x.simDmg and not x.dmg then x.dmg = 0 end
+    if sim and not x.casts and x.simCasts and WL.SPELLS[x.key] then x.casts = 0 end
+    if e.loose then x.diff = nil                              -- the rows hold more than the boss
+    elseif sim and x.dmg then
+      x.diff = x.dmg - (x.simDmg or 0)
+      if x.simDmg and x.dmg < 0.9 * x.simDmg and -x.diff > 0.01 * e.total then x.behind = true end
+    elseif sim and x.simCasts and x.casts and x.casts < 0.8 * x.simCasts and x.simCasts - x.casts >= 2 and x.key ~= 'lifeTap' then x.behind = true end
+  end
+  table.sort(rows, function(a, b)
+    local x, y = a.dmg or a.simDmg or 0, b.dmg or b.simDmg or 0
+    if x ~= y then return x > y end
+    local p, q = a.simCasts or a.casts or 0, b.simCasts or b.casts or 0
+    if p ~= q then return p > q end
+    return a.key < b.key
+  end)
+  return rows
+end
+
+-- The DoTs and the curse to judge: { key, name, you (seconds), sim (seconds), span }; the two Banes are one.
+local function uptimes(e, sim, scale, C)
+  local out, SPELLS = {}, C and C.SPELLS or WL.SPELLS
+  local function one(key, name, mine, theirs)
+    if mine >= 0.05 * e.seconds or (theirs or 0) >= 0.05 * e.seconds then out[#out + 1] = { key = key, name = name, you = mine, sim = theirs } end
+  end
+  local su = sim and sim.up or {}
+  one('bane', 'Bane', (e.up.baneOfAgony or 0) + (e.up.baneOfDoom or 0), sim and scale * ((su.baneOfAgony or 0) + (su.baneOfDoom or 0)))
+  for i = 1, #WL.SPELL_ORDER do
+    local k = WL.SPELL_ORDER[i]
+    local s = SPELLS[k]
+    if s and (s.kind == 'dot' or s.kind == 'hybrid') and not BANE[k] then one(k, s.name, e.up[k] or 0, sim and scale * (su[k] or 0)) end
+  end
+  local other = C and C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on
+  if not other then one('curseOfElements', 'Curse of the Elements', e.up.curseOfElements or 0, sim and scale * (su.coe or 0)) end
+  return out
+end
+local function fewHidden(e)
+  local n = 0
+  for _, v in pairs(e.casts) do n = n + v end
+  return e.hidden <= 0.05 * (n + e.hidden)
+end
+local function mostlyBoss(e) return e.offBoss <= 0.4 * (e.onBoss + e.offBoss) or e.offBoss == 0 end
+local function dotsJudged(e) return fewHidden(e) and mostlyBoss(e) and (e.bosses or 0) <= 1 end
+local function noCurse(e, sim, scale) return sim ~= nil and (e.up.curseOfElements or 0) < 0.05 * e.seconds and scale * (sim.up.coe or 0) >= 0.05 * e.seconds end
+
+-- What went wrong, each as the DPS it took, biggest first (a simpler copy of Forever Warlocking's "What it cost you").
+--   a second you did not cast: what a second of your own casting did in this fight;
+--   a second a DoT was down: its ticks per second, less the casting it saves; a tick cut off: one tick.
+local function costs(e, sim, scale, C, ups)
+  local T, rows = e.seconds, {}
+  local cb = C.cfg.combat
+  local gcd = max(cb.minGcd, cb.gcd / (1 + C.stats.hastePct / 100))
+  local pet = e.petDmg or 0
+  local rate = e.busy > 1 and (e.total - pet) / e.busy or 0
+  local SPELLS, tbl = C.SPELLS, C.tbl
+  local function add(what, detail, lost) if lost > 0 then rows[#rows + 1] = { what = what, detail = detail, dps = lost / T } end end
+  local alive = max(0, T - e.dead)
+
+  local idle, simIdle = max(0, alive - e.busy), max(0, (sim.dur - sim.busy) * scale) * alive / T
+  if idle - simIdle > 0.3 then
+    add('Time not casting', sec(idle) .. ' with no cast and no global cooldown running; the sim: ' .. sec(simIdle), (idle - simIdle) * rate)
+  end
+  if e.dead > 0.5 then add('Dead', 'You were dead for ' .. sec(e.dead), e.dead * rate) end
+  if e.stopped.s > 0.3 then
+    add('Casts you stopped', times(e.stopped.n, 'One cast', 'casts') .. ' stopped (by moving, by hand or by an enemy) after ' .. sec(e.stopped.s) .. ' of casting in all', e.stopped.s * rate)
+  end
+  if fewHidden(e) then
+    if dotsJudged(e) then
+      for i = 1, #ups do
+        local u = ups[i]
+        local theirs = u.sim * alive / T
+        local missing = theirs - u.you
+        local key = u.key == 'bane' and 'baneOfAgony' or u.key
+        if missing >= 1 and 100 * missing / T >= 2 and not (key == 'curseOfElements' and noCurse(e, sim, scale)) then
+          local said = 'On the boss for ' .. pctOf(u.you, T) .. ' of the fight; the sim: ' .. pctOf(u.sim, T)
+          if key == 'curseOfElements' then
+            local p = SPELLS.curseOfElements.dmgTakenPct or 0
+            add('Curse of the Elements down', said .. '. Your own damage only; at least this much, as the curse also takes away resistance', missing * e.total / T * p / 100)
+          elseif tbl[key] and tbl[key].tickDmg and SPELLS[key].duration then
+            local span = SPELLS[key].duration
+            local perSecond = tbl[key].tickDmg * tbl[key].ticks / span
+            add(u.key == 'bane' and 'No Bane on the boss' or (u.name .. ' down'), said, missing * (perSecond - rate * max(gcd, tbl[key].cast or 0) / span))
+          end
+        end
+      end
+      for k, c in pairs(e.cut) do
+        if tbl[k] and tbl[k].tickDmg and SPELLS[k] then
+          add(SPELLS[k].name .. ' cast again too early', (c.n == 1 and 'Once' or c.n .. ' times') .. ', cutting off ' .. times(c.ticks, '1 tick', 'ticks') .. ' that were still to come', c.ticks * tbl[k].tickDmg)
+        end
+      end
+    end
+    local gain = ((SPELLS.lifeTap.manaBase or 0) + C.stats.spi) * (1 + WL.talentValue(C.build, 'improvedLifeTap', 'manaPct') / 100)
+    local spare = 0
+    if e.endMana and gain > 0 then spare = min(floor((e.casts.lifeTap or 0) - (sim.taps or 0) * scale), floor(e.endMana / gain)) end
+    if spare >= 1 then
+      add('Life Taps you did not need', 'You ended with ' .. whole(e.endMana) .. ' mana: about ' .. times(spare, 'one tap', 'taps') .. ' more than the sim, a global cooldown each', spare * gcd * rate)
+    end
+  end
+  -- your demon: only when the meter shows its damage and it did not go down with you
+  local simPet = (sim.pet or 0) * scale
+  if pet > 0 and simPet > 0 and e.dead < 5 and pet < 0.7 * simPet then
+    add('Your demon did less', whole(pet) .. ' damage; the sim: ' .. whole(simPet) .. '. It stood about, was out of range or dead', simPet - pet)
+  end
+  local least, kept, sum, gap, scaled = max(1, 0.002 * e.dps), {}, 0, sim.dps - e.dps, false
+  local function keep()
+    for i = #rows, 1, -1 do if rows[i].dps < least then table.remove(rows, i) end end
+    table.sort(rows, function(a, b) if a.dps ~= b.dps then return a.dps > b.dps end; return a.what < b.what end)
+    for i = #rows, 7, -1 do rows[i] = nil end
+  end
+  keep()
+  for i = 1, #rows do sum = sum + rows[i].dps end
+  if gap > 0 and sum > gap then                              -- the mistakes cannot have cost more than you are behind
+    for i = 1, #rows do rows[i].dps = rows[i].dps * gap / sum end
+    scaled = true
+    keep()
+  end
+  for i = 1, #rows do rows[i].dps = floor(rows[i].dps * 10 + 0.5) / 10; kept[i] = rows[i] end
+  return kept, scaled
+end
+
+local function factRows(e, sim, scale, ups)
+  local T, f = e.seconds, {}
+  local alive = max(0, T - e.dead)
+  local function add(label, you, theirs, behind) f[#f + 1] = { label = label, you = you, sim = theirs, behind = behind and true or nil } end
+  local function time2(x) return sec(x) .. ' (' .. pctOf(x, T) .. ')' end
+  local idle, simIdle = max(0, alive - e.busy), sim and max(0, (sim.dur - sim.busy) * scale) or nil
+  add('Not casting', time2(idle), simIdle and time2(simIdle), simIdle and idle - simIdle > max(1, 0.02 * T))
+  if e.dead > 0.5 then add('Dead', time2(e.dead), sim and '-', true) end
+  if e.stopped.n > 0 then add('Casts stopped', e.stopped.n .. ' (' .. sec(e.stopped.s) .. ')', sim and '0', e.stopped.s > 0.02 * T) end
+  for i = 1, #ups do
+    local u = ups[i]
+    add(u.name .. ' on the boss', pctOf(u.you, T), u.sim and pctOf(u.sim, T), u.sim and u.sim - u.you >= 1 and 100 * (u.sim - u.you) / T >= 5 and dotsJudged(e) and not (u.key == 'curseOfElements' and noCurse(e, sim, scale)))
+  end
+  local taps = e.casts.lifeTap or 0
+  if taps > 0 or (sim and (sim.taps or 0) >= 0.5) then add('Life Taps', tostring(taps), sim and string.format('%.1f', (sim.taps or 0) * scale)) end
+  if e.endMana then add('Mana left', whole(e.endMana), sim and num(sim.endMana) and whole(sim.endMana)) end
+  if e.boss and e.total then add('Your damage on the boss', whole(e.boss) .. ' (' .. pctOf(e.boss, e.total) .. ')', nil) end
+  return f
+end
+
+local function when(e)
+  local parts = {}
+  if e.zone and e.zone ~= '' then parts[#parts + 1] = e.zone end
+  local day = date and call(date, '%d %b %H:%M', e.at)
+  if type(day) == 'string' then parts[#parts + 1] = (day:gsub('^0', '')) end
+  parts[#parts + 1] = clock(e.seconds)
+  return table.concat(parts, ', ')
+end
+local function view(e)
+  local sim, T = e.sim, e.seconds
+  local C = contextOf(e)
+  local scale = sim and T / sim.dur or 1
+  local ups = uptimes(e, sim, scale, C)
+  local v = { title = e.name, sub = when(e), dps = e.dps, simDps = sim and sim.dps, simErr = sim and num(sim.err), pct = e.pct, better = e.better and floor(e.better + 0.5),
+              build = (sim and plain(sim.build, 'string')) or (C and C.title) or nil, notes = {} }
+  v.facts = factRows(e, sim, scale, ups)
+  v.spells = spellRows(e, sim, scale)
+  if e.noSim and not sim then v.costNote = e.noSim
+  elseif e.waiting and not sim then
+    v.costNote = 'Your character is read once more half a minute after the fight, without the procs of the fight; then the kill is simmed.'
+  elseif sim then
+    local why = {}
+    if not C then why[#why + 1] = 'What this kill was simmed with cannot be read any more, so nothing is judged.' end
+    if T < SHORT then why[#why + 1] = 'Too short a fight to judge.' end
+    if not e.total then why[#why + 1] = 'Without your damage nothing can be put into numbers; compare the rows below.'
+    elseif e.loose then why[#why + 1] = 'The damage meter\'s numbers are not this fight\'s alone, so nothing can be put into numbers.' end
+    if #why > 0 then v.costNote = table.concat(why, ' ')
+    else
+      local scaled
+      v.costs, scaled = costs(e, sim, scale, C, ups)
+      v.costNote = #v.costs == 0 and 'What is left is luck (crits, misses, procs) and the order of your casts.'
+        or scaled and 'Estimates. They overlap, so together they are scaled down to what you were behind the sim.'
+        or 'Estimates. The rest of the difference is luck (crits, misses, procs), the order of your casts and what the boss made you do.'
+    end
+  end
+  local n = v.notes
+  for i = 1, #e.notes do n[#n + 1] = e.notes[i] end
+  if sim then n[#n + 1] = 'The sim plays your talents and gear with your Raid setup on one boss for the same time' .. (e.total and not e.loose and '; your damage includes hits on adds.' or '.') end
+  if sim and sim.dur < T then n[#n + 1] = 'A very long fight: the sim played ' .. clock(sim.dur) .. ' of it, its numbers are scaled up.' end
+  if not fewHidden(e) then n[#n + 1] = 'The game hid ' .. times(e.hidden, 'one of your casts', 'of your casts') .. ': DoTs and Life Taps are not judged.'
+  elseif (e.bosses or 0) > 1 then n[#n + 1] = 'Your casts went on ' .. e.bosses .. ' different bosses: DoTs are not judged.'
+  elseif not mostlyBoss(e) then n[#n + 1] = 'Many of your casts were not on the boss: DoTs are not judged.'
+  else n[#n + 1] = 'How long a DoT was up comes from your casts: a resisted one is not seen.' end
+  if dotsJudged(e) and noCurse(e, sim, scale) and not (C and C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on) then
+    n[#n + 1] = 'You did not keep Curse of the Elements up (the sim does): fine if another Warlock did or you had another curse.'
+  end
+  if e.total and sim and (sim.pet or 0) > 0 and (e.petDmg or 0) == 0 then n[#n + 1] = 'The damage meter shows no damage of your demon.' end
+  return v
+end
+function HI.view(e)
+  if type(e) ~= 'table' then return nil end
+  local ok, v = pcall(view, e)
+  if ok then return v end
+  HI.lastError = tostring(v)
+  return { title = tostring(e.name or '?'), sub = '', dps = num(e.dps), simDps = num(e.simDps), pct = num(e.pct), facts = {}, spells = {}, notes = { 'This kill could not be worked out.' } }
+end

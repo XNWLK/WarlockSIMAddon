@@ -1,6 +1,7 @@
 // Checks the addon's "from the character sheet back to gear" step: for every ready build, race and a few buff sets the
 // sim works out the character's totals from known gear; the addon must find that gear again from those totals alone.
 // Also: a character with a ready build's talents gets that build back as its template, with the same priority list.
+// And: the rules, groups and variables of an imported build go with its priority list, and are played.
 //   node tools/check-character.js
 const path = require('path'), assert = require('assert');
 const { newLua } = require('./lua-host.js');
@@ -60,6 +61,197 @@ do
   n = n + 1
   if WL.actionParams(plain, 'wrack').tick ~= 0 then bad[#bad + 1] = 'the ready build casts Wrack on itself' end
 end
+-- a rotation with rules, groups and variables of its own (an imported build): your character plays them too
+do
+  local function ser(v)
+    if type(v) ~= 'table' then return type(v) == 'number' and string.format('%.6g', v) or tostring(v) end
+    local ks, o = {}, {}
+    for k in pairs(v) do ks[#ks + 1] = k end
+    table.sort(ks, function(a, b) return tostring(a) < tostring(b) end)
+    for _, k in ipairs(ks) do o[#o + 1] = tostring(k) .. '=' .. ser(v[k]) end
+    return '{' .. table.concat(o, ',') .. '}'
+  end
+  local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = 'own rules: ' .. what end end
+  local function same(got, want, what) check(got == want, what .. ': ' .. tostring(got) .. ' instead of ' .. tostring(want)) end
+  local function import(b) local d = assert(WL.decodeBuild(WL.encodeBuild(b))); d.key = 'import1'; return d end
+  local function char(b, t) return { talents = t or b.talents, pet = b.pet, sacrifice = b.sacrifice, oil = b.oil } end
+  local w = WL.copy(WL.BUILD_BY_KEY.wrack_ds)
+  w.short = 'Rules'
+  w.rules = {
+    { spell = 'lifeTap', when = { t = 'mana', op = '<', v = 10 } },                                                              -- 0: trained by everyone
+    { spell = 'deathCoil', name = 'Coil', when = { t = 'all', c = { { t = 'var', name = 'Late' }, { t = 'any', c = { { t = 'mana', op = '>', v = { var = 'Some' } }, { t = 'shards', op = '>=', v = 0 } } } } } },   -- 1
+    { spell = 'siphonLife', name = 'Siphon', when = { t = 'dot', spell = 'siphonLife', op = '<=', v = 0 } },                     -- 2
+    { spell = 'immolate', when = { t = 'all', c = { { t = 'dot', spell = 'immolate', op = '<=', v = { cast = 'immolate' } }, { t = 'fight', what = 'bossHp', op = '>', v = { exec = 1 } } } } },   -- 3
+    { spell = 'wrack', recastTick = 4 },                                                                                        -- 4: the filler
+  }
+  w.vars = { Late = { cond = { t = 'fight', what = 'elapsed', op = '>=', v = { var = 'Some' } } }, Some = { num = 8 }, Never = { cond = { t = 'any', c = {} } } }
+  w.groups = { Dots = { 'rule:2', 'corruption', 'rule:3' }, Only = { 'siphonLife' }, Unused = { 'rule:1' } }
+  w.actWhen = { corruption = { t = 'not', c = { t = 'var', name = 'Never' } } }
+  w.params = nil
+  w.rotation = { 'rule:0', 'curseOfElements', 'rule:1', 'group:Dots', 'group:Only', 'lifeTapNeed', 'rule:4' }
+  local tpl = import(w)
+  same(table.concat(WL.validateBuild(tpl), ' '), '', 'the test build is legal')
+  -- the same talents: everything comes over, nothing to tell
+  local cb, notes = WL.characterBuild(char(w), tpl)
+  same(table.concat(notes, ' '), '', 'notes with the same talents')
+  same(table.concat(WL.validateBuild(cb, true), ' '), '', 'problems with the same talents')
+  same(table.concat(cb.rotation, ','), table.concat(w.rotation, ','), 'the list')
+  same(ser(cb.rules), ser(w.rules), 'the rules')
+  same(ser(cb.vars), ser(w.vars), 'the variables')
+  same(ser(cb.groups), ser({ Dots = w.groups.Dots, Only = w.groups.Only }), 'the groups the list uses')
+  same(ser(cb.actWhen), ser(w.actWhen), 'the condition of an action inside a group')
+  -- a build code of it brings the same build back
+  local back = assert(WL.decodeBuild(WL.encodeBuild(cb)))
+  for _, f in ipairs({ 'rotation', 'rules', 'groups', 'vars', 'actWhen' }) do same(ser(back[f]), ser(cb[f]), 'build code, ' .. f) end
+  if not (cb.rules and cb.groups and cb.vars and cb.actWhen) then return n .. '|' .. table.concat(bad, '\\n') end
+  -- the fight: exactly the imported build's own, and the rules are played
+  local cfg = WL.copy(WL.DEFAULT_CONFIG)
+  local function play(b) local c = WL.copy(cfg); c.fight.seed = 77; return WL.simulateOnce(b, 'orc', c, { duration = 120 }) end
+  local function casts(r, k) return r.bySpell[k] and r.bySpell[k].casts or 0 end
+  local rt, rc = play(tpl), play(cb)
+  same(rc.dps, rt.dps, 'DPS of your character with the talents of the imported build')
+  for _, k in ipairs({ 'deathCoil', 'siphonLife', 'immolate', 'corruption', 'wrack' }) do
+    check(casts(rc, k) > 0, 'your character never casts ' .. k)
+  end
+  check((rc.chanRecasts or 0) > 0 and rc.chanRecasts == rt.chanRecasts, 'the "cast again after its tick" of a rule is not played')
+  check(WL.simulate(cb, 'orc', cfg, { iterations = 2 }).dps > 50, 'simulate')
+  -- copies: changing your build leaves the imported one alone
+  local was = ser(tpl)
+  cb.rules[2].when.c[1].name = 'x'; cb.rules[1].spell = 'x'; cb.vars.Some.num = 99; cb.vars.Late.cond.op = '<'; cb.groups.Dots[1] = 'x'; cb.actWhen.corruption.c = nil; cb.rotation[1] = 'x'
+  same(ser(tpl), was, 'the imported build was changed through yours')
+  -- without Siphon Life: its rule and its group are gone and named once each, the numbers of the rules follow
+  local t = WL.copy(w.talents); t.siphonLife = nil
+  local tb, tn = WL.characterBuild(char(w, t), tpl)
+  same(table.concat(tb.rotation, ','), 'rule:0,curseOfElements,rule:1,group:Dots,lifeTapNeed,rule:3', 'the list without Siphon Life')
+  same(ser(tb.groups), ser({ Dots = { 'corruption', 'rule:2' } }), 'the groups without Siphon Life')
+  same(ser(tb.rules), ser({ w.rules[1], w.rules[2], w.rules[4], w.rules[5] }), 'the rules without Siphon Life')
+  same(table.concat(tn, ' '), 'Left out of the priority list (talent or demon missing): ' .. WL.actionLabel(tpl, 'rule:2') .. '; ' .. WL.actionLabel(tpl, 'siphonLife') .. '.', 'the note without Siphon Life')
+  check(table.concat(tn, ' '):find('Siphon: Siphon Life if', 1, true), 'the note names the rule in words')
+  same(table.concat(WL.validateBuild(tb, true), ' '), '', 'problems without Siphon Life')
+  local ttpl = WL.copy(tpl); ttpl.talents = t; ttpl.rotation = WL.copy(tpl.rotation)
+  for i = #ttpl.rotation, 1, -1 do if ttpl.rotation[i] == 'group:Only' then table.remove(ttpl.rotation, i) end end
+  ttpl.groups.Dots = { 'corruption', 'rule:3' }                     -- by hand, with the old numbers
+  same(play(tb).dps, play(ttpl).dps, 'DPS without Siphon Life')
+  check(casts(play(tb), 'deathCoil') > 0, 'no Death Coil without Siphon Life')
+  -- no talents at all: the filler rule is gone too, Shadow Bolt takes its place; the rules everyone can cast stay
+  local nb, nn = WL.characterBuild({ talents = {}, oil = 'none' }, tpl)
+  same(table.concat(nb.rotation, ','), 'rule:0,curseOfElements,rule:1,group:Dots,lifeTapNeed,shadowBolt', 'the list without talents')
+  same(#nb.rules, 3, 'the rules without talents')
+  check(nn[1]:find('Shadow Bolt is the filler', 1, true) and nn[2] and nn[2]:find(WL.actionLabel(tpl, 'rule:4'), 1, true), 'the notes without talents: ' .. table.concat(nn, ' '))
+  same(table.concat(WL.validateBuild(nb, true), ' '), '', 'problems without talents')
+  check(casts(play(nb), 'deathCoil') > 0, 'no Death Coil without talents')
+  -- Shadow Bolt with a condition above a filler you lack: it is no filler, so one without a condition is put below it
+  local s = WL.copy(tpl); s.rotation = { 'shadowBolt', 'rule:4' }; s.actWhen = { shadowBolt = { t = 'mana', op = '>', v = 50 } }; s.groups = nil
+  local sb = WL.characterBuild({ talents = {}, oil = 'none' }, s)
+  same(table.concat(WL.validateBuild(sb, true), ' '), '', 'Shadow Bolt with a condition, the filler missing')
+  local sa = #sb.rotation == 2 and WL.actionOf(sb.rotation[2], sb)
+  check(sb.rotation[1] == 'shadowBolt' and sa and sa.rule and sa.rule.spell == 'shadowBolt', 'Shadow Bolt with a condition: ' .. table.concat(sb.rotation, ','))
+  -- nothing below the filler is kept: the filler is a rule without a condition, or stands inside a group
+  local f = WL.copy(tpl); f.rotation = { 'rule:1', 'group:G', 'lifeTapNeed', 'shadowBolt' }; f.groups = { G = { 'corruption', 'rule:4', 'immolate' } }
+  local fb = WL.characterBuild(char(w), f)
+  same(table.concat(WL.expandGroups(fb), ','), 'rule:1,corruption,rule:4', 'below a filler in a group')
+  same(#f.groups.G, 3, 'the group of the imported build')
+  same(table.concat(WL.validateBuild(fb, true), ' '), '', 'problems with a filler in a group')
+  f.rotation = { 'rule:1', 'rule:4', 'shadowBolt' }
+  same(table.concat(WL.characterBuild(char(w), f).rotation, ','), 'rule:1,rule:4', 'below a filler rule')
+  f.rotation = { 'rule:2', 'shadowBolt' }                           -- a rule with a condition is no filler
+  same(table.concat(WL.characterBuild(char(w), f).rotation, ','), 'rule:2,shadowBolt', 'a rule with a condition')
+  f.rotation = { 'rule:99', 'group:Gone', 'shadowBolt' }            -- names of nothing
+  local gb, gn = WL.characterBuild(char(w), f)
+  same(table.concat(gb.rotation, ',') .. #gn, 'shadowBolt0', 'a rule and a group that do not exist')
+  -- the number of a built-in action inside a group
+  f.rotation = { 'group:G' }; f.groups = { G = { 'wrack' } }; f.params = { wrack = { tick = 3 } }
+  same(WL.actionParams(WL.characterBuild(char(w), f), 'wrack').tick, 3, 'the tick of Wrack in a group')
+  -- a build saved by an older version of the addon can have lost numbers of its conditions ({} where the cast time of a
+  -- spell or the execute % stood): such a line is left out and named, never cast without its condition, and what is left plays
+  do
+    local lost = { t = 'dot', spell = 'immolate', op = '<=', v = {} }
+    local function broken(edit)
+      local o = WL.copy(tpl); edit(o)
+      local oc = import(o)                                            -- as it is stored
+      local x, xn = WL.characterBuild(char(w), oc)
+      same(table.concat(WL.validateBuild(x, true), ' '), '', 'problems of a build with a lost number')
+      check(#WL.validateBuild(oc) > 0, 'the test build with a lost number has no problem')
+      check(play(x).dps > 50, 'a build with a lost number does not play')
+      local rb = assert(WL.decodeBuild(WL.encodeBuild(x)))
+      same(ser({ rb.rotation, rb.rules, rb.groups, rb.vars, rb.actWhen }), ser({ x.rotation, x.rules, x.groups, x.vars, x.actWhen }), 'build code of a build with a lost number')
+      return x, table.concat(xn, ' '), xn
+    end
+    local ONE = 'Left out of the priority list, because this line of the loaded build is incomplete (the condition cannot be read): '
+    local MANY = 'Left out of the priority list, because these lines of the loaded build are incomplete (the condition cannot be read): '
+    local BACK = '. Load the build code again on the Codes page to bring it back.'
+    -- a rule: the ones after it keep their place, under new numbers
+    local x, nt = broken(function(o) o.rules[3].when = lost end)
+    same(nt, ONE .. 'Siphon: Siphon Life' .. BACK, 'the note of an incomplete rule')
+    same(table.concat(WL.expandGroups(x), ','), 'rule:0,curseOfElements,rule:1,corruption,rule:2,siphonLife,lifeTapNeed,rule:3', 'the list without an incomplete rule')
+    same(ser(x.rules), ser({ w.rules[1], w.rules[2], w.rules[4], w.rules[5] }), 'the rules without an incomplete one')
+    -- deep inside a condition
+    x, nt = broken(function(o) o.rules[4].when = { t = 'not', c = { t = 'any', c = { { t = 'pet' }, lost } } } end)
+    same(nt, ONE .. 'Immolate' .. BACK, 'the note of an incomplete part of a condition')
+    check(casts(play(x), 'immolate') == 0, 'Immolate is cast without its condition')
+    -- the condition of a built-in action (here inside a group): the action goes too
+    x, nt = broken(function(o) o.actWhen = { corruption = lost, lifeTapNeed = { t = 'mana', op = '<', v = 80 } } end)
+    same(nt, ONE .. WL.ACTIONS.corruption.label .. BACK, 'the note of an incomplete condition of an action')
+    same(table.concat(WL.expandGroups(x), ','), 'rule:0,curseOfElements,rule:1,rule:2,rule:3,siphonLife,lifeTapNeed,rule:4', 'the list without an incomplete action')
+    same(ser(x.actWhen), ser({ lifeTapNeed = { t = 'mana', op = '<', v = 80 } }), 'the other conditions stay')
+    check(casts(play(x), 'corruption') == 0, 'Corruption is cast without its condition')
+    -- a variable: what refers to it, also through another variable or as a number, goes too
+    x, nt = broken(function(o) o.vars.Never = { cond = lost } end)
+    same(nt, ONE .. WL.ACTIONS.corruption.label .. BACK, 'the note of an incomplete variable')
+    check(x.vars.Never == nil and x.vars.Late and x.vars.Some, 'the variables without the incomplete one')
+    x, nt = broken(function(o) o.vars.Deep = { cond = { t = 'all', c = { lost } } }; o.vars.Never = { cond = { t = 'not', c = { t = 'var', name = 'Deep' } } }; o.rules[3].when = { t = 'var', name = 'Never' } end)
+    same(nt, MANY .. 'Siphon: Siphon Life; ' .. WL.ACTIONS.corruption.label .. BACK:gsub(' it ', ' them '), 'the note of a variable that refers to an incomplete one')
+    check(x.vars.Never == nil and x.vars.Deep == nil, 'a variable that refers to an incomplete one')
+    x, nt = broken(function(o) o.vars.Some = { num = 8, cond = lost } end)   -- a number that is none: Late falls with it
+    same(nt, ONE .. 'Coil: Death Coil' .. BACK, 'the note of an incomplete number')
+    check(x.vars.Late == nil, 'a variable that compares with an incomplete number')
+    -- a variable or rule nothing uses: gone without a word
+    x, nt = broken(function(o) o.vars.Spare = { cond = lost }; o.rules[6] = { spell = 'lifeTap', when = lost } end)
+    same(nt, '', 'the note of incomplete things nothing uses')
+    same(table.concat(x.rotation, ','), table.concat(tpl.rotation, ','), 'the list with incomplete things nothing uses')
+    same(#x.rules, 5, 'the rules with an incomplete one nothing uses')
+    -- a whole group of incomplete lines, and a filler that had a condition
+    x, nt = broken(function(o) o.actWhen.siphonLife = lost; o.rotation = { 'group:Only', 'shadowBolt', 'rule:4' }; o.actWhen.shadowBolt = lost end)
+    same(table.concat(x.rotation, ','), 'rule:4', 'a group of incomplete lines')
+    same(nt, MANY .. WL.ACTIONS.siphonLife.label .. '; ' .. WL.ACTIONS.shadowBolt.label .. BACK:gsub(' it ', ' them '), 'the note of a group of incomplete lines')
+    -- talent missing and incomplete: the talent is told, and in words
+    local o = WL.copy(tpl); o.rules[3].when = lost
+    local _, on = WL.characterBuild(char(w, t), import(o))
+    same(table.concat(on, ' '), 'Left out of the priority list (talent or demon missing): Siphon: Siphon Life; ' .. WL.actionLabel(tpl, 'siphonLife') .. '.', 'the note of an incomplete rule without its talent')
+  end
+  -- made-up lists with every talent set: what is left plays in the same order, is legal, and goes through a build code
+  local plain = { 'corruption', 'immolate', 'siphonLife', 'curseOfElements', 'conflagrate', 'shadowburn', 'lifeTapNeed', 'shadowTrance', 'wrackDots' }
+  local spells = { 'shadowBolt', 'conflagrate', 'shadowburn', 'incinerate', 'siphonLife', 'wrack', 'deathCoil', 'corruption', 'lifeTap', 'soulFire', 'searingPain', 'baneOfDoom' }
+  local seed = 5
+  local function rnd(k) seed = (seed * 1103 + 12345) % 65521; return seed % k + 1 end
+  for round = 1, 25 do
+    local m = { key = 'import9', short = 'Made up', talents = {}, oil = 'none', rules = {}, groups = {}, vars = { V = { cond = { t = 'mana', op = '>', v = { var = 'N' } } }, N = { num = 3 } }, rotation = {} }
+    for i = 1, 8 do m.rules[i] = { spell = spells[rnd(#spells)], name = 'R' .. i, when = rnd(8) > 1 and { t = 'var', name = 'V' } or nil } end
+    local function any() if rnd(2) == 1 then return 'rule:' .. string.format('%d', rnd(8) - 1) end return plain[rnd(#plain)] end
+    for g = 1, 2 do m.groups['G' .. g] = {}; for i = 1, 3 do m.groups['G' .. g][i] = any() end end
+    local seen = {}
+    local function add(x) if not seen[x] then seen[x] = true; m.rotation[#m.rotation + 1] = x end end
+    for i = 1, 8 do local q = rnd(5); add(q <= 2 and 'group:G' .. string.format('%d', q) or any()) end
+    add('shadowBolt')
+    for bi = 0, #WL.BUILDS do
+      local tal = bi > 0 and WL.BUILDS[bi].talents or {}
+      local want, all = {}, WL.expandGroups(m)
+      for i = 1, #all do
+        local A = WL.actionOf(all[i], m)
+        local need = A.rule and WL.SPELLS[A.rule.spell].talent or WL.GATED_ACTIONS[all[i]]
+        if not need or (tal[need] or 0) > 0 then want[#want + 1] = A.label; if A.filler then break end end
+      end
+      local mb = WL.characterBuild({ talents = tal, oil = 'none' }, m)
+      local got = WL.expandGroups(mb)
+      for i = 1, #got do local A = WL.actionOf(got[i], mb); got[i] = A and A.label or ('nothing: ' .. got[i]) end
+      same(table.concat(got, ' / '), table.concat(want, ' / '), 'made-up list ' .. round .. ', talents ' .. bi)
+      same(table.concat(WL.validateBuild(mb, true), ' '), '', 'problems of made-up list ' .. round .. ', talents ' .. bi)
+      local rb = assert(WL.decodeBuild(WL.encodeBuild(mb)))
+      same(ser({ rb.rotation, rb.rules, rb.groups, rb.vars }), ser({ mb.rotation, mb.rules, mb.groups, mb.vars }), 'build code of made-up list ' .. round .. ', talents ' .. bi)
+      if bi == round % 5 then check(WL.simulate(mb, 'orc', WL.DEFAULT_CONFIG, { iterations = 1 }).dps >= 0, 'fight of made-up list ' .. round) end
+    end
+  end
+end
 -- a character without any talents can still be simulated with every template
 for bi = 1, #WL.BUILDS do
   local cb, notes = WL.characterBuild({ talents = {}, pet = nil, sacrifice = 'imp', oil = 'none' }, WL.BUILDS[bi])
@@ -109,4 +301,4 @@ return n .. '|' .. table.concat(bad, '\\n')
 `);
 const [n, bad] = out.split('|');
 if (bad) { console.log('FAIL\n' + bad.split('\n').slice(0, 15).join('\n')); process.exit(1); }
-console.log('OK: ' + n + ' character checks (gear found again from the sheet, templates, builds without talents)');
+console.log('OK: ' + n + ' character checks (gear found again from the sheet, templates, builds without talents, the rules of an imported build)');
