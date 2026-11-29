@@ -297,6 +297,56 @@ do
   n = n + 1
   if #WL.equippedTrinkets({ gearBuilder = { on = true, slots = { mainHand = { custom = { id = 2, slot = 'twoHand' } }, offHand = { id = 13353 } } } }) ~= 0 then bad[#bad + 1] = 'Book of the Dead under a two-hander' end
 end
+-- consumables on you: those of state.consumables are taken off and come back as the sim's own (Elixir of the Owl and of Sages
+-- with their one crit bonus, Arcane Intellect over the Owl's Intellect); any other stays in the numbers
+do
+  local function sheetOf(build, race, cfg)
+    local s = WL.computeStats(build, race, cfg)
+    return { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire,
+      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5, pierce = s.pierce, spellPen = s.spellPen }
+  end
+  local function config(gear, buffs, cons)
+    local cfg = WL.copy(WL.DEFAULT_CONFIG)
+    for k, x in pairs(cfg.buffs) do x.on = buffs[k] and true or false end
+    for k, x in pairs(cfg.consumables) do x.on = cons[k] and true or false end
+    cfg.gear = WL.copy(gear); cfg.gear.critIncludesAll = false
+    return cfg
+  end
+  local sets = { { 'elixirOwl' }, { 'elixirSages' }, { 'elixirOwl', 'elixirSages' }, { 'cerebralCortex' }, { 'elixirOwl', 'elixirSages', 'cerebralCortex' } }
+  for _, bk in ipairs({ 'wrack_ds', 'destro_incin_succ' }) do
+    local build = WL.copy(WL.BUILD_BY_KEY[bk]); build.oil = 'none'
+    for _, race in ipairs({ 'human', 'gnome' }) do
+      for bi, buffs in ipairs({ {}, { arcaneIntellect = true }, { divineSpirit = true, blessingOfKings = true }, buffSets[2] }) do
+        for si, list in ipairs(sets) do
+          local cons = {}
+          for _, k in ipairs(list) do cons[k] = true end
+          local state = { raceKey = race, talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = buffs, consumables = cons }
+          local g = WL.gearFromSheet(sheetOf(build, race, config(gears[2], buffs, cons)), state)
+          for _, f in ipairs(fields) do
+            n = n + 1
+            if math.abs(g[f] - gears[2][f]) > 0.001 then bad[#bad + 1] = 'consumables ' .. table.concat(list, '+') .. ' ' .. bk .. ' ' .. race .. ' buffs ' .. bi .. ' ' .. f .. ': ' .. tostring(g[f]) .. ' instead of ' .. tostring(gears[2][f]) end
+          end
+        end
+      end
+    end
+  end
+  local build = WL.copy(WL.BUILD_BY_KEY.wrack_ds); build.oil = 'none'
+  local function stats(buffs, cons) return WL.computeStats(build, 'human', config(gears[2], buffs, cons)) end
+  local function same(got, want, what) n = n + 1; if math.abs(got - want) > 0.001 then bad[#bad + 1] = what .. ': ' .. got .. ' instead of ' .. want end end
+  local none, owl, both = stats({}, {}), stats({}, { elixirOwl = true }), stats({}, { elixirOwl = true, elixirSages = true })
+  same(both.critPct - owl.critPct, 0, 'the crit of Owl and Sages adds up'); same(owl.int - none.int, 25, "the Owl's Intellect")
+  same(stats({ arcaneIntellect = true }, { elixirOwl = true }).int, stats({ arcaneIntellect = true }, {}).int, "the Owl's Intellect under Arcane Intellect")
+  -- read with the Owl alone, then simmed with Sages or Arcane Intellect too: as if both had been on you while reading
+  local g = WL.gearFromSheet(sheetOf(build, 'human', config(gears[2], {}, { elixirOwl = true })), { raceKey = 'human', talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = {}, consumables = { elixirOwl = true } })
+  local function read(buffs, cons) return WL.computeStats(build, 'human', config(g, buffs, cons)) end
+  same(read({}, { elixirOwl = true, elixirSages = true }).critPct, both.critPct, 'Sages ticked, the Owl on you')
+  same(read({ arcaneIntellect = true }, { elixirOwl = true }).int, stats({ arcaneIntellect = true }, {}).int, 'Arcane Intellect ticked, the Owl on you')
+  -- a flask is no elixir of this kind: it stays in the numbers; what is not a table there is nothing
+  local flask = sheetOf(build, 'human', config(gears[2], {}, { flaskSupremePower = true }))
+  for _, c in ipairs({ {}, { flaskSupremePower = 'yes' }, 'rubbish', 5 }) do
+    same(WL.gearFromSheet(flask, { raceKey = 'human', talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = {}, consumables = c }).sp, gears[2].sp + 150, 'the flask stays in the numbers')
+  end
+end
 return n .. '|' .. table.concat(bad, '\\n')
 `);
 const [n, bad] = out.split('|');

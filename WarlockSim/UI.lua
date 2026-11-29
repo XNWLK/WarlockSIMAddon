@@ -796,7 +796,7 @@ local function buildHistoryPage(p)
   p.sim = Button(p, 'Sim', 60, function() stopped = false; p.start() end, 'Plays the kills that are not simmed yet: what the sim would have done in the same time. Not in combat.')
   p.sim:SetPoint('TOPRIGHT', 0, 3)
   p.empty = Line(p, 'GameFontHighlight', 0, -30, 0,
-    'No boss kills yet.\n\nKill a raid or dungeon boss and it shows up here, with how close you came to the sim and what cost you the most. Wipes are not counted.\n\nYour DPS comes from the game\'s own damage meter: it must be on.')
+    'No boss kills yet.\n\nKill a raid boss or a world boss and it shows up here, with how close you came to the sim and what cost you the most. Wipes are not counted.\n\nYour DPS comes from the game\'s own damage meter: it must be on.')
 
   -- the list
   p.list = CreateFrame('Frame', nil, p)

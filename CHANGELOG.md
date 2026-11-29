@@ -5,8 +5,8 @@ What changed in each version, newest first. Download a version from the
 
 ## v0.19.0
 
-- New page **History**: the last 10 bosses you killed (raid and dungeon, per character; wipes are not kept), and how you
-  did next to what the sim does with your character in the same time.
+- New page **History**: the last 10 raid bosses you killed (world bosses too, no dungeon bosses; per character; wipes are
+  not kept), and how you did next to what the sim does with your character in the same time.
   - First your percentage of the sim, then *What it cost you*: time not casting, casts you stopped, DoTs that ran out or
     were cast again too early, Life Taps you did not need, dead time and your demon, each as the DPS it took, biggest first.
   - Then the facts (not casting, how long each DoT was up, Life Taps, mana left) and your casts and damage per spell, each
@@ -22,6 +22,14 @@ What changed in each version, newest first. Download a version from the
   the notes. The helper bar follows these lines as well.
 - A loaded build keeps numbers like a cast time or the execute % in its conditions after a reload. If you loaded such a
   build before this version, load its code again.
+- Fixed: a flask, elixir, food or weapon oil that was on you when your character was read and was also ticked in Raid
+  setup counted twice, so your DPS showed too high (a flask is 150 spell power). Now it counts once, in every sim of your
+  character, the item numbers, the helper bar and the settings code. One on you that is not ticked still counts, as before.
+  - Of one kind only the one on you counts: another flask ticked in Raid setup is not added while you have one. To compare
+    flasks, let yours run out or take it off first.
+  - A sentence under your result names what was not added again.
+  - Elixir of the Owl, Elixir of Sages and Cerebral Cortex Compound on you now follow their rules with raid buffs and with
+    one another (their crit and Intellect do not add up).
 - After installing, restart the game (a new file); `/reload` is not enough.
 
 ## v0.18.15

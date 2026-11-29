@@ -68,6 +68,45 @@ local function readAuras()
   return list, true
 end
 
+-- The consumables of the Raid setup that can be in your character sheet's numbers: potions, runes and explosives are used
+-- in the fight; the stone has its own choice; one that works against some bosses only (`vs`) is never on the sheet.
+local function onSheet(c) return not (c.manaRestore or c.spPotion or c.explosive or c.group == 'stone' or c.vs) end
+local OIL_BY_ENCHANT = { [2627] = 'wizardOil', [2628] = 'brilliantWizardOil', [2685] = 'blessedWizardOil' }
+-- The buff of an item the game does not say the spell of (GetItemSpell is empty until the game has loaded the item).
+local CONSUMABLE_BUFF = { flaskSupremePower = 17628, greaterArcaneElixir = 17539, shadowPower = 11474, firePower = 7844, spiritOfZanza = 24382,
+                          cerebralCortex = 10692, kreegsStout = 22790 }
+-- Which of the sim's consumables are on you, ticked or not: a sorted list of their keys. auras = { { name, id }, ... } (id
+-- can be missing); oil = false: the weapon is not looked at. Foods cannot be told apart: all of them when you are fed.
+function WL.consumablesOnYou(auras, oil)
+  local byId, byName, noId, out = {}, {}, {}, {}
+  for _, a in ipairs(type(auras) == 'table' and auras or {}) do
+    local name, id = type(a) == 'table' and type(a.name) == 'string' and a.name or nil, type(a) == 'table' and num(a.id) or nil
+    if name then byName[name] = true; if not id then noId[name] = true end end
+    if id then byId[id] = true end
+  end
+  local fed = byName['Well Fed'] or byName[spellName(24870) or 'Well Fed']
+  local enchant
+  if oil ~= false and C_Item then local _; _, _, _, enchant = try(C_Item.GetWeaponEnchantInfo); enchant = num(enchant) end
+  for k, c in pairs(WL.DEFAULT_CONFIG.consumables) do
+    if onSheet(c) then
+      local name, sid = try(C_Item and C_Item.GetItemSpell, c.id)
+      sid = num(sid)
+      local known = CONSUMABLE_BUFF[k]
+      local knownName = known and spellName(known)
+      if (c.group == 'food' and fed) or (sid and byId[sid]) or (type(name) == 'string' and byName[name]) or (c.name and byName[c.name])
+        or (known and byId[known]) or (knownName and noId[knownName]) or (c.oil and enchant and OIL_BY_ENCHANT[enchant] == k) then out[#out + 1] = k end
+    end
+  end
+  table.sort(out)
+  return out
+end
+-- Once at login: asks the game to load those items, so that it can say which buff each one gives.
+function WL.loadConsumableItems()
+  local load = C_Item and C_Item.RequestLoadItemDataByID
+  if not load then return end
+  for _, c in pairs(WL.DEFAULT_CONFIG.consumables) do if onSheet(c) and c.id then try(load, c.id) end end
+end
+
 -- Talent points per sim talent: { key = points }, how they were found, and what the game returned (for /wsim dump).
 local function readTalents(raw)
   local talents, found = {}, 0
@@ -251,6 +290,15 @@ function WL.readCharacter()
   for inv = 1, 18 do local id = num((try(GetInventoryItemID, 'player', inv))); if id then worn.items[inv] = id end end
   c.worn = worn
 
-  c.state = { raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, hitHasSuppression = false }
+  -- The consumables on you are in your numbers. They stay there (WL.characterConfig adds none a second time), except for the
+  -- elixirs that do not add up with a raid buff or with one another: those are taken off, and the sim adds them itself.
+  c.cons = WL.consumablesOnYou(auras)
+  local takenOff = {}
+  for i = 1, #c.cons do
+    local x = WL.DEFAULT_CONFIG.consumables[c.cons[i]]
+    if x.elixirStats or x.critGroup then takenOff[c.cons[i]] = true end
+  end
+
+  c.state = { raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, hitHasSuppression = false }
   return c
 end

@@ -1,7 +1,7 @@
 -- From a character as the game shows it to something the sim can play. No game API in this file (Reader.lua does the
 -- reading); tools/check-character.js runs it outside the game.
 --   WL.gearFromSheet    the character sheet's totals -> the sim's "gear" numbers (what is left when the sim's own additions
---                       are taken off again: race, talents, the pet, and the raid buffs that were on you while reading)
+--                       are taken off again: race, talents, the pet, the raid buffs that were on you while reading, some elixirs)
 --   WL.bestTemplate     the ready build whose talents are closest to yours
 --   WL.characterBuild   your talents and pet + a build's priority list = a build the sim can play
 local ADDON, WL = ...
@@ -12,11 +12,13 @@ local function round4(x) return math.floor(x * 10000 + 0.5) / 10000 end
 
 -- sheet: { int, spi, sta, sp, spShadow, spFire, hit, crit, haste, mp5, pierce, spellPen } - totals read off the character
 -- (spellPen: added up from the items worn).
--- state: { raceKey, talents, pet, sacrifice, buffs = { buffKey = true }, hitHasSuppression } - as it was while reading.
+-- state: { raceKey, talents, pet, sacrifice, buffs = { buffKey = true }, consumables = { key = true } (those the sim adds
+-- itself; any other that was on you stays in the numbers), hitHasSuppression } - as it was while reading.
 function WL.gearFromSheet(sheet, state)
   local cfg = copy(WL.DEFAULT_CONFIG)
   for k, b in pairs(cfg.buffs) do b.on = state.buffs and state.buffs[k] and true or false end
-  for _, c in pairs(cfg.consumables) do c.on = false end
+  local cons = type(state.consumables) == 'table' and state.consumables or {}
+  for k, c in pairs(cfg.consumables) do c.on = cons[k] == true end
   local g = { name = 'From your character', sp = 0, shadowSp = 0, fireSp = 0, hitPct = 0, critPct = 0, critIncludesAll = false, hastePct = 0,
               pierce = 0, spellPen = 0, int = 0, spi = 0, sta = 0, mp5 = 0 }
   cfg.gear = g

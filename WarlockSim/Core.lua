@@ -140,6 +140,30 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 function WL.raceKey() return (WL.char and WL.char.raceKey) or WL.db.options.race or 'human' end
 
+-- What the consumables that were on you when you were read (ch.cons; they are in your numbers) mean for the ones ticked in
+-- `base`. Returns on = { key = true }: to switch on (your numbers are without them: ch.state.consumables); off = { key =
+-- true }: to switch off, as one of its kind is in your numbers; and of those the ticked ones, as lists of keys: the same
+-- one was on you; another of its kind was.
+function WL.consumablesRead(ch, base)
+  local on, off, same, other = {}, {}, {}, {}
+  local C = type(base) == 'table' and base.consumables
+  if not (type(ch) == 'table' and ch.gear and type(ch.cons) == 'table' and type(C) == 'table') then return on, off, same, other end
+  local st = type(ch.state) == 'table' and type(ch.state.consumables) == 'table' and ch.state.consumables or {}
+  local mine, groups = {}, {}
+  for _, k in ipairs(ch.cons) do
+    local c = type(k) == 'string' and C[k]
+    if c and c.group and c.group ~= 'stone' then mine[k] = true; groups[c.group] = true end
+  end
+  for _, k in ipairs(WL.CONSUMABLE_ORDER) do
+    local c = C[k]
+    if c and mine[k] and st[k] == true then on[k] = true
+    elseif c and groups[c.group or ''] then
+      off[k] = true
+      if c.on then local list = mine[k] and same or other; list[#list + 1] = k end
+    end
+  end
+  return on, off, same, other
+end
 -- The settings for a sim with your character's numbers: your settings, with the gear found from the character sheet.
 -- For another character, settings or options than the ones of now (a kill of the History page) they are handed in.
 function WL.characterConfig(ch, base, o)
@@ -150,14 +174,22 @@ function WL.characterConfig(ch, base, o)
     if o.stone == 'sheet' then                                         -- the stone is in your numbers already: no stone added
       for _, c in pairs(cfg.consumables or {}) do if c.group == 'stone' then c.on = false end end
     end
+    local on, off = WL.consumablesRead(ch, cfg)                        -- a flask etc. that was on you counts once
+    for k in pairs(off) do cfg.consumables[k].on = false end
+    for k in pairs(on) do cfg.consumables[k].on = true end
   end
   if ch and ch.worn then cfg.gearBuilder = WL.wornGearBuilder(ch.worn) end   -- trinkets / main-hand enchant with an effect
   if ch and (tonumber(ch.level) or 0) > 0 then cfg.combat.casterLevel = ch.level end   -- resistances: your level
   return cfg
 end
+local function consumableNames(list)
+  local out = {}
+  for i = 1, #list do local c = WL.DEFAULT_CONFIG.consumables[list[i]]; out[i] = c and (c.group == 'food' and 'food' or c.name) or list[i] end   -- which food it was cannot be seen
+  return table.concat(out, ', ')
+end
 -- Your character as a build: talents and demon from the game, the priority list from the chosen ready build.
--- (ch, o: as above; given: the build the list is taken from, when it is already known.)
-function WL.characterBuildNow(ch, o, given)
+-- (ch, o, base: as above; given: the build the list is taken from, when it is already known.)
+function WL.characterBuildNow(ch, o, given, base)
   ch, o = ch or WL.char, o or WL.db.options
   if not ch then return nil, { 'Your character is read when you press Sim, out of combat.' } end
   local templates = WL.templates()
@@ -168,6 +200,9 @@ function WL.characterBuildNow(ch, o, given)
   local stone = o.stone == 'sheet' and 'none' or o.stone
   local b, notes = WL.characterBuild({ talents = ch.talents, pet = pet, sacrifice = sac, oil = stone }, tpl)
   b.template = tpl.key
+  local _, _, same, other = WL.consumablesRead(ch, base or WL.cfg)
+  if #same > 0 then notes[#notes + 1] = 'Already on you when you were read, so not added again: ' .. consumableNames(same) .. '.' end
+  if #other > 0 then notes[#notes + 1] = 'Not added, because another one of its kind was on you when you were read: ' .. consumableNames(other) .. '.' end
   local w = WL.sacrificeWarning(b, tpl)
   if w then notes[#notes + 1] = w end
   return b, notes, tpl
@@ -212,6 +247,24 @@ local function saveCharacter(ch)
   keep.simCommit = WL.SIM_COMMIT                                       -- the rules it was read under
   e.char = copy(keep)
 end
+-- The consumables of a saved character, made safe: keys the sim has, and as "the sim adds it" only what was on you. One saved
+-- before they were kept: worked out from the names of the buffs that were on you (all of them stay in the numbers).
+local function restoreConsumables(ch)
+  local had, C = type(ch.cons) == 'table' and ch.cons or nil, WL.DEFAULT_CONFIG.consumables
+  local st = had and type(ch.state.consumables) == 'table' and ch.state.consumables or nil
+  if not had then
+    local auras = {}
+    for _, name in ipairs(type(ch.otherAuras) == 'table' and ch.otherAuras or {}) do auras[#auras + 1] = { name = name } end
+    had = WL.consumablesOnYou(auras, ch.weaponEffect and true or false)
+  end
+  ch.cons, ch.state.consumables = {}, st and {} or nil
+  for _, k in ipairs(had) do
+    if type(k) == 'string' and C[k] then
+      ch.cons[#ch.cons + 1] = k
+      if st and st[k] == true then ch.state.consumables[k] = true end
+    end
+  end
+end
 -- The character as last read, put back after a /reload or a login. Its gear numbers are worked out again from the saved
 -- sheet numbers (so a newer version of the addon uses its own rules); anything that does not fit any more is dropped.
 -- A character read under other game rules (a Forever patch the sim follows since) is dropped too: the sheet itself may
@@ -223,6 +276,7 @@ local function restoreCharacter()
   local ch = copy(e.char)
   ch.raw, ch.notes, ch.restored = {}, type(ch.notes) == 'table' and ch.notes or {}, true
   local ok = pcall(function()
+    restoreConsumables(ch)
     ch.gear = WL.gearFromSheet(ch.sheet, ch.state)
     WL.char = ch
     local b = WL.characterBuildNow()
@@ -409,11 +463,12 @@ local function remember(key, result)
   table.insert(remembered, 1, { key = key, result = result })
   remembered[REMEMBER + 1] = nil
 end
-local function answerFromMemory(result)
+local function answerFromMemory(result, notes)
   if job and not job.background then return false end      -- a sim of yours is running; background work does not matter here
   local r = {}
   for k, v in pairs(result) do r[k] = v end
   r.remembered = true
+  if notes then r.notes = notes end                        -- the sentences of now: the numbers do not decide all of them
   if WL.onJobEnd then WL.onJobEnd(r) end
   return true
 end
@@ -422,7 +477,7 @@ function WL.simBuild(build, raceKey, cfg, label, notes)
   local keys = WL.STAT_WEIGHT_KEYS
   local key = 'single|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. raceKey .. '|' .. tostring(weights) .. '|' .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
   local known = recall(key)
-  if known then return answerFromMemory(known) end
+  if known then return answerFromMemory(known, notes) end
   return startJob(label, n * (weights and (1 + #keys) or 1), function(j)
     local function onFight() j.done = j.done + 1 end
     local res = WL.simulate(build, raceKey, cfg, { iterations = n, onFight = onFight, stop = WL.singleStop() })
@@ -477,7 +532,7 @@ function WL.simWhatIf(delta)
   changed.gear = gear
   local key = 'whatif|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. race .. '|' .. table.concat(parts, ',') .. '|' .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
   local known = recall(key)
-  if known then return answerFromMemory(known) end
+  if known then return answerFromMemory(known, notes) end
   return startJob('What if', 2 * n, function(j)
     local function onFight() j.done = j.done + 1 end
     local base, res = WL.pairedRun(build, race, cfg, changed, n, onFight)
@@ -553,7 +608,7 @@ function WL.dump()
   local ch = WL.char
   if ch then
     d.character = { name = ch.name, realm = ch.realm, level = ch.level, raceKey = ch.raceKey, pet = ch.pet, sacrifice = ch.sacrifice, sacrificeAura = ch.sacrificeAura, sheet = ch.sheet, gear = ch.gear,
-                    talents = ch.talents, buffsOnYou = ch.buffsOnYou, otherAuras = ch.otherAuras, notes = ch.notes, weaponEffect = ch.weaponEffect, raw = ch.raw }
+                    talents = ch.talents, buffsOnYou = ch.buffsOnYou, otherAuras = ch.otherAuras, cons = ch.cons, notes = ch.notes, weaponEffect = ch.weaponEffect, raw = ch.raw }
   end
   d.lastTiming, d.selfTest, d.lastError = WL.db.lastTiming, WL.db.selfTest, WL.lastError
   d.sheet = WL.sheetState and WL.sheetState() or nil      -- the numbers on the character sheet
@@ -597,6 +652,7 @@ events:SetScript('OnEvent', function(_, event, name, extra)
     initDB()
     if #WL.ACTIONS_MISSING > 0 then WL.print('This copy does not know these priority actions of the sim yet: ' .. table.concat(WL.ACTIONS_MISSING, ', ')) end
   elseif event == 'PLAYER_LOGIN' then
+    WL.loadConsumableItems()
     if WL.db and not WL.char then restoreCharacter() end
     for i = 1, #WL.loginHooks do WL.loginHooks[i]() end    -- the minimap button, the numbers on the character sheet
     if WL.db and WL.db.options.minimapHint then WL.print('v' .. WL.VERSION .. ' loaded. Type /wsim to open it.' .. (WL.itemClickText() and (' ' .. WL.itemClickText() .. ' an item to sim what it is worth to you.') or '')) end

@@ -73,6 +73,10 @@ local function currentKey()
     local snap = copy(WL.settingsSnapshot(WL.cfg))
     snap.gear = nil
     parts[#parts + 1] = WL.jsonEncode(snap)
+    -- a ticked consumable that is on you changes nothing (it is in your numbers instead); one that is not added because another
+    -- of its kind is on you does
+    local _, _, _, other = WL.consumablesRead(WL.char, WL.cfg)
+    parts[#parts + 1] = 'on you:' .. table.concat(other, ',')
     parts[#parts + 1] = tostring(WL.db.options.stone) .. tostring(WL.itemFights()) .. tostring(WL.stopEarly()) .. WL.SIM_COMMIT   -- new game rules: work them out again
   end
   return table.concat(parts, '\1')

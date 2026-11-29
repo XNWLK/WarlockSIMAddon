@@ -1,4 +1,5 @@
--- The History page's data: the last 10 bosses you killed, and how you did next to what the sim does in the same time.
+-- The History page's data: the last 10 raid bosses you killed (world bosses too, no dungeon bosses), and how you did next
+-- to what the sim does in the same time.
 --
 -- Recording: while an encounter runs (and 15 s before it) the game's reports of your own casts are noted, nothing else;
 -- they are looked at once, after the kill, and only the sums are kept (never the list of casts). A wipe is thrown away.
@@ -15,7 +16,7 @@
 --   spells = { { id, name, key, pet, dmg }, ... }   the meter's rows; key = the sim's name for it
 --   casts = { [key] = n }, busy, dead, stopped = { n, s }, cut = { [key] = { n, ticks } }, up = { [key] = seconds },
 --   hidden, onBoss, offBoss, bosses, endMana, maxMana, notes, noSim = why it is never simmed
---   snap = { ch, set, o, tpl, cons }   your character, settings, choices, a loaded build's code, consumables in your numbers
+--   snap = { ch, set, o, tpl }   your character, settings, choices, a loaded build's code (a kill of v0.19.0 also: cons, now in ch)
 --   sim = { dps, err, sd, min, max, n, dur, busy, taps, minMana, endMana, maxMana, up, spells, pet, build }, simDps, pct, better
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
@@ -51,7 +52,6 @@ local function changed() if HI.onChange then pcall(HI.onChange) end end
 -- the character and the settings of a kill -> what the sim and the judging need
 -- ---------------------------------------------------------------------------------------------------------------------
 local PET_BY_NPC = { ['416'] = 'imp', ['1863'] = 'succubus', ['417'] = 'felhunter', ['1860'] = 'voidwalker' }
-local OIL_BY_ENCHANT = { [2627] = 'wizardOil', [2628] = 'brilliantWizardOil', [2685] = 'blessedWizardOil' }
 local NO_CHARACTER = 'Read your character first (open the window): without it this kill cannot be simmed.'
 local MELEE = { Melee = true, Attack = true, ['Auto Attack'] = true }
 
@@ -61,35 +61,12 @@ local function petNow()
   return npc and PET_BY_NPC[npc] or nil
 end
 
--- The consumables of the Raid setup that were on you when you were read: they are in your numbers already, so the sim of
--- this kill does not add them once more.
-local function consumablesOnYou(auras, cfg, oil)
-  local byId, byName, out = {}, {}, {}
-  for i = 1, #(auras or {}) do
-    local a = auras[i]
-    if type(a.name) == 'string' then byName[a.name] = true end
-    if a.id then byId[a.id] = true end
-  end
-  local fed = byName['Well Fed'] or byName[spellName(24870) or 'Well Fed']
-  local enchant
-  if oil ~= false then local _; _, _, _, enchant = call(C_Item and C_Item.GetWeaponEnchantInfo) end
-  for k, c in pairs(cfg.consumables or {}) do
-    if not (c.manaRestore or c.spPotion or c.explosive or c.group == 'stone' or c.vs) then   -- c.vs: only against some bosses, never on the sheet
-      local name, sid = call(C_Item and C_Item.GetItemSpell, c.id)
-      if (c.group == 'food' and fed) or (type(sid) == 'number' and byId[sid]) or (type(name) == 'string' and byName[name])
-        or (c.name and byName[c.name]) or (c.oil and OIL_BY_ENCHANT[enchant or 0] == k) then out[#out + 1] = k end
-    end
-  end
-  table.sort(out)
-  return out
-end
-
 -- What is kept of a character that was read (Reader.lua): only what the sim needs.
 local function keepCharacter(ch)
   if type(ch) ~= 'table' or type(ch.sheet) ~= 'table' or type(ch.state) ~= 'table' or type(ch.talents) ~= 'table' then return nil end
   local state = {}
   for k, v in pairs(ch.state) do if k ~= 'talents' then state[k] = v end end
-  return copy({ talents = ch.talents, pet = ch.pet, sacrifice = ch.sacrifice, sheet = ch.sheet, state = state, worn = ch.worn, level = ch.level, raceKey = ch.raceKey })
+  return copy({ talents = ch.talents, pet = ch.pet, sacrifice = ch.sacrifice, sheet = ch.sheet, state = state, worn = ch.worn, level = ch.level, raceKey = ch.raceKey, cons = ch.cons })
 end
 
 -- Everything that decides the sim of a kill, as it is right now. fight = { pet = the demon seen in the fight, died }.
@@ -97,9 +74,8 @@ end
 local function snapshot(fight)
   local mine, note = WL.char, nil
   local read = not inCombat() and call(UnitIsDeadOrGhost, 'player') ~= true and call(WL.readCharacter) or nil
-  local ch, cons = keepCharacter(read), nil
+  local ch = keepCharacter(read)
   if ch then
-    cons = consumablesOnYou(read.raw and read.raw.auras, WL.cfg)
     -- died in the fight: the sacrificed demon's buff is gone, so it is taken from the last time you were read
     if fight.died and not ch.sacrifice and mine and mine.sacrifice and mine.sacrifice ~= fight.pet then ch.sacrifice = mine.sacrifice end
     -- the demon you fought with, unless it was sacrificed in the fight
@@ -108,13 +84,10 @@ local function snapshot(fight)
     ch = keepCharacter(mine)
     if not ch then return nil, NO_CHARACTER end
     if fight.pet and ch.sacrifice ~= fight.pet then ch.pet = fight.pet end
-    local list, auras = mine.otherAuras, {}                  -- as they were at that reading
-    for i = 1, #(list or {}) do auras[i] = { name = list[i] } end
-    cons = consumablesOnYou(auras, WL.cfg, mine.weaponEffect and true or false)
     note = 'Your character could not be read after the fight: the sim uses it as it was last read.'
   end
   local o = WL.db.options
-  local snap = { ch = ch, set = copy(WL.settingsSnapshot(WL.cfg)), cons = cons,
+  local snap = { ch = ch, set = copy(WL.settingsSnapshot(WL.cfg)),
                  o = { pet = o.pet, sacrifice = o.sacrifice, stone = o.stone, race = o.race } }
   local full = copy(ch)
   full.state.talents = full.talents
@@ -130,15 +103,15 @@ end
 local contexts = setmetatable({}, { __mode = 'k' })
 local function buildContext(snap)
   local ch, o = copy(snap.ch), copy(snap.o)
+  if ch.cons == nil then ch.cons = snap.cons end
   ch.state.talents = ch.talents
   ch.gear = WL.gearFromSheet(ch.sheet, ch.state)
   local base = WL.newConfig()
   WL.applySettings(base, copy(snap.set))
   local given
   if snap.tpl then given = WL.decodeBuild(snap.tpl); if given then given.key = o.template or 'import' end end
-  local build, notes, tpl = WL.characterBuildNow(ch, o, given)
+  local build, notes, tpl = WL.characterBuildNow(ch, o, given, base)
   local cfg = WL.characterConfig(ch, base, o)
-  for i = 1, #(snap.cons or {}) do local c = cfg.consumables[snap.cons[i]]; if c then c.on = false end end
   cfg.fight.targets, cfg.fight.multiDot, cfg.fight.durationVarPct = 1, false, 0
   local race = ch.raceKey or o.race or 'human'
   local stats = WL.computeStats(build, race, cfg)
@@ -713,10 +686,34 @@ frame:SetScript('OnUpdate', function()
   if #queue == 0 and #laters == 0 then frame:Hide(); lastTick = nil end
 end)
 
-local function encounterStart(eid, name)
+-- Is this encounter one to keep? Raids and world bosses (outside of any instance) only. When the game does not say where
+-- you are: by the size of the group, or by the kind of group it is made for; kept when that is not known either.
+local KEEP = { raid = true, none = true, party = false, scenario = false, pvp = false, arena = false }
+local function isRaidBoss(difficulty, size)
+  local _, kind = call(IsInInstance)
+  local keep = KEEP[plain(kind, 'string') or '']
+  if keep == nil then
+    _, kind = call(GetInstanceInfo)
+    keep = KEEP[plain(kind, 'string') or '']
+  end
+  if keep ~= nil then return keep end
+  size, difficulty = num(size), num(difficulty)
+  if size and size >= 1 then return size > 5 end
+  if difficulty then
+    _, kind = call(GetDifficultyInfo, difficulty)
+    keep = KEEP[plain(kind, 'string') or '']
+  end
+  return keep ~= false
+end
+
+local function encounterStart(eid, name, difficulty, size)
   local now = GetTime()
   calmFrom = nil
   for k, r in pairs(Rs) do if now - r.t0 > 3600 then Rs[k] = nil end end   -- one whose end was never told
+  if not isRaidBoss(difficulty, size) then                   -- not recorded; its end only clears the casts before the next pull
+    Rs[num(eid) or plain(name, 'string') or 'Boss'] = nil
+    return
+  end
   local R = { name = plain(name, 'string') or 'Boss', t0 = now, rec = {}, sessions = sessionsNow(), pet = petNow() }
   local inst = call(GetInstanceInfo)
   R.zone = plain(inst, 'string') or plain(call(GetRealZoneText), 'string')
@@ -752,7 +749,7 @@ local function encounterEnd(eid, name, success)
 end
 
 frame:SetScript('OnEvent', function(_, event, a, b, c, d, e)
-  if event == 'ENCOUNTER_START' then pcall(encounterStart, a, b)
+  if event == 'ENCOUNTER_START' then pcall(encounterStart, a, b, c, d)
   elseif event == 'ENCOUNTER_END' then pcall(encounterEnd, a, b, e)
   elseif event == 'PLAYER_DEAD' then note('d', 0)
   elseif event == 'PLAYER_ALIVE' then if call(UnitIsDeadOrGhost, 'player') ~= true then note('a', 0) end   -- also sent when you release

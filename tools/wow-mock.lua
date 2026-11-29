@@ -264,7 +264,9 @@ function UnitClassification(u) local x = MOCK.units[u]; return x and x.class or 
 function UnitIsUnit(a, b) return MOCK.units[a] ~= nil and MOCK.units[a] == MOCK.units[b] end
 function UnitIsDeadOrGhost() return MOCK.dead or false end
 function UnitPower() return MOCK.mana end
-function GetInstanceInfo() return MOCK.zone or 'Molten Core', 'raid' end
+-- MOCK.zoneType: nil = a raid, else what the game says (none, party, ...), also something hidden
+function GetInstanceInfo() return MOCK.zone or 'Molten Core', MOCK.zoneType or 'raid' end
+function IsInInstance() local t = MOCK.zoneType or 'raid'; return t ~= 'none', t end
 function GetRealZoneText() return MOCK.zone or 'Molten Core' end
 function GetSpellBaseCooldown(id) return 0, (MOCK.offGcd or {})[id] and 0 or 1500 end
 C_Item.GetItemSpell = function(id) local x = MOCK.itemSpells and MOCK.itemSpells[id]; if x then return x[1], x[2] end end

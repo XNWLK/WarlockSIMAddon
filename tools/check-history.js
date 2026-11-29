@@ -78,9 +78,23 @@ step('a kill is kept, with the numbers of the meter and your casts', `
   assert(T.row(v, 'shadowBolt').dmg == 12000 and T.row(v, 'shadowBolt').casts == 8 and v.build == 'Wrack DS', tostring(v.build)); T.wait(35); assert(HI.pending() == 1 and not e.waiting and T.changes == 2, 'the calm reading'); return v.sub`);
 step('a wipe is thrown away', `T.pull(); T.bar('shadowBolt', 2.5); T.over(0); T.calm(); T.wait(5); assert(#HI.list() == 1)
   T.pull(); T.bar('shadowBolt', 2.5); T.over(MOCK.secret()); T.calm(); T.wait(5); assert(#HI.list() == 1, 'a hidden end is no kill')`);
-step('a dungeon boss and success = true count too', `MOCK.zone = 'Blackrock Depths'; T.pull('Emperor'); T.bar('shadowBolt', 2.5); T.over(true); T.meter('Emperor', 2.5, 700); T.calm(); T.wait(3); MOCK.zone = nil
-  assert(T.names() == 'Emperor,Ragnaros' and HI.list()[1].zone == 'Blackrock Depths', T.names())`);
-step('no cast of yours and no damage: not kept', `T.pull('Lucifron'); T.wait(30); T.over(1); T.calm(); T.wait(100); assert(T.names() == 'Emperor,Ragnaros', T.names())`);
+step('raid bosses only: a dungeon boss is not kept, the raid and world bosses after it are; success = true counts too', `T.clear(); local was, n = WL.readCharacter, 0; WL.readCharacter = function(...) n = n + 1; return was(...) end
+  for _, kind in ipairs({ 'party', 'scenario', 'pvp', 'arena' }) do MOCK.zone, MOCK.zoneType = 'Blackrock Depths', kind; T.kill('Emperor', 2, 700) end
+  T.wait(100); assert(#HI.list() == 0 and n == 0 and HI.pending() == 0 and HI.start() == false, 'kept: ' .. T.names() .. ', read ' .. n)
+  T.pull('Emperor'); T.now('corruption', 'Emperor'); T.bar('shadowBolt', 2.5, nil, 'Ragnaros'); MOCK.zoneType = nil; T.over(1, 'Emperor'); T.wait(1); MOCK.zone = nil
+  T.pull('Ragnaros'); T.bar('shadowBolt', 2.5); T.over(true); T.meter('Ragnaros', 2.5, 900); T.calm(); T.wait(3); WL.readCharacter = was
+  local e = HI.list()[1]; assert(T.names() == 'Ragnaros' and e.total == 900 and e.casts.shadowBolt == 1 and not e.casts.corruption and n == 1 and e.zone == 'Molten Core', T.names() .. ' ' .. tostring(e and e.casts.shadowBolt) .. ' read ' .. n)
+  T.pull('Garr'); T.bar('shadowBolt', 2.5, nil, 'Garr'); MOCK.zoneType = 'party'; T.over(1, 'Garr'); T.meter('Garr', 2.5, 900); T.calm(); T.wait(3); assert(T.names() == 'Garr,Ragnaros', 'where it started decides: ' .. T.names())
+  MOCK.zone, MOCK.zoneType = 'Azshara', 'none'; T.kill('Azuregos', 2, 700); assert(T.names() == 'Azuregos,Garr,Ragnaros' and HI.list()[1].zone == 'Azshara', T.names()); MOCK.zone, MOCK.zoneType = nil, nil`);
+step('where you are cannot be read: the size of the group decides, then the kind of raid or dungeon, else kept', `T.clear(); local ii, gi, gd = IsInInstance, GetInstanceInfo, GetDifficultyInfo
+  local function go(name, ...) MOCK.combat = true; MOCK.fire('ENCOUNTER_START', 663, name, ...); T.bar('shadowBolt', 2.5, nil, name); T.over(1, name); T.meter(name, 2.5, 700); T.calm(); T.wait(3) end
+  local function all(way) T.clear(); go('five', 1, 5); go('forty', 9, 40); go('hidden', MOCK.secret(), MOCK.secret()); go('nothing')
+    GetDifficultyInfo = function(id) return 'x', id == 1 and 'party' or 'raid' end; go('dungeon', 1, 0); go('raid', 9, 0); GetDifficultyInfo = gd
+    assert(T.names() == 'raid,nothing,hidden,forty', way .. ': ' .. T.names()) end
+  MOCK.zoneType = MOCK.secret(); all('hidden'); MOCK.zoneType = ''; all('empty'); MOCK.zoneType = nil
+  IsInInstance = function() error('made up') end; GetInstanceInfo = IsInInstance; all('error'); IsInInstance, GetInstanceInfo = nil, nil; all('missing')
+  GetInstanceInfo = function() return 'Stratholme', 'party' end; T.clear(); go('A', 9, 40); assert(#HI.list() == 0, 'the second way'); GetInstanceInfo = gi; IsInInstance = ii`);
+step('no cast of yours and no damage: not kept', `T.clear(); T.pull('Lucifron'); T.wait(30); T.over(1); T.calm(); T.wait(100); assert(#HI.list() == 0, T.names())`);
 step('the 11th drops the oldest', `T.clear(); for i = 1, 11 do T.kill('Boss ' .. i, 2, 3000) end
   local l = HI.list(); assert(#l == 10 and l[1].name == 'Boss 11' and l[10].name == 'Boss 2', T.names())`);
 step('saved over a reload (plain data), what is broken is dropped', `
@@ -130,8 +144,15 @@ step('no character: kept, never simmed, said', `T.clear(); local keep = WL.char;
 step('consumables that are on you are not added again (also as last read); a weapon oil against one kind of boss stays', `T.clear(); WL.cfg.consumables.flaskSupremePower.on = true; WL.cfg.consumables.greaterArcaneElixir.on = true
   MOCK.itemSpells = { [13512] = { 'Supreme Power', 17628 }, [13454] = { 'Greater Arcane Elixir', 17539 } }; table.insert(MOCK.auras, { name = 'Supreme Power', spellId = 17628 })
   local w = C_Item.GetWeaponEnchantInfo; C_Item.GetWeaponEnchantInfo = function() return true, 1000, 0, 2685 end
-  T.kill('Ragnaros', 8, 9000); local e = HI.list()[1]; local function on(e) local c = {}; for _, k in ipairs(e.snap.cons) do c[k] = true end; return c end
-  assert(on(e).flaskSupremePower and not on(e).greaterArcaneElixir and not on(e).blessedWizardOil, 'on you: ' .. table.concat(e.snap.cons, ',')); T.wait(35); assert(on(e).flaskSupremePower and not e.waiting, 'after the calm reading')
+  T.kill('Ragnaros', 8, 9000); local e = HI.list()[1]; local function on(e) local c = {}; for _, k in ipairs(e.snap.ch.cons) do c[k] = true end; return c end
+  assert(on(e).flaskSupremePower and not on(e).greaterArcaneElixir and not on(e).blessedWizardOil, 'on you: ' .. table.concat(e.snap.ch.cons, ',')); T.wait(35); assert(on(e).flaskSupremePower and not e.waiting, 'after the calm reading')
+  -- what it is simmed with; a kill of the version before (its list beside the character, nothing taken off) the same
+  local function played(e) local cs, got = WL.computeStats, nil; WL.computeStats = function(b, r, cfg) got = cfg.consumables; return cs(b, r, cfg) end; local ok, err = pcall(HI.view, e); WL.computeStats = cs; assert(ok, err); return got end
+  local e1 = WL.copy(e); local p = played(e1); assert(not p.flaskSupremePower.on and p.greaterArcaneElixir.on, 'simmed with')
+  local e2 = WL.copy(e); e2.snap.cons, e2.snap.ch.cons, e2.snap.ch.state.consumables = e2.snap.ch.cons, nil, nil; p = played(e2); assert(not p.flaskSupremePower.on and p.greaterArcaneElixir.on, 'a kill of the version before')
+  WL.cfg.consumables.flaskSupremePower.on = false; p = played(WL.copy(e)); assert(p.greaterArcaneElixir.on, 'the settings of the kill, not those of now'); WL.cfg.consumables.flaskSupremePower.on = true
+  MOCK.itemSpells[250337] = { 'Elixir of the Owl', 993 }; table.insert(MOCK.auras, { name = 'Elixir of the Owl', spellId = 993 }); T.kill('Garr', 8, 9000); table.remove(MOCK.auras); local g = HI.list()[1]
+  assert(on(g).elixirOwl and g.snap.ch.state.consumables.elixirOwl and not g.snap.ch.state.consumables.flaskSupremePower and played(WL.copy(g)).elixirOwl.on, 'the Owl is added by the sim')
   C_Item.GetWeaponEnchantInfo = w; WL.doReadCharacter(); MOCK.dead = true; T.kill('Ragnaros', 8, 9000); MOCK.dead = nil; assert(on(HI.list()[1]).flaskSupremePower and not HI.list()[1].waiting, 'as last read')
   table.remove(MOCK.auras); WL.cfg.consumables.flaskSupremePower.on = false; WL.cfg.consumables.greaterArcaneElixir.on = false; MOCK.itemSpells = nil; WL.doReadCharacter()`);
 step('your character without the procs of the fight, then the sim: not before, again after a new pull, five minutes at most, after a reload the first reading', `T.clear(); local sp, h = GetSpellBonusDamage, UnitSpellHaste

@@ -14,6 +14,7 @@ host.run(fs.readFileSync(path.join(__dirname, 'wow-mock.lua'), 'utf8'), '@wow-mo
 const toc = fs.readFileSync(path.join(ROOT, 'WarlockSim', 'WarlockSim.toc'), 'utf8').split(/\r?\n/).map(l => l.trim()).filter(l => l && l[0] !== '#');
 toc.forEach(f => assert(fs.existsSync(path.join(ROOT, 'WarlockSim', f)), 'the .toc lists a file that does not exist: ' + f));
 fs.readdirSync(path.join(ROOT, 'WarlockSim')).filter(f => f.endsWith('.lua')).forEach(f => assert(toc.includes(f), f + ' is not in the .toc'));
+host.run('MOCK.loaded = {}; C_Item.RequestLoadItemDataByID = function(id) MOCK.loaded[id] = (MOCK.loaded[id] or 0) + 1 end', '@asked');
 host.loadAddon(toc);
 // a Mage logs in: nothing of the addon loads but Class.lua; a line in chat at login, /wsim and the key bindings say why
 {
@@ -276,6 +277,76 @@ step('the character is kept over a reload', `local e = WarlockSimDB.chars["Teste
   SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and not WLX.char.restored and WarlockSimDB.chars["Tester-Mock"].char)
   WarlockSimDB.chars["Tester-Mock"].char.simCommit = "old"; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char == nil and WarlockSimDB.chars["Tester-Mock"].char == nil, "a character read under older game rules is kept")
   SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and WarlockSimDB.chars["Tester-Mock"].char.simCommit == WLX.SIM_COMMIT)`);
+step('consumables on you when you are read count once', `assert(MOCK.loaded[13512] and MOCK.loaded[250337] and not MOCK.loaded[13444] and not MOCK.loaded[13603], "asked the game for the items")
+  local W, C, o = WLX, WLX.cfg.consumables, WLX.db.options
+  local keep = { MOCK.auras, GetSpellBonusDamage, UnitStat, GetSpellCritChance, C_Item.GetWeaponEnchantInfo, W.copy(C), W.copy(W.cfg.buffs), o.stone, MOCK.itemSpells }
+  local add = { sp = 0, int = 0, spi = 0, crit = 0 }
+  GetSpellBonusDamage = function(s) return keep[2](s) + add.sp end
+  GetSpellCritChance = function(s) return keep[4](s) + add.crit end
+  UnitStat = function(u, i) local b, e, x, y = keep[3](u, i); local a = i == 4 and add.int or i == 5 and add.spi or 0; return b + a, e + a, x, y end
+  local enchant; C_Item.GetWeaponEnchantInfo = function() return enchant ~= nil, 1000, 0, enchant end
+  -- the buffs on you and what they give on the sheet; the ticked consumables
+  local function on(auras, sheet) MOCK.auras = W.copy(keep[1]); for _, a in ipairs(auras) do table.insert(MOCK.auras, a) end; for k in pairs(add) do add[k] = sheet and sheet[k] or 0 end end
+  local function tick(...) for _, x in pairs(C) do x.on = false end; for _, k in ipairs({ ... }) do C[k].on = true end end
+  local function sim() assert(W.doReadCharacter()); local b, notes = W.characterBuildNow(); local cfg = W.characterConfig(); return W.computeStats(b, W.raceKey(), cfg), cfg, notes end
+  local function has(notes, what) for _, x in ipairs(notes) do if x:find(what, 1, true) then return true end end return false end
+  local function plain(notes) assert(not has(notes, 'on you when you were read'), table.concat(notes, ' ')) end
+  local function same(a, b, what) assert(math.abs(a - b) < 0.001, what .. ': ' .. a .. ' instead of ' .. b) end
+  for k, b in pairs(W.cfg.buffs) do b.on = W.char.buffsOnYou[k] and true or false end; o.stone = 'sheet'
+  local flask, AGAIN, KIND = { name = 'Supreme Power', spellId = 17628 }, 'Already on you when you were read, so not added again: ', 'Not added, because another one of its kind was on you when you were read: '
+  -- nothing on you: as before
+  on({}); tick('flaskSupremePower', 'bakedSalmon', 'wizardOil', 'elixirOwl', 'buildOil')
+  local s, cfg, notes = sim(); plain(notes); assert(#W.char.cons == 0 and next(W.char.state.consumables) == nil)
+  local want = W.copy(W.cfg); want.gear = W.copy(W.char.gear); want.gearBuilder = W.wornGearBuilder(W.char.worn); want.consumables.buildOil.on = false
+  assert(W.jsonEncode(W.settingsSnapshot(cfg)) == W.jsonEncode(W.settingsSnapshot(want)) and cfg.consumables.flaskSupremePower.on and cfg.consumables.elixirOwl.on, 'nothing on you: the settings as they are')
+  tick(); local sp0 = sim().sp; same(sp0, 712, 'nothing ticked'); local h0 = sim().hastePct
+  tick('flaskSupremePower'); same(sim().sp, 862, 'ticked, not on you')
+  -- a flask on you (the game does not know the item yet: by its buff)
+  on({ flask }, { sp = 150 }); s, cfg, notes = sim(); same(s.sp, 862, 'ticked and on you'); assert(W.char.cons[1] == 'flaskSupremePower' and #W.char.cons == 1 and next(W.char.state.consumables) == nil and W.char.gear.sp > 800)
+  assert(has(notes, AGAIN .. 'Flask of Supreme Power.') and not has(notes, KIND), table.concat(notes, ' | '))
+  same(W.helper.context().stats.sp, 862, 'the helper'); local code = W.decodeSettings(W.encodeSettings(W.characterConfig())); for _, k in ipairs(code.cons) do assert(k ~= 'flaskSupremePower', 'the settings code adds it again') end
+  o.fights = 10; MOCK.click('Sim'); ${pump}; assert(has(W.lastResult.notes, AGAIN) and MOCK.findLike('FontString', AGAIN), 'the sentence under the result')
+  tick(); s, cfg, notes = sim(); same(s.sp, 862, 'on you, not ticked'); plain(notes); MOCK.click('Sim'); ${pump}; assert(not has(W.lastResult.notes, AGAIN), 'the sentence of the run before')
+  tick('flaskNaturalSwiftness'); s, cfg, notes = sim(); same(s.sp, 862, 'another flask ticked'); same(s.hastePct, h0, 'another flask added'); assert(not cfg.consumables.flaskNaturalSwiftness.on and W.cfg.consumables.flaskNaturalSwiftness.on and has(notes, KIND .. 'Flask of Natural Swiftness.') and not has(notes, AGAIN))
+  tick('flaskSupremePower', 'greaterArcaneElixir'); s = sim(); same(s.sp, 897, 'the elixir that is not on you is added')
+  -- by the item's spell, when the game knows it (Forever can have other ids); in other words: by its name
+  MOCK.itemSpells = { [13454] = { 'Arkanes', 991 }, [13512] = { 'Hoechste Macht', 992 }, [250337] = { 'Elixir of the Owl', 993 }, [250338] = { 'Elixir of Sages', 994 } }
+  on({ { name = 'Arkanes', spellId = 5 }, { name = 'x', spellId = 992 } }, { sp = 185 }); s, cfg, notes = sim(); same(s.sp, 897, 'both on you'); assert(has(notes, AGAIN .. 'Flask of Supreme Power, Greater Arcane Elixir.'), table.concat(notes, ' '))
+  -- food: which one cannot be seen
+  for _, k in ipairs({ 'bakedSalmon', 'soaringPamplona', 'hotSmokedBass' }) do
+    on({ { name = 'Well Fed', spellId = 24870 } }, { sp = 28 }); tick(k); s, cfg, notes = sim(); same(s.sp, 740, k); assert(not cfg.consumables[k].on and has(notes, AGAIN .. 'food.') and not has(notes, KIND), table.concat(notes, ' '))
+  end
+  tick(); s, cfg, notes = sim(); same(s.sp, 740, 'food on you, none ticked'); plain(notes)
+  on({}); tick('bakedSalmon'); same(sim().sp, 740, 'food ticked, not on you')
+  -- weapon oil: never together with another one; one against some bosses only is not on the sheet; the stone is left alone
+  on({}, { sp = 24 }); enchant = 2627; tick('wizardOil'); s, cfg, notes = sim(); same(s.sp, 736, 'Wizard Oil'); assert(has(notes, AGAIN .. 'Wizard Oil.'))
+  tick('brilliantWizardOil', 'buildOil'); o.stone = 'firestone'; s, cfg, notes = sim(); same(s.sp, 736, 'Brilliant Wizard Oil ticked, Wizard Oil on you'); assert(has(notes, KIND .. 'Brilliant Wizard Oil.') and cfg.consumables.buildOil.on, 'the stone'); o.stone = 'sheet'
+  on({}); enchant = 2685; tick('blessedWizardOil'); s, cfg, notes = sim(); assert(#W.char.cons == 0 and cfg.consumables.blessedWizardOil.on); plain(notes); enchant = nil
+  -- elixirs with rules of their own are taken off and added by the sim, ticked or not
+  local owl, sages = { name = 'Elixir of the Owl', spellId = 993 }, { name = 'Elixir of Sages', spellId = 994 }
+  on({}); tick(); local none = sim()
+  on({ owl }, { crit = 2 }); s, cfg, notes = sim(); plain(notes); assert(W.char.state.consumables.elixirOwl and cfg.consumables.elixirOwl.on and not W.cfg.consumables.elixirOwl.on); same(s.int, none.int, 'the Owl under Arcane Intellect'); same(s.critPct, none.critPct + 2, 'the crit of the Owl')
+  tick('elixirOwl'); s, cfg, notes = sim(); plain(notes); same(s.critPct, none.critPct + 2, 'the Owl ticked and on you')
+  tick('elixirSages'); same(sim().critPct, none.critPct + 2, 'the Owl on you, Sages ticked: one crit bonus'); same(sim().spi, none.spi + 25 * 1.1, 'the Spirit of Sages')
+  tick(); W.cfg.buffs.arcaneIntellect.on = false; same(sim().int, none.int - 31 * 1.1 + 25 * 1.1, 'Arcane Intellect not ticked: the Owl counts'); W.cfg.buffs.arcaneIntellect.on = true
+  on({ owl, sages }, { crit = 2, spi = 27.5 }); s = sim(); same(s.critPct, none.critPct + 2, 'both on you'); same(s.spi, none.spi + 27.5, 'Sages on you')
+  MOCK.itemSpells = nil
+  -- what the game hides, what is not there
+  on({ { name = MOCK.secret(), spellId = 17628 }, { name = 'Supreme Power', spellId = MOCK.secret() } }); C_Item.GetItemSpell, keep.spell = function() return 'x', MOCK.secret() end, C_Item.GetItemSpell; C_Item.GetWeaponEnchantInfo, keep.info = function() return true, 1, 1, MOCK.secret() end, C_Item.GetWeaponEnchantInfo
+  sim(); C_Item.GetItemSpell = function() error('no') end; sim(); C_Item.GetItemSpell, C_Item.GetWeaponEnchantInfo = nil, nil; sim(); C_Item.GetItemSpell, C_Item.GetWeaponEnchantInfo = keep.spell, keep.info
+  assert(#W.consumablesOnYou(nil) == 0 and #W.consumablesOnYou('x') == 0 and #W.consumablesOnYou({ 5, {}, { name = 5, id = 'x' } }, false) == 0)
+  -- kept over a reload; saved by a version before: worked out from the names; rubbish in the saved settings
+  local chars = W.db.chars[W.charKey()]
+  local function login(change) W.doReadCharacter(); change(chars.char); W.char = nil; MOCK.fire('PLAYER_LOGIN'); assert(W.char and W.char.restored, 'not put back'); local b, n = W.characterBuildNow(); local cfg = W.characterConfig(); return W.computeStats(b, W.raceKey(), cfg), cfg, n end
+  MOCK.spellNames[17628] = 'Supreme Power'; MOCK.itemSpells = { [250337] = { 'Elixir of the Owl', 993 } }
+  on({ flask, owl }, { sp = 150, crit = 2 }); tick('flaskSupremePower', 'elixirOwl')
+  s, cfg, notes = login(function() end); same(s.sp, 862, 'after a reload'); same(s.critPct, none.critPct + 2, 'after a reload: the Owl'); assert(cfg.consumables.elixirOwl.on and has(notes, AGAIN .. 'Flask of Supreme Power.'))
+  s, cfg, notes = login(function(c) c.cons = nil; c.state.consumables = nil end); same(s.sp, 862, 'saved before'); same(s.critPct, none.critPct + 2, 'saved before: the Owl'); assert(W.char.state.consumables == nil and not cfg.consumables.elixirOwl.on and has(notes, AGAIN .. 'Flask of Supreme Power, Elixir of the Owl.'), table.concat(notes, ' '))
+  s = login(function(c) c.cons = { 5, 'nonsense', {}, 'flaskSupremePower', 'majorSpellstone' }; c.state.consumables = { flaskSupremePower = 'x', nonsense = true, elixirOwl = true } end); same(s.sp, 862, 'rubbish'); assert(#W.char.cons == 2 and next(W.char.state.consumables) == nil)
+  for _, x in ipairs({ 'x', 7, true }) do s = login(function(c) c.cons = x; c.state.consumables = x; c.otherAuras = x end); same(s.sp, 1012, 'nothing known') end
+  W.char.cons = 'x'; W.characterConfig(); W.characterBuildNow(); W.char.cons = { {}, 'x', 3 }; W.char.state.consumables = 5; W.characterConfig(); W.characterBuildNow()
+  MOCK.auras, GetSpellBonusDamage, UnitStat, GetSpellCritChance, C_Item.GetWeaponEnchantInfo, o.stone, MOCK.itemSpells = keep[1], keep[2], keep[3], keep[4], keep[5], keep[8], keep[9]; MOCK.spellNames[17628] = nil
+  for k, x in pairs(keep[6]) do C[k].on = x.on end; for k, x in pairs(keep[7]) do W.cfg.buffs[k].on = x.on end; W.doReadCharacter(); W.refresh()`);
 step('what if: +10 spell power gains, a typed change, nothing entered', `WLX.db.options.fights = 30; MOCK.click("+10 SP"); assert(WLX.jobRunning(), "no sim"); ${pump}
   local r = WLX.lastResult; assert(r.kind == "whatif" and r.diff > 0 and r.err >= 0, "kind / diff: " .. tostring(r.kind) .. " " .. tostring(r.diff))
   assert(MOCK.findLike("FontString", "What if %+10 spell power"), "what changed is shown"); assert(MOCK.findLike("FontString", "DPS for each 1 spell power"), "per point")
