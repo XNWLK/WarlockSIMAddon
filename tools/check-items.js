@@ -130,6 +130,29 @@ ench('arcanum intellect', 'Intellect +8', { int = 8 }, true)
 ench('arcanum spirit', 'Spirit +8', { spi = 8 }, true)
 ench('chest +4', 'All Stats +4', { int = 4, spi = 4, sta = 4 }, true)
 ench('bracers +9 Intellect', 'Intellect +9', { int = 9 }, true)
+-- Headmaster's Charge in an item sim: its use is no item stat and goes with the gear builder of the swapped state; its words;
+-- already in the numbers (somebody else's buff): the whole Intellect and crit of the staff's use cancels out
+do
+  local STAFF, cfg = 13937, WL.copy(WL.DEFAULT_CONFIG)
+  local st, unk = WL.itemStats({ ITEM_MOD_INTELLECT_SHORT = 20, ITEM_MOD_SPELL_POWER_SHORT = 30 }, { "Headmaster's Charge", 'Use: Gives 20 additional intellect to party members within 30 yards. (10 Min Cooldown)' }, S, pct)
+  check("Headmaster's Charge, its stats", st, { int = 20, sp = 30 })
+  n = n + 1; if #unk ~= 1 then bad[#bad + 1] = 'its use line: ' .. #unk end
+  check('its use', WL.prepullStats(WL.ITEM_FX[STAFF]), { int = 20 })
+  n = n + 1; if WL.prepullText(WL.ITEM_FX[STAFF]) ~= '+20 Intellect, used before the pull' then bad[#bad + 1] = 'its words: ' .. WL.prepullText(WL.ITEM_FX[STAFF]) end
+  n = n + 1; if next(WL.prepullStats(WL.ITEM_FX[13353])) ~= nil or next(WL.prepullStats(nil)) ~= nil then bad[#bad + 1] = 'an item without one' end
+  for _, x in pairs(cfg.consumables) do x.on = false end
+  cfg.buffs.blessingOfKings.on = true
+  local b = WL.copy(WL.BUILD_BY_KEY.wrack_ds)
+  local function stats(worn, gear) local c = WL.copy(cfg); c.gear = gear; c.gearBuilder = WL.wornGearBuilder(worn); return WL.computeStats(b, 'gnome', c) end
+  local worn = { mainHand = 1, items = { [16] = 1 } }
+  local on = WL.wornSwap(worn, 16, STAFF)
+  local s0, s1 = stats(worn, cfg.gear), stats(on, cfg.gear)
+  check('swapped in', { int = s1.int - s0.int, crit = s1.critPct - s0.critPct }, { int = 22, crit = 22 * cfg.combat.critPerInt })
+  check('swapped out', { int = stats(WL.wornSwap(on, 16, 1), cfg.gear).int - s1.int }, { int = -22 })
+  local twice = WL.prepullTwice({ state = { prepull = true }, worn = worn }, on)
+  local s2 = stats(on, (WL.gearWithSwap(cfg.gear, {}, { twice }, cfg)))
+  check('counts once', { int = s2.int - s0.int, crit = s2.critPct - s0.critPct, mana = s2.maxMana - s0.maxMana }, {})
+end
 -- every equip location maps to slots that exist
 for loc, slots in pairs(WL.ITEM_SLOTS) do n = n + 1; for _, s in ipairs(slots) do if s < 1 or s > 18 then bad[#bad + 1] = loc .. ' slot ' .. s end end end
 return n .. '|' .. table.concat(bad, '\\n')

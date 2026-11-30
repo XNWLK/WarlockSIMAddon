@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.19.1'
+WL.VERSION = '0.19.2'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -277,7 +277,7 @@ local function restoreCharacter()
   ch.raw, ch.notes, ch.restored = {}, type(ch.notes) == 'table' and ch.notes or {}, true
   local ok = pcall(function()
     restoreConsumables(ch)
-    ch.gear = WL.gearFromSheet(ch.sheet, ch.state)
+    ch.gear = WL.gearFromSheet(ch.sheet, ch.state, ch.worn)
     WL.char = ch
     local b = WL.characterBuildNow()
     if not b then error('no build') end
@@ -287,7 +287,7 @@ end
 function WL.doReadCharacter()
   local ch, err = WL.readCharacter()
   if not ch then return nil, err end
-  ch.gear = WL.gearFromSheet(ch.sheet, ch.state)
+  ch.gear = WL.gearFromSheet(ch.sheet, ch.state, ch.worn)
   WL.char = ch
   saveCharacter(ch)
   return ch

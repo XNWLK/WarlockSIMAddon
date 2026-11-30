@@ -472,8 +472,13 @@ local function characterTip()
   table.sort(on)
   if #on > 0 then lines[#lines + 1] = '\nTaken off your numbers (Raid setup decides): ' .. table.concat(on, ', ') .. '.' end
   if #(ch.otherAuras or {}) > 0 then lines[#lines + 1] = 'Also on you; if they give stats, they count as gear: ' .. table.concat(ch.otherAuras, ', ') .. '.' end
+  local pp = WL.prepullWorn(ch.worn)
+  if pp then
+    lines[#lines + 1] = pp.fx.name .. ': ' .. WL.prepullText(pp.fx) .. ', up the whole fight.' ..
+      ((ch.state and ch.state.prepull == true) and ' It was on you while you were read, so it was taken off your numbers: it counts once.' or '')
+  end
   if ch.weaponEffect then lines[#lines + 1] = 'Your weapon has a temporary effect (stone or oil): its bonus is in your numbers.' end
-  local fx = WL.wornEffectNames(ch.worn)
+  local fx = WL.wornEffectNames(ch.worn, true)
   if #fx > 0 then lines[#lines + 1] = 'What these do counts in the fight: ' .. table.concat(fx, ', ') .. ' (when trinkets are used: Raid setup).' end
   if #lines == 1 then lines[#lines + 1] = 'Nothing besides your numbers.' end
   return table.concat(lines, '\n')
@@ -1185,7 +1190,7 @@ local function buildRaidPage(p)
   end, function()
     local v = WL.cfg.options.activesPolicy
     return (v == 'pull' or v == 'doom' or v == 'execute') and v or 'doom'
-  end, function(v) WL.cfg.options.activesPolicy = v end, 'When the racial cooldown, the Spellblasting potion and Power Infusion are used for the first time. Afterwards each is used again whenever it is ready.\n\n"When Bane of Doom explodes" with a build that never casts Bane of Doom (the Wrack builds): right before the first Wrack or Shadow Bolt, once the DoTs and the curse are up. Blood Fury and Power Infusion also wait for the last 17 s of a Bane of Agony with Amplify Curse, its strongest ticks. Berserking stays on the pull.')), 100)
+  end, function(v) WL.cfg.options.activesPolicy = v end, 'When the racial cooldown, the Spellblasting potion and Power Infusion are used for the first time. Afterwards each is used again whenever it is ready.\n\n"When Bane of Doom explodes": when the first Bane of Doom explodes (earlier if waiting would cost a use). A cooldown that would lose more than a quarter of a use by waiting is used right before the first filler cast (Shadow Bolt and the like), once the opening DoTs are up. Eureka! is always used right before a filler.\n\nWith a build that never casts Bane of Doom (the Wrack builds): right before the first Wrack or Shadow Bolt, once the DoTs and the curse are up. Blood Fury and Power Infusion also wait for the last 17 s of a Bane of Agony with Amplify Curse, its strongest ticks. Berserking stays on the pull.')), 100)
   r = row(24, 'fight')
   label(r, 'Trinkets', 8)
   place(r, keep(Dropdown(r, 190, function()

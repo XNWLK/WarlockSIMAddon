@@ -39,6 +39,9 @@ function CHK.fight(race, i)
     .. ',"idle":' .. num(r.idle) .. ',"clipped":' .. num(r.clipped) .. ',"exDmg":' .. num(r.exDmg) .. ',"pushbacks":' .. num(r.pushbacks) .. ',"chanEnds":' .. num(r.chanEnds) .. ',"chanDelay":' .. num(r.chanDelay) .. ',"chanPushEnds":' .. num(r.chanPushEnds) .. ',"chanRecasts":' .. num(r.chanRecasts) .. ',"petRegen":' .. num(r.petRegen)
     .. ',"rows":{' .. table.concat(rows, ',') .. '}}'
 end
+-- WL.validateBuild: how many problems the addon sees in this build; how many pre-pull buffs of worn items there are
+function CHK.problems() return #WL.validateBuild(build) end
+function CHK.prepull() return #WL.prepullFx(cfg) end
 function CHK.table(race)
   local stats = WL.computeStats(build, race, cfg)
   local tbl = WL.buildSpellTable(build, stats, cfg)

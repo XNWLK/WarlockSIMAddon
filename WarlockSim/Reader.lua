@@ -55,6 +55,10 @@ local function spellName(id)
   return type(n) == 'string' and n or nil
 end
 
+-- Items whose use is a buff put up before the pull (WL.ITEM_FX prepull) -> the spell of that buff. It can also come from
+-- another member of the party.
+local PREPULL_AURA = { [13937] = 18264 }                   -- Headmaster's Charge
+
 -- The buffs on you: a list of { name, id }.
 local function readAuras()
   local list = {}
@@ -266,12 +270,25 @@ function WL.readCharacter()
     end
   end
   c.buffsOnYou = buffs
+  -- the buff of an item used before the pull: in the sheet's numbers while it is on you; with the item worn the sim adds it
+  -- itself, so it is taken off (WL.gearFromSheet)
+  local itemID = num((try(GetInventoryItemID, 'player', 16)))
+  local prepull
+  for id, sid in pairs(PREPULL_AURA) do
+    local own = spellName(sid)
+    for i = 1, #auras do
+      local a = auras[i]
+      if a.id == sid or (own and a.name == own) then
+        prepull = true
+        if itemID == id then used[i] = true end
+      end
+    end
+  end
   local others = {}
   for i = 1, #auras do if not used[i] then others[#others + 1] = auras[i].name end end
   c.otherAuras = others
 
   -- weapon: what it is (for /wsim dump) and a temporary effect on it (stone, oil)
-  local itemID = num((try(GetInventoryItemID, 'player', 16)))
   if itemID and C_Item and C_Item.GetItemInfoInstant then
     local _, _, _, _, _, classID, subclassID = try(C_Item.GetItemInfoInstant, itemID)
     raw.weapon = { itemID, classID, subclassID }
@@ -299,6 +316,6 @@ function WL.readCharacter()
     if x.elixirStats or x.critGroup then takenOff[c.cons[i]] = true end
   end
 
-  c.state = { raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, hitHasSuppression = false }
+  c.state = { raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, prepull = prepull, hitHasSuppression = false }
   return c
 end

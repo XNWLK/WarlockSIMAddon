@@ -13,8 +13,12 @@ local function round4(x) return math.floor(x * 10000 + 0.5) / 10000 end
 -- sheet: { int, spi, sta, sp, spShadow, spFire, hit, crit, haste, mp5, pierce, spellPen } - totals read off the character
 -- (spellPen: added up from the items worn).
 -- state: { raceKey, talents, pet, sacrifice, buffs = { buffKey = true }, consumables = { key = true } (those the sim adds
--- itself; any other that was on you stays in the numbers), hitHasSuppression } - as it was while reading.
-function WL.gearFromSheet(sheet, state)
+-- itself; any other that was on you stays in the numbers), prepull = true (an item's buff put up before the pull was on
+-- you), hitHasSuppression } - as it was while reading.
+-- worn: what you wore while reading (WL.wornGearBuilder below). The buff of a worn item that is used before the pull is taken
+-- off too when it was on you: the sim adds it itself for whoever wears the item. Not worn: it stays in the numbers, as any
+-- buff the sim does not know.
+function WL.gearFromSheet(sheet, state, worn)
   local cfg = copy(WL.DEFAULT_CONFIG)
   for k, b in pairs(cfg.buffs) do b.on = state.buffs and state.buffs[k] and true or false end
   local cons = type(state.consumables) == 'table' and state.consumables or {}
@@ -23,6 +27,8 @@ function WL.gearFromSheet(sheet, state)
               pierce = 0, spellPen = 0, int = 0, spi = 0, sta = 0, mp5 = 0 }
   cfg.gear = g
   cfg.extra = {}
+  local pp = state.prepull == true and WL.prepullWorn(worn) or nil
+  if pp then cfg.gearBuilder = { on = true, slots = { [pp.slot] = { id = pp.id } }, enchants = {} } end
   local build = { talents = state.talents or {}, pet = state.pet, sacrifice = state.sacrifice, oil = 'none', rotation = {} }
   local race = WL.RACES[state.raceKey] and state.raceKey or WL.BASELINE_RACE
   local function solve(field, get, target)
@@ -95,13 +101,16 @@ function WL.characterBuild(char, template)
     end
   end
   local actWhen = type(template.actWhen) == 'table' and template.actWhen or {}
+  local ready = WL.BUILD_BY_KEY[template.key] == template      -- one of the sim's own builds
   local dropped, broken = {}, {}                               -- names of what is left out: talent or demon missing; condition not readable
   local function leaveOut(a, list)
     if list[a] then return end
     list[a] = true
     local n = a:match('^rule:(%d+)$')
     local r = n and template.rules[tonumber(n) + 1]
-    if r and not readable(r.when) then list[#list + 1] = (r.name and (r.name .. ': ') or '') .. WL.SPELLS[r.spell].name   -- its condition has no words
+    if r and ready and not r.name then                         -- a ready build's early recast of a spell that has its own line: that line is named
+      if not indexOf(template.rotation, r.spell) then list[#list + 1] = WL.SPELLS[r.spell].name end
+    elseif r and not readable(r.when) then list[#list + 1] = (r.name and (r.name .. ': ') or '') .. WL.SPELLS[r.spell].name   -- its condition has no words
     elseif not r and not readable(actWhen[a]) then list[#list + 1] = WL.actionLabel({ params = template.params }, a)
     else list[#list + 1] = WL.actionLabel(template, a) end
   end
@@ -237,8 +246,34 @@ function WL.wornSwap(worn, inv, id)
   if type(w.items) == 'table' then w.items = copy(w.items); w.items[inv] = id end
   return w
 end
--- The names of what counts in the fight beyond plain stats, e.g. { 'The Black Book', 'Revelation' }.
-function WL.wornEffectNames(worn)
+-- Items whose use you put up before the pull and that lasts the whole fight (WL.ITEM_FX prepull: Headmaster's Charge, +20
+-- Intellect for the party), in the slot the sim counts it from. { slot, id, fx } of the one you wear, or nil.
+function WL.prepullWorn(worn)
+  if type(worn) ~= 'table' then return nil end
+  for id, fx in pairs(WL.ITEM_FX or {}) do
+    if fx.prepull and fx.slot and tonumber(worn[fx.slot]) == tonumber(id) then return { slot = fx.slot, id = tonumber(id), fx = fx } end
+  end
+  return nil
+end
+-- What an item like that gives, as item stats ({ int = 20 }), and in words.
+function WL.prepullStats(fx)
+  local p, s = fx and fx.prepull or {}, {}
+  for _, k in ipairs({ 'int', 'spi', 'sta' }) do if (p[k] or 0) ~= 0 then s[k] = p[k] end end
+  return s
+end
+function WL.prepullText(fx)
+  return WL.describeStats(WL.prepullStats(fx), true) .. ', used before the pull'
+end
+-- An item sim of such an item while its buff is in your numbers already (it was on you while you were read, without the item
+-- worn: somebody else's, or yours before you swapped): its stats, to be left out of the new item so that they count once; else nil.
+function WL.prepullTwice(ch, after)
+  if type(ch) ~= 'table' or type(ch.state) ~= 'table' or ch.state.prepull ~= true or WL.prepullWorn(ch.worn) then return nil end
+  local pp = WL.prepullWorn(after)
+  return pp and WL.prepullStats(pp.fx) or nil
+end
+-- The names of what counts in the fight beyond plain stats, e.g. { 'The Black Book', 'Revelation' }. inFight: without the
+-- items that are used before the pull only.
+function WL.wornEffectNames(worn, inFight)
   local gb, out = WL.wornGearBuilder(worn), {}
   if not gb then return out end
   local c = { gearBuilder = gb }
@@ -246,7 +281,7 @@ function WL.wornEffectNames(worn)
   for i = 1, #t do out[#out + 1] = t[i].fx.name end
   for i = 1, #e do out[#out + 1] = e[i].fx.name end
   local it = WL.equippedItemFx(c)
-  for i = 1, #it do if not it[i].fx.use then out[#out + 1] = it[i].fx.name end end   -- an on-use one (Book of the Dead) is in t already
+  for i = 1, #it do if not it[i].fx.use and not (inFight and it[i].fx.prepull) then out[#out + 1] = it[i].fx.name end end   -- an on-use one (Book of the Dead) is in t already
   local s = WL.equippedSetFx(c)
   for i = 1, #s do out[#out + 1] = s[i].fx.name .. ' (set bonus)' end
   return out

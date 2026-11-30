@@ -155,6 +155,14 @@ step('consumables that are on you are not added again (also as last read); a wea
   assert(on(g).elixirOwl and g.snap.ch.state.consumables.elixirOwl and not g.snap.ch.state.consumables.flaskSupremePower and played(WL.copy(g)).elixirOwl.on, 'the Owl is added by the sim')
   C_Item.GetWeaponEnchantInfo = w; WL.doReadCharacter(); MOCK.dead = true; T.kill('Ragnaros', 8, 9000); MOCK.dead = nil; assert(on(HI.list()[1]).flaskSupremePower and not HI.list()[1].waiting, 'as last read')
   table.remove(MOCK.auras); WL.cfg.consumables.flaskSupremePower.on = false; WL.cfg.consumables.greaterArcaneElixir.on = false; MOCK.itemSpells = nil; WL.doReadCharacter()`);
+step("Headmaster's Charge at the end of the kill: the buff's Intellect counts once; a kill saved without the mark as before", `T.clear(); local keepE, keepA, keepI = MOCK.equipped[16], MOCK.auras, MOCK.items[13937]
+  MOCK.items[13937] = { name = "Headmaster's Charge", loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, api = {}, lines = { "Headmaster's Charge" } }
+  MOCK.equipped[16] = 13937; MOCK.auras = WL.copy(keepA); table.insert(MOCK.auras, { name = "Headmaster's Charge", spellId = 18264 })
+  T.kill('Ragnaros', 8, 9000); local e = HI.list()[1]; T.wait(35); assert(e.snap.ch.state.prepull == true and e.snap.ch.worn.mainHand == 13937, 'kept with the kill')
+  local function int(e) local cs, got = WL.computeStats, nil; WL.computeStats = function(b, r, cfg) local s = cs(b, r, cfg); if cfg.gearBuilder and cfg.gearBuilder.slots.inv11 then got = cfg.gear.int end; return s end; local ok, err = pcall(HI.view, e); WL.computeStats = cs; assert(ok, err); return got end
+  local on = int(WL.copy(e)); local o = WL.copy(e); o.snap.ch.state.prepull = nil; local old = int(o); local x = WL.copy(e); x.snap.ch.state.prepull = 'x'; local y = WL.copy(e); y.snap.ch.worn = 5
+  assert(on and old and math.abs(old - on - 20) < 0.01 and int(x) == old, 'gear Intellect ' .. tostring(on) .. ' ' .. tostring(old)); assert(pcall(HI.view, y), 'rubbish worn')
+  MOCK.equipped[16], MOCK.auras, MOCK.items[13937] = keepE, keepA, keepI; WL.doReadCharacter()`);
 step('your character without the procs of the fight, then the sim: not before, again after a new pull, five minutes at most, after a reload the first reading', `T.clear(); local sp, h = GetSpellBonusDamage, UnitSpellHaste
   local function proc(on) GetSpellBonusDamage = on and function(s) return sp(s) + 170 end or sp; UnitSpellHaste = on and function() return h() + 10 end or h end
   local function sheet(e) return e.snap.ch.sheet.sp .. '/' .. e.snap.ch.sheet.haste end
@@ -265,7 +273,8 @@ function T.perfect(key, i, T0)
   MOCK.time = t0
   T.pull('Ragnaros')
   for _, x in ipairs(ev) do if x.t <= dur then MOCK.time = t0 + x.t; T.ev(x[1], x[2], T.id(x[3])) end end
-  MOCK.time = t0 + dur; MOCK.mana = r.endMana; T.over(1); MOCK.mana = nil
+  MOCK.time = t0 + dur; if chan then T.ev('CHANNEL_STOP', nil, T.id(chan.k)) end   -- the fight ends in the middle of a channel
+  MOCK.mana = r.endMana; T.over(1); MOCK.mana = nil
   local spells = {}
   for k, x in pairs(r.bySpell) do if x.dmg > 0 then
     if k == 'pet:melee' then spells[#spells + 1] = { 6603, x.dmg, 'Demon' } elseif k:sub(1, 4) == 'pet:' then local id = 99099; for _, p in pairs(WL.DEFAULT_CONFIG.pets) do if p.spell and 'pet:' .. p.spell.key == k then id = p.spell.id end end; spells[#spells + 1] = { id, x.dmg, 'Demon' }

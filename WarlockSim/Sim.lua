@@ -436,21 +436,6 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local sl = ACT_TL and ACT_TL[k]
     if sl and sl.i <= #sl.t and slotDue(sl.t[sl.i]) then sl.i = sl.i + 1 end
   end
-  local function activesOk(key)
-    if actOpen then return true end
-    if ACT_POL == 'execute' then actOpen = S.targetHpPct < executePct; return actOpen end
-    castsDoom()
-    local d = dots.baneOfDoom
-    if d then doomSeen = true end
-    if not d or d.expires <= S.t + EPS then                 -- no Doom: after the opener (popFill, sim v212)
-      if doomSeen then actOpen = true elseif ACT_DOOM then actOpen = dotLeft('baneOfAgony') > 0 else actOpen = popFill ~= false end
-      return actOpen
-    end
-    local toBoom, sp = d.expires - S.t, SPELLS[key]
-    local len = sp.kind == 'channel' and sp.duration or max(castTime(key), gcd())
-    actOpen = toBoom > S.remaining or toBoom <= len + EPS
-    return actOpen
-  end
   -- count = how many Priests give you their Power Infusion; each has its own cooldown, and the next one comes when the
   -- last one has run out (it does not stack with itself).
   local piCd = {}
@@ -497,12 +482,60 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   local NTRK, TRX, TR = #TRK, #TRK > 0 or #EPR > 0, {}
   TR.apl = false   -- "Activate trinket" in the priority: it uses the on-use trinkets, not options.trinketUse (set once ROT is built)
+  -- May a cooldown be used right before this cast (u = its { cd, duration }, trinkets: fx.use)? By the policy (activesOpen),
+  -- or, waiting for the Doom explosion, when the wait costs it too much (waitLoses, sim v234).
+  local activesOk
+  do
+    local function activesOpen(key)
+      if actOpen then return true end
+      if ACT_POL == 'execute' then actOpen = S.targetHpPct < executePct; return actOpen end
+      castsDoom()
+      local d = dots.baneOfDoom
+      if d then doomSeen = true end
+      if not d or d.expires <= S.t + EPS then               -- no Doom: after the opener (popFill, sim v212)
+        if doomSeen then actOpen = true elseif ACT_DOOM then actOpen = dotLeft('baneOfAgony') > 0 else actOpen = popFill ~= false end
+        return actOpen
+      end
+      local toBoom, sp = d.expires - S.t, SPELLS[key]
+      local len = sp.kind == 'channel' and sp.duration or max(castTime(key), gcd())
+      actOpen = toBoom > S.remaining or toBoom <= len + EPS
+      return actOpen
+    end
+    local function fillCast(key)                            -- a cast of the fight timeline (decide did not set popFill): a filler of the priority?
+      if popFill ~= nil or not TR.acts.hasFill then return true end
+      for i = 1, #ROT do
+        local a = TR.acts[i]
+        if a and (a.filler or a.preFiller) and a.pick(S) == key then return true end
+      end
+      return false
+    end
+    local function upTime(t, cd, w, E)                      -- seconds of use from t to E, used whenever ready
+      local s = 0
+      while t < E do s = s + min(w, E - t); t = t + cd end
+      return s
+    end
+    -- Sim v234: wait for the Doom explosion unless waiting costs that cooldown more than a quarter of a use before the
+    -- expected end of the fight (fight.duration, not this fight's own length; no duration: one use counts as 1 s). Then its
+    -- first use is right before the first filler cast, the opening DoTs up. Builds without Doom, 'pull', 'execute' and
+    -- placed uses of a custom timeline are not touched.
+    local function waitLoses(key, u)
+      if not ACT_DOOM or popFill == false then return false end   -- nil: no filler in the list, or a forced cast (checked in fillCast)
+      local cd, w, E = u.cd, u.duration, cfg.fight.duration
+      if not cd or cd <= 0 then return false end
+      if not w or w == 0 then w = 1 end
+      local d = dots.baneOfDoom
+      return upTime(S.t, cd, w, E) - upTime((d and d.expires > S.t) and d.expires or S.t + SPELLS.baneOfDoom.duration, cd, w, E) > w / 4 + EPS and fillCast(key)
+    end
+    activesOk = function(key, u) return activesOpen(key) or waitLoses(key, u) end
+  end
   -- Racial cooldown, Spellblasting potion and Power Infusion, right before a damaging cast.
   -- Sim v212: under 'doom' (and a custom timeline's unplaced rows) a build that never casts Bane of Doom pops them right
   -- before its first filler cast (popFill); Blood Fury and Power Infusion also wait for an Amplify Curse Bane of Agony
   -- until it has options.activesAmpLeft s or less left (ampHold). Berserking stays on the pull.
+  -- Sim v234: Eureka! under 'doom' / 'custom' always goes right before a filler, not at the Doom explosion.
   local popActives
   do
+    local potUse, NONE = spPot and { cd = spPot.cd, duration = spPot.spPotion.duration }, {}
     local ACT_AMP = (cfg.options and cfg.options.activesAmpLeft ~= nil) and (tonumber(cfg.options.activesAmpLeft) or 0) or 17
     local function ampHold()                              -- hold Blood Fury / Power Infusion for the Amplify Curse Bane?
       if not (ACT_AMP > 0) or ACT_DOOM ~= false or (ACT_POL ~= 'doom' and ACT_POL ~= 'custom') or tv('amplifyCurse') == 0 or not tbl.baneOfAgony then return false end
@@ -513,14 +546,16 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
     local function racialOk(key)                          -- the racial by the automatic rule
       local cd = racialCd
-      if activesOk(key) then return not (cd and cd.spPct and ampHold()) end   -- Blood Fury: also the Amplify Curse Bane
+      if cd and cd == EUREKA and (ACT_POL == 'doom' or ACT_POL == 'custom') then return popFill ~= false end   -- Eureka!: before a filler
+      if activesOk(key, cd or NONE) then return not (cd and cd.spPct and ampHold()) end   -- Blood Fury: also the Amplify Curse Bane
       return (cd and cd.hastePct and ACT_DOOM == false) and true or false     -- Berserking: still on the pull
     end
     popActives = function(key)
       if NTRK > 0 then gateKey = key; TR.useTrinkets(key); gateKey = nil end   -- each trinket follows its own use setting
       if not ACT_TL then
         if racialOk(key) then useRacials(key) end
-        if activesOk(key) then useSpPotion(); if not ampHold() then usePowerInfusion() end end
+        if spPot and activesOk(key, potUse) then useSpPotion() end
+        if PI and activesOk(key, PI) and not ampHold() then usePowerInfusion() end
         return
       end
       gateKey = key
@@ -528,10 +563,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if g == 1 or (g == 2 and (ACT_TL[RSLOT] or racialOk(key))) then if useRacials(key) then slotUsed(RSLOT) end end
       if spPot then
         g = slotGate(spPot.key)
-        if g == 1 or (g == 2 and (ACT_TL[spPot.key] or activesOk(key))) then if useSpPotion() then slotUsed(spPot.key) end end
+        if g == 1 or (g == 2 and (ACT_TL[spPot.key] or activesOk(key, potUse))) then if useSpPotion() then slotUsed(spPot.key) end end
       end
       g = slotGate('pi')
-      if g == 1 or (g == 2 and (ACT_TL.pi or (activesOk(key) and not ampHold()))) then if usePowerInfusion() then slotUsed('pi') end end
+      if g == 1 or (g == 2 and (ACT_TL.pi or (activesOk(key, PI or NONE) and not ampHold()))) then if usePowerInfusion() then slotUsed('pi') end end
       gateKey = nil
     end
   end
@@ -627,6 +662,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     ACTS[i] = a
     if a and (a.filler or a.preFiller) then ACTS.hasFill = true end
   end
+  TR.acts = ACTS                                         -- for fillCast (above)
   TR.apl = WL.indexOf(ROT, 'activateTrinket') ~= nil
   -- Fight timeline: an optional list of spells at fixed start times on top of the priority.
   if build.timeline and #build.timeline > 0 then
@@ -1026,9 +1062,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if pol == 'never' then return false end
     if pol == 'ready' then return true end
     if pol == 'execute' then return S.targetHpPct < cfg.fight.executePct end
-    if not ACT_TL then return activesOk(key) end
+    if not ACT_TL then return activesOk(key, x.fx.use) end
     local g = slotGate(x.slot)
-    return g == 1 or (g == 2 and (ACT_TL[x.slot] ~= nil or activesOk(key)))
+    return g == 1 or (g == 2 and (ACT_TL[x.slot] ~= nil or activesOk(key, x.fx.use)))
   end
   TR.useTrinkets = function(key)
     if TR.apl then return end

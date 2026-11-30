@@ -117,6 +117,7 @@ builds.forEach(b => {
   if (b.timeline) o.tl = b.timeline.map(e => [Math.round(e.t * 100) / 100, e.k]);
   const p = WL.cleanParams(b.params, b.rotation); if (p) o.p = p;
   if (b.actWhen) o.aw = b.actWhen;                                   // conditions on built-in actions (Wrack Succubus)
+  if (b.rules) o.rules = b.rules;                                    // rules of its own (Wrack DS since sim v234)
   const code = 'WFB1:' + b64(JSON.stringify(o));
   const back = host.eval('local b, err = WLX.decodeBuild(' + q(code) + '); if not b then return "ERR " .. err end; return WLX.encodeBuild(b) .. "|" .. #WLX.validateBuild(b)');
   assert(back.indexOf('ERR') !== 0, back);
@@ -129,6 +130,7 @@ builds.forEach(b => {
   assert.deepStrictEqual(o2.p || null, norm(WL.cleanParams(b.params, rot) || null), b.key + ' params');
   if (b.timeline) assert.deepStrictEqual(o2.tl, norm(o.tl), b.key + ' timeline');
   assert.deepStrictEqual(o2.aw || null, b.actWhen ? norm(b.actWhen) : null, b.key + ' conditions on actions');
+  assert.deepStrictEqual(o2.rules || null, b.rules ? norm(b.rules) : null, b.key + ' rules');
   if (!b.timeline) assert.strictEqual(back.split('|')[1], String(WL.validateBuild(Object.assign(norm(b), { rotation: rot })).length), b.key + ': the addon and the page find the same number of problems');
   n++;
 });
@@ -162,6 +164,29 @@ builds.forEach(b => {
   const e2 = host.eval('local b = WLX.decodeBuild(' + q(WL.encodeBuild(bad)) + '); return table.concat(WLX.validateBuild(b), "\\n")').split('\n').sort();
   assert.deepStrictEqual(e2.map(x => x.replace(/ - /g, ' — ').replace(/\.\.\./g, '…')), e1, 'the same problems in a build with faulty rules');
   n++;
+}
+// sim v234: Wrack DS is the first ready build with rules of its own: the page's code and the addon's code both ways, legal in
+// the addon, the same words for every line; and a rule asks for its talent only when it is used (in the list or in a group)
+{
+  const w = () => norm(WL.BUILDS.filter(b => b.key === 'wrack_ds')[0]);
+  const probs = b => { const e1 = norm(WL.validateBuild(WL.decodeBuild(WL.encodeBuild(b)))); const e2 = host.eval('local b = WLX.decodeBuild(' + q(WL.encodeBuild(b)) + '); return table.concat(WLX.validateBuild(b), "\\n")').split('\n').filter(x => x); return [e1, e2]; };
+  assert(w().rules.length === 2 && w().rotation.indexOf('rule:1') > 0 && w().actWhen.shadowTrance, 'Wrack DS has its rules');
+  const own = host.eval('local b = WLX.BUILD_BY_KEY.wrack_ds; local l = {}; for i = 1, #b.rotation do l[i] = WLX.actionLabel(b, b.rotation[i]) end; return WLX.encodeBuild(b) .. "\\n" .. table.concat(l, "\\n")').split('\n');
+  const page = WL.decodeBuild(own[0]), pw = WL.BUILDS.filter(b => b.key === 'wrack_ds')[0];
+  ['rotation', 'rules', 'actWhen', 'params', 'talents'].forEach(k => assert.deepStrictEqual(norm(page[k]), norm(w()[k]), 'the code of the addon for Wrack DS on the page: ' + k));
+  assert.deepStrictEqual(own.slice(1), norm(pw.rotation.map(a => WL.actionLabel(pw, a))), 'the lines of Wrack DS in words');
+  // without Siphon Life: an error while its rule is used, none once the rule is out of the list (it stays among the rules)
+  const b = w(); delete b.talents.siphonLife; b.rotation = b.rotation.filter(a => a !== 'siphonLife');
+  let [e1, e2] = probs(b);
+  const rules = l => l.filter(x => /^Rule/.test(x)).join(' | '), NEEDS = 'Rule 2: Siphon Life needs the Siphon Life talent';
+  assert.strictEqual(rules(e1), NEEDS); assert.deepStrictEqual(e2, e1, 'a used rule without its talent');
+  b.rotation = b.rotation.filter(a => a !== 'rule:1');
+  [e1, e2] = probs(b); assert.strictEqual(rules(e1), ''); assert.deepStrictEqual(e2, e1, 'an unused rule without its talent');
+  const kept = host.eval('local b = WLX.decodeBuild(' + q(WL.encodeBuild(b)) + '); return #b.rules .. WLX.encodeBuild(b)');
+  assert.strictEqual(kept[0], '2'); assert.deepStrictEqual(norm(WL.decodeBuild(kept.slice(1)).rules), norm(b.rules), 'the unused rule stays in the code');
+  b.groups = { Dots: ['rule:1', 'corruption'] };                     // in a group (also one the list does not name): used
+  [e1, e2] = probs(b); assert.strictEqual(rules(e1), NEEDS); assert.deepStrictEqual(e2, e1, 'a rule in a group without its talent');
+  n += 6;
 }
 // sim v233: the Wrack filler's "cast again on itself after its tick _" (params.wrack.tick) and a rule's recastTick
 {

@@ -105,7 +105,7 @@ local function buildContext(snap)
   local ch, o = copy(snap.ch), copy(snap.o)
   if ch.cons == nil then ch.cons = snap.cons end
   ch.state.talents = ch.talents
-  ch.gear = WL.gearFromSheet(ch.sheet, ch.state)
+  ch.gear = WL.gearFromSheet(ch.sheet, ch.state, ch.worn)
   local base = WL.newConfig()
   WL.applySettings(base, copy(snap.set))
   local given

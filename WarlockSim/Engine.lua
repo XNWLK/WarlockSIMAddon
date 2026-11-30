@@ -279,15 +279,23 @@ function WL.computeStats(build, raceKey, cfg)
     end
     return sum
   end
+  -- A worn item's buff put up before the pull (sim v234, Headmaster's Charge: +20 Intellect): a buff like Arcane Intellect
+  -- (Blessing of Kings, crit and mana from Intellect); it stacks with the raid buffs and elixirs.
+  local ppFx = WL.prepullFx(cfg)
+  local function ppStat(s)
+    local sum = 0
+    for i = 1, #ppFx do sum = sum + add(s, ppFx[i].name .. ' (used before the pull)', ppFx[i][s]) end
+    return sum
+  end
   local kingsPct = 0
   for i = 1, #act do kingsPct = kingsPct + (act[i].statPct or 0) end
   local ex = cfg.extra or {}
   local intFlat = add('int', 'Base (level 60 Warlock)', base.int) + add('int', race.name, race.offset.int)
-          + add('int', 'Gear', gear.int) + buffStat('int') + conStat('int') + add('int', 'Stat-weight test', ex.int or 0)
+          + add('int', 'Gear', gear.int) + buffStat('int') + conStat('int') + ppStat('int') + add('int', 'Stat-weight test', ex.int or 0)
   local int = intFlat * (1 + kingsPct / 100)
   if kingsPct ~= 0 then add('int', 'Blessing of Kings', int - intFlat) end
   local spiFlat = add('spi', 'Base (level 60 Warlock)', base.spi) + add('spi', race.name, race.offset.spi)
-          + add('spi', 'Gear', gear.spi) + buffStat('spi') + conStat('spi') + add('spi', 'Stat-weight test', ex.spi or 0)
+          + add('spi', 'Gear', gear.spi) + buffStat('spi') + conStat('spi') + ppStat('spi') + add('spi', 'Stat-weight test', ex.spi or 0)
   local spiPct = racial('spiritPct') and racial('spiritPct').value or 0
   local diPct = 0                                             -- Dark Inspiration (+15% Spirit)
   for i = 1, #act do diPct = diPct + (act[i].spiPct or 0) end
@@ -296,7 +304,7 @@ function WL.computeStats(build, raceKey, cfg)
   if kingsPct ~= 0 then add('spi', 'Blessing of Kings', spiFlat * (1 + spiPct / 100) * kingsPct / 100) end
   if diPct ~= 0 then add('spi', 'Dark Inspiration', spi - spiFlat * (1 + spiPct / 100) * (1 + kingsPct / 100)) end
   local staFlat = add('sta', 'Base (level 60 Warlock)', base.sta) + add('sta', race.name, race.offset.sta)
-          + add('sta', 'Gear', gear.sta) + buffStat('sta') + conStat('sta')
+          + add('sta', 'Gear', gear.sta) + buffStat('sta') + conStat('sta') + ppStat('sta')
   local staPct = tv('demonicEmbrace', 'staPct')
   local sta = staFlat * (1 + staPct / 100) * (1 + kingsPct / 100)
   if staPct ~= 0 then add('sta', 'Demonic Embrace', staFlat * staPct / 100) end
@@ -306,8 +314,12 @@ function WL.computeStats(build, raceKey, cfg)
 
   -- Pools
   local manaFlat = base.mana + 20 + cb.manaPerInt * (int - 20)
-  local manaPct = tv('felVitality', 'manaPct') + (racial('manaPct') and racial('manaPct').value or 0)
-  local maxMana = manaFlat * (1 + manaPct / 100)
+  -- Fel Vitality and Expansive Mind (Gnome) multiply (sim v234, an official armory sheet; before: added up).
+  local fvPct, raceMana = tv('felVitality', 'manaPct'), racial('manaPct')
+  local raceManaPct = raceMana and raceMana.value or 0
+  local maxMana = manaFlat * (1 + fvPct / 100) * (1 + raceManaPct / 100)
+  if fvPct ~= 0 then add('maxMana', 'Fel Vitality', manaFlat * fvPct / 100) end
+  if raceManaPct ~= 0 then add('maxMana', raceMana.name, maxMana - manaFlat * (1 + fvPct / 100)) end
   maxMana = maxMana + conStat('maxMana')
   local maxHealth = base.health + 20 + 10 * (sta - 20)
 
@@ -349,6 +361,8 @@ function WL.computeStats(build, raceKey, cfg)
               + add('critPct', 'Stat-weight test', ex.critPct or 0)
   critPct = critPct + (buffStat('critPct') + conCrit())
   if not gear.critIncludesAll then
+    -- The sheet crit counts the Human's Intellect for every race: a race's Intellect offset gives or takes its crit here (sim v234).
+    critPct = critPct + add('critPct', race.name .. ' Intellect', race.offset.int * cb.critPerInt)
     critPct = critPct + oilStat('critPct')
     local rc = racial('critPct')                                         -- Ruthless (Human); Orc Savage removed 2026-10-26
     if rc then critPct = critPct + add('critPct', rc.name, rc.value) end
@@ -865,6 +879,16 @@ function WL.equippedItemFx(cfg)
   end
   return out
 end
+-- The pre-pull buffs of the worn items (sim v234, WL.ITEM_FX prepull: Headmaster's Charge): { { name, int, spi, sta } }, only
+-- while the worn items count (gearBuilder.on). WL.computeStats adds them with your buffs.
+function WL.prepullFx(cfg)
+  local out, it = {}, WL.equippedItemFx(cfg)
+  for i = 1, #it do
+    local p = it[i].fx.prepull
+    if p then out[#out + 1] = { name = it[i].fx.name, int = p.int or 0, spi = p.spi or 0, sta = p.sta or 0 } end
+  end
+  return out
+end
 -- Set bonuses with an effect in the fight (WL.SET_FX): the pieces worn anywhere in cfg.gearBuilder.slots ->
 -- { { slot, id, fx = { name, proc } } }, shaped like trinkets (sets in id order, bonuses by pieces needed).
 local SET_IDS
@@ -1308,12 +1332,20 @@ function WL.validateBuild(b, loose)
       else for j = 1, #g do if tostring(g[j]):match('^group:') then err('Group "' .. m .. '": a group cannot hold another group') end end end
     end
   end
+  -- A rule's talent is asked for only when the rule is in the priority or a group (sim v234): one that is not does nothing.
+  local function ruleUsed(id)
+    if indexOf(rot0, id) then return true end
+    if type(b.groups) == 'table' then
+      for _, g in pairs(b.groups) do if type(g) == 'table' and indexOf(g, id) then return true end end
+    end
+    return false
+  end
   for i, r in ipairs(type(b.rules) == 'table' and b.rules or {}) do
     local where = 'Rule ' .. i .. ((type(r) == 'table' and r.name) and (' (' .. tostring(r.name) .. ')') or '')
     local sp = type(r) == 'table' and WL.SPELLS[r.spell]
     if not sp or not indexOf(WL.RULE_SPELLS, r.spell) then err(where .. ': unknown spell "' .. tostring(type(r) == 'table' and r.spell) .. '"')
     else
-      if sp.talent and (t[sp.talent] or 0) == 0 then err(where .. ': ' .. sp.name .. ' needs the ' .. WL.TALENT_BY_KEY[sp.talent].name .. ' talent') end
+      if sp.talent and (t[sp.talent] or 0) == 0 and ruleUsed('rule:' .. (i - 1)) then err(where .. ': ' .. sp.name .. ' needs the ' .. WL.TALENT_BY_KEY[sp.talent].name .. ' talent') end
       WL.condErrors(r.when, b, where, 0, errs)
     end
   end

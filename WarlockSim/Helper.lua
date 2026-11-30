@@ -98,7 +98,7 @@ function H.context()
   for i = 1, #con do
     local c = con[i]
     if c.manaRestore or c.spPotion then
-      local it = { key = c.key, id = c.id, cdGroup = c.cdGroup, cd = c.cd, mana = c.manaRestore and (c.manaRestore.amount or stats.maxMana * c.manaRestore.pct / 100), sp = c.spPotion ~= nil, name = c.name }
+      local it = { key = c.key, id = c.id, cdGroup = c.cdGroup, cd = c.cd, mana = c.manaRestore and (c.manaRestore.amount or stats.maxMana * c.manaRestore.pct / 100), sp = c.spPotion ~= nil, spDur = c.spPotion and c.spPotion.duration, name = c.name }
       C.items[#C.items + 1] = it
       local _, sid = call(C_Item and C_Item.GetItemSpell, c.id)
       if type(sid) == 'number' then C.byId[sid] = 'item:' .. #C.items end
@@ -303,7 +303,13 @@ function H.decide(C, P, S, excludeFrom)
   return key, idx
 end
 
--- When the racial, the Spellblasting potion and "with cooldowns" trinkets may be used ("Pop cooldowns", Fight tab).
+-- "Pop cooldowns": a cooldown timeline of a website code ('custom') goes by the rule for what is not placed, 'doom' (placed
+-- uses are not followed here).
+local function doomRule(C)
+  local pol = C.cfg.options.activesPolicy or 'pull'
+  return pol == 'doom' or pol == 'custom'
+end
+-- When the racial, the Spellblasting potion and "with cooldowns" trinkets may be used ("Pop cooldowns", Raid setup).
 -- fill: the spell comes from a filler of the priority (true / false; nil: not known). A build that never casts Bane of Doom
 -- opens them right before its first filler, once the DoTs and the curse are up (sim v212). The sim's wait of Blood Fury /
 -- Power Infusion for an Amplify Curse Bane of Agony is not followed here (the helper does not track Amplify Curse).
@@ -312,7 +318,7 @@ function H.activesOpen(C, P, S, key, fill)
   local pol = C.cfg.options.activesPolicy or 'pull'
   local open
   if pol == 'execute' then open = S.targetHpPct < C.cfg.fight.executePct
-  elseif pol == 'doom' then
+  elseif doomRule(C) then
     local d = P.dots.baneOfDoom
     if not d or d <= P.t + EPS then
       if P.doomSeen then open = true
@@ -325,6 +331,21 @@ function H.activesOpen(C, P, S, key, fill)
   else open = true end
   P.actOpen = open
   return open
+end
+-- Waiting for Bane of Doom to explode (sim v234): not for a cooldown that would lose more than a quarter of a use before the
+-- expected end of the fight. Its first use is then right before the first filler cast. cd / duration: the cooldown's own (no
+-- duration: one use counts as 1 s). The expected end: now + the seconds the boss has left (worked out from its health; as long
+-- as that is not known, the fight length of Raid setup).
+function H.waitLoses(C, P, S, fill, cd, duration)
+  if not (doomRule(C) and C.castsDoom) or fill == false or not cd or cd <= 0 then return false end
+  local w = (duration and duration ~= 0) and duration or 1
+  local E, d = P.t + S.remaining, P.dots.baneOfDoom
+  local function upTime(t)
+    local s = 0
+    while t < E do s = s + min(w, E - t); t = t + cd end
+    return s
+  end
+  return upTime(P.t) - upTime((d and d > P.t + EPS) and d or P.t + C.SPELLS.baneOfDoom.duration) > w / 4 + EPS
 end
 -- What to use together with the next spell: cooldowns before a damaging cast, mana items once their mana is missing.
 function H.extras(C, P, S, key, idx)
@@ -348,23 +369,25 @@ function H.extras(C, P, S, key, idx)
   local fill = nil
   if C.hasFill then local a = idx and C.acts[idx]; fill = (a and (a.filler or a.preFiller)) and true or false end
   local open = H.activesOpen(C, P, S, key, fill)
+  local function may(cd, duration) return open or H.waitLoses(C, P, S, fill, cd, duration) end   -- each by its own cooldown
   local r = C.racial
-  local pol = C.cfg.options.activesPolicy or 'pull'
-  if r and (open or (r.hastePct and pol == 'doom' and not C.castsDoom)) and S.ready('racial') then   -- Berserking: still on the pull
-    local ok = true
-    if r.dmgPct then local len = s.kind == 'channel' and s.duration or H.castTime(C, P, key); ok = (s.kind == 'direct' or s.kind == 'channel') and len >= 1.4 end
+  if r and S.ready('racial') then
+    local ok
+    if r.dmgPct and doomRule(C) then ok = fill ~= false                                       -- Eureka!: before a filler, not at the Doom explosion
+    else ok = may(r.cd, r.duration) or (r.hastePct and doomRule(C) and not C.castsDoom) end   -- Berserking: still on the pull
+    if ok and r.dmgPct then local len = s.kind == 'channel' and s.duration or H.castTime(C, P, key); ok = (s.kind == 'direct' or s.kind == 'channel') and len >= 1.4 end
     if ok then out[#out + 1] = { spell = r.id, label = r.name } end
   end
   for i = 1, #C.items do
     local it = C.items[i]
-    if it.sp and open and it.have ~= false and not ((P.cds['cd:' .. it.cdGroup] or 0) > P.t + EPS) then out[#out + 1] = { item = it.id, label = it.name } end
+    if it.sp and it.have ~= false and not ((P.cds['cd:' .. it.cdGroup] or 0) > P.t + EPS) and may(it.cd, it.spDur) then out[#out + 1] = { item = it.id, label = it.name } end
   end
   for i = 1, #C.trinkets do
     local x = C.trinkets[i]
     local u = x.fx.use
     local pol = ((C.cfg.options.trinketUse or {})[x.slot]) or 'cds'
     if u and u.kind ~= 'mana' and pol ~= 'never' and not ((P.cds['tr:' .. x.slot] or 0) > P.t + EPS) then
-      local ok = pol == 'ready' or (pol == 'cds' and open) or (pol == 'execute' and S.targetHpPct < C.cfg.fight.executePct)
+      local ok = pol == 'ready' or (pol == 'cds' and may(u.cd, u.duration)) or (pol == 'execute' and S.targetHpPct < C.cfg.fight.executePct)
       if ok then out[#out + 1] = { item = x.id, label = x.fx.name } end
     end
   end
@@ -632,6 +655,9 @@ function H.plan(now)
   end
   P.t = free
   v.wait = max(0, free - tNow)
+  -- Nothing runs, you only have not pressed yet: for the list ("right after a cast", by the time since you last spent mana)
+  -- that is the moment the global cooldown ended, not a running Wrack. Once the 5-second rule is over the real time counts.
+  if v.wait <= 0 and not v.clip and tNow - P.lastSpend < (C.cfg.combat.fsrSeconds or 0) then P.lastSpend = max(P.lastSpend, tNow - H.gcd(C, P)) end
   for n = 1, 3 do
     local k, ki = H.decide(C, P, S)
     if not k then break end

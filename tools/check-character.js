@@ -252,6 +252,130 @@ do
     end
   end
 end
+-- Wrack DS, the first ready build with rules of its own: a character without Siphon Life loses its rule and its line (told once);
+-- without Wrack the filler changes, the rules stay; an unused rule asks for no talent
+do
+  local w = WL.BUILD_BY_KEY.wrack_ds
+  local function char(miss)
+    local t = WL.copy(w.talents); if miss then t[miss] = nil end
+    local b, nt = WL.characterBuild({ talents = t, pet = w.pet, sacrifice = w.sacrifice, oil = w.oil }, w)
+    return b, table.concat(nt, ' ')
+  end
+  local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = 'Wrack DS: ' .. what end end
+  check(#w.rules == 2 and not w.imported, 'no rules')
+  local b, nt = char()
+  check(nt == '' and #b.rules == 2 and b.actWhen.shadowTrance and b.actWhen.lifeTapNeed and table.concat(b.rotation, ',') == table.concat(w.rotation, ','), 'with its talents: ' .. nt)
+  check(b.rules ~= w.rules and b.rules[1] ~= w.rules[1] and b.rules[1].when ~= w.rules[1].when, 'the rules are copies')
+  local sb, sn = char('siphonLife')
+  check(table.concat(sb.rotation, ',') == 'deathCoilFinisher,corruption,rule:0,baneOfAgony,shadowTrance,curseOfElements,lifeTapNeed,activateTrinket,wrack', 'list without Siphon Life: ' .. table.concat(sb.rotation, ','))
+  check(#sb.rules == 1 and sb.rules[1].spell == 'baneOfAgony', 'rules without Siphon Life')
+  check(sn == 'Left out of the priority list (talent or demon missing): ' .. WL.ACTIONS.siphonLife.label .. '.', 'note without Siphon Life: ' .. sn)
+  check(#WL.validateBuild(sb, true) == 0 and WL.simulate(sb, 'orc', WL.DEFAULT_CONFIG, { iterations = 2 }).dps > 50, 'does not play without Siphon Life')
+  local wb, wn = char('wrack')
+  check(#wb.rules == 2 and wb.rotation[#wb.rotation] == 'shadowBolt' and wn:find('Shadow Bolt is the filler', 1, true) and #WL.validateBuild(wb, true) == 0, 'without Wrack: ' .. wn)
+  local nb = WL.characterBuild({ talents = {}, oil = 'none' }, w)
+  check(#nb.rules == 1 and #WL.validateBuild(nb, true) == 0, 'without talents')
+  -- a rule that is not in the list, its talent missing: legal, left out without a word
+  local u = WL.copy(w); u.key = 'import1'
+  for i = #u.rotation, 1, -1 do if u.rotation[i] == 'rule:1' or u.rotation[i] == 'siphonLife' then table.remove(u.rotation, i) end end
+  u.talents.siphonLife = nil
+  check(#WL.validateBuild(u, true) == 0, 'an unused rule: ' .. table.concat(WL.validateBuild(u, true), ' '))
+  local ub, un = WL.characterBuild({ talents = u.talents, sacrifice = u.sacrifice, oil = 'none' }, u)
+  check(#un == 0 and #ub.rules == 1 and table.concat(ub.rotation, ',') == table.concat(u.rotation, ','), 'an unused rule: ' .. table.concat(un, ' '))
+  table.insert(u.rotation, 3, 'rule:1')
+  check(#WL.validateBuild(u, true) == 1, 'a used rule without its talent')
+  ub, un = WL.characterBuild({ talents = u.talents, sacrifice = u.sacrifice, oil = 'none' }, u)
+  check(#un == 1 and un[1]:find('Siphon Life if', 1, true) and #WL.validateBuild(ub, true) == 0, 'a used rule without its talent: ' .. table.concat(un, ' '))
+end
+-- a race's Intellect is in its crit (sim v234), and is found again from the sheet: the same gear for every race
+do
+  local b = WL.copy(WL.BUILD_BY_KEY.wrack_ds); b.oil = 'none'; b.talents = {}; b.sacrifice = nil
+  local cfg = WL.copy(WL.DEFAULT_CONFIG)
+  for _, x in pairs(cfg.buffs) do x.on = false end
+  for _, x in pairs(cfg.consumables) do x.on = false end
+  cfg.gear = WL.copy(gears[2]); cfg.gear.critIncludesAll = false
+  for _, race in ipairs({ 'human', 'gnome', 'orc', 'undead', 'troll' }) do
+    local s, rc = WL.computeStats(b, race, cfg), 0
+    for _, r in ipairs(WL.RACES[race].racials) do if r.effect == 'critPct' then rc = r.value end end
+    local want = gears[2].critPct + WL.RACES[race].offset.int * cfg.combat.critPerInt + rc
+    n = n + 1
+    if math.abs(s.critPct - want) > 1e-6 then bad[#bad + 1] = race .. ' crit ' .. s.critPct .. ' instead of ' .. want end
+    local g = WL.gearFromSheet({ int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, hit = 0, crit = s.critPct, haste = s.hastePct, mp5 = s.mp5 }, { raceKey = race, talents = {}, buffs = {} })
+    n = n + 1
+    if math.abs(g.critPct - gears[2].critPct) > 0.001 or math.abs(g.int - gears[2].int) > 0.001 then bad[#bad + 1] = race .. ': gear crit ' .. g.critPct .. ', Int ' .. g.int end
+  end
+end
+-- Headmaster's Charge (13937): its +20 Intellect, used before the pull, counts once for whoever wears it, whether its buff was on
+-- you while reading or not; the buff of somebody else's staff stays in the numbers
+do
+  local STAFF = 13937
+  local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = "Headmaster's Charge: " .. what end end
+  local function config(gear, buffs, gb)
+    local cfg = WL.copy(WL.DEFAULT_CONFIG)
+    for k, x in pairs(cfg.buffs) do x.on = buffs[k] and true or false end
+    for _, x in pairs(cfg.consumables) do x.on = false end
+    cfg.gear = WL.copy(gear); cfg.gear.critIncludesAll = false; cfg.gearBuilder = gb
+    return cfg
+  end
+  local function sheetOf(build, race, cfg)
+    local s = WL.computeStats(build, race, cfg)
+    return { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire,
+      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5, pierce = s.pierce, spellPen = s.spellPen }, s
+  end
+  local worn = { mainHand = STAFF, items = { [16] = STAFF } }
+  local gb = WL.wornGearBuilder(worn)
+  check(gb and #WL.prepullFx({ gearBuilder = gb }) == 1, 'not counted when worn')
+  check(WL.wornEffectNames(worn)[1] == "Headmaster's Charge" and #WL.wornEffectNames(worn, true) == 0, 'named')
+  local builds = { WL.BUILD_BY_KEY.wrack_ds, WL.BUILD_BY_KEY.demo_pact_succ_sb }
+  for bn, bb in ipairs(builds) do
+    local build = WL.copy(bb); build.oil = 'none'
+    for _, race in ipairs(bn == 1 and { 'human', 'gnome', 'orc', 'undead', 'troll' } or { 'gnome' }) do
+      for bi = 1, 2 do
+        local buffs, G = buffSets[bi], gears[2]
+        local kings = buffs.blessingOfKings and 1.1 or 1
+        local on, s1 = sheetOf(build, race, config(G, buffs, gb))
+        local off, s0 = sheetOf(build, race, config(G, buffs, nil))
+        check(math.abs(s1.int - s0.int - 20 * kings) < 1e-6 and math.abs(s1.critPct - s0.critPct - 20 * kings * WL.DEFAULT_CONFIG.combat.critPerInt) < 1e-6 and s1.maxMana > s0.maxMana, 'the sim does not add it: ' .. race .. ' buffs ' .. bi)
+        local state = { raceKey = race, talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = buffs, prepull = true }
+        local plain = WL.copy(state); plain.prepull = nil
+        local cases = { { on, state, worn, 0, 'on you' }, { off, plain, worn, 0, 'not on you' }, { on, state, { mainHand = 1 }, 20, "somebody else's" }, { on, state, nil, 20, 'nothing known of what you wear' }, { on, plain, worn, 20, 'saved without the mark' } }
+        for _, c in ipairs(cases) do
+          local g = WL.gearFromSheet(c[1], c[2], c[3])
+          for _, f in ipairs(fields) do
+            local want = G[f]
+            if f == 'int' then want = want + c[4] elseif f == 'critPct' then want = want + c[4] * WL.DEFAULT_CONFIG.combat.critPerInt end
+            check(math.abs(g[f] - want) <= 0.001, race .. ' ' .. build.key .. ' buffs ' .. bi .. ', ' .. c[5] .. ': ' .. f .. ' ' .. tostring(g[f]) .. ' instead of ' .. tostring(want))
+          end
+          if c[3] == worn and c[4] == 0 then             -- simmed as you are: the totals with it, once
+            local s = WL.computeStats(build, race, config(g, buffs, WL.wornGearBuilder(worn)))
+            for _, k in ipairs({ 'int', 'critPct', 'maxMana', 'sp', 'spi', 'sta' }) do check(math.abs(s[k] - s1[k]) < 0.01, race .. ' ' .. c[5] .. ', total ' .. k .. ': ' .. s[k] .. ' instead of ' .. s1[k]) end
+          end
+        end
+        -- item sims of somebody else's buff in your numbers: the staff put on adds its stats only, not its 20 Intellect again
+        local ch = { state = state, worn = { mainHand = 1 } }
+        local twice = WL.prepullTwice(ch, WL.wornSwap(ch.worn, 16, STAFF))
+        check(twice and twice.int == 20 and WL.prepullTwice(ch, ch.worn) == nil and WL.prepullTwice({ state = plain, worn = { mainHand = 1 } }, worn) == nil and WL.prepullTwice({ state = state, worn = worn }, worn) == nil, 'counted twice')
+      end
+    end
+  end
+  -- what is saved can be anything
+  local build = WL.copy(WL.BUILD_BY_KEY.wrack_ds); build.oil = 'none'
+  local sheet = sheetOf(build, 'human', config(gears[2], {}, gb))
+  for _, p in ipairs({ 'yes', 1, 0, {}, false }) do
+    local g = WL.gearFromSheet(sheet, { raceKey = 'human', talents = build.talents, sacrifice = 'imp', buffs = {}, prepull = p }, worn)
+    check(math.abs(g.int - gears[2].int - 20) < 0.001, 'prepull = ' .. tostring(p))
+  end
+  for _, w in ipairs({ 5, 'x', {}, { mainHand = {} }, { mainHand = 'x' }, { mainHand = false, items = 7 }, { items = { [16] = STAFF } } }) do
+    local ok, g = pcall(WL.gearFromSheet, sheet, { raceKey = 'human', talents = build.talents, sacrifice = 'imp', buffs = {}, prepull = true }, w)
+    check(ok and math.abs(g.int - gears[2].int - 20) < 0.001, 'worn = ' .. tostring(w) .. ': ' .. tostring(ok and g.int or g))
+    check(pcall(WL.prepullTwice, { state = { prepull = true }, worn = w }, w), 'prepullTwice with worn = ' .. tostring(w))
+  end
+  check(pcall(WL.prepullTwice, { state = 5 }, 5) and pcall(WL.prepullTwice, nil, nil), 'prepullTwice with rubbish')
+  -- taken off: gone; an enchant and a trinket beside it stay
+  local w2 = { mainHand = STAFF, trinket1 = 19337, mainEnchant = 8217, items = { [16] = STAFF } }
+  check(#WL.prepullFx({ gearBuilder = WL.wornGearBuilder(w2) }) == 1 and #WL.prepullFx({ gearBuilder = WL.wornGearBuilder(WL.wornSwap(w2, 16, nil)) }) == 0, 'taken off')
+  check(WL.wornGearBuilder(WL.wornSwap(worn, 16, nil)) == nil and WL.wornGearBuilder(WL.wornSwap(worn, 16, 18873)) == nil, 'another weapon')
+end
 -- a character without any talents can still be simulated with every template
 for bi = 1, #WL.BUILDS do
   local cb, notes = WL.characterBuild({ talents = {}, pet = nil, sacrifice = 'imp', oil = 'none' }, WL.BUILDS[bi])

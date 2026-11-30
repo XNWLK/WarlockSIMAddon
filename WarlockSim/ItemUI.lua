@@ -313,6 +313,9 @@ function WL.simItem(link, worn)
     if WL.char and a.slot then
       local after = WL.wornSwap(w, a.slot, (not a.worth) and itemID(item.link) or nil)
       if item.equipLoc == 'INVTYPE_2HWEAPON' and not a.worth then after = WL.wornSwap(after, 17, nil) end   -- the off hand comes off too
+      -- its buff from before the pull is in your numbers already (somebody else's was on you): it counts once
+      local twice = WL.prepullTwice(WL.char, after)
+      if twice then a.gear = WL.gearWithSwap(a.gear, {}, { twice }, cfg) end
       a.set = w and type(w.items) == 'table' and WL.setChange(w.items, after.items) or nil
       if a.set then                                            -- it completes or breaks a set bonus: the item alone (the sets as
         local alone = copy(after)                              -- they were), then with the set bonus's change as well
@@ -423,11 +426,16 @@ local function resultText(res)
     if #first > 60 then first = first:sub(1, 57) .. '...' end
     lines[#lines + 1] = '|cffffb060Not counted on ' .. name .. ': ' .. first .. (#unknown > 1 and (' (and ' .. (#unknown - 1) .. ' more)') or '') .. '|r'
   end
+  -- a use before the pull that lasts the whole fight (Headmaster's Charge) is no item stat: said here that it counts
+  local function counted(name, fx)
+    if fx and fx.prepull then lines[#lines + 1] = '|cffaaaaaaCounted on ' .. name .. ': ' .. WL.prepullText(fx) .. '|r' end
+  end
+  counted(res.item.name, res.item.fx)
   notCounted(res.item.name, res.item.unknown)
   local seen = {}
   for i = 1, #res.alts do
     for _, old in pairs(res.alts[i].items or {}) do
-      if not seen[old.link] then seen[old.link] = true; notCounted(old.name, old.unknown) end
+      if not seen[old.link] then seen[old.link] = true; counted(old.name, old.fx); notCounted(old.name, old.unknown) end
     end
   end
   local fewest = res.n

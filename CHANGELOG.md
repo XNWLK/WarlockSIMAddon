@@ -3,6 +3,22 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.2
+
+- From the website (its v234): smarter cooldown timing. With *When Bane of Doom explodes*, a cooldown that would lose more
+  than a quarter of a use by waiting is now used earlier, right before the first filler cast. The helper bar does the same,
+  by the time the boss has left.
+- Eureka! (Gnome) goes right before a filler, no longer at the Bane of Doom explosion.
+- Wrack DS: new talents (34/11/6) and rotation. Bane of Agony and Siphon Life are recast a little early when you are free,
+  and a Nightfall proc is used at once when you are free. 959.0 DPS at the website's default settings (944.9 before).
+- Max mana: Fel Vitality and the Gnome's Expansive Mind now multiply. Crit: a race's Intellect counts for every race.
+- Headmaster's Charge: its +20 Intellect is used before the pull and counts. If the buff is on you when your character is
+  read and you wear the staff, it counts once.
+- Trinkets: Serenity Field has a 6 minute cooldown, Darkmoon Card: Blue Dragon procs at 3%, Scented Runewood Brooch at 20%
+  (a placeholder). Dreadmist's 3-piece bonus is 18.
+- A build's own rule whose talent you do not have is only a mistake if the rule is in its priority list or a group.
+- The helper bar no longer jumps between spells when you press a little late after a DoT with Wrack DS.
+
 ## v0.19.1
 
 - The **Sim** button beside loot rolls now also works with the loot rolls of EllesmereUI and ElvUI. Thanks to n0n0man on

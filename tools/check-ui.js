@@ -125,7 +125,7 @@ step('click a ranking row and go back', `local row; for _, f in ipairs(MOCK.fram
   WLX.showResult(WLX.lastRank)`);
 const settingsCode = 'WFS1:' + Buffer.from(JSON.stringify(JSON.parse(JSON.stringify(WL.settingsSnapshot(Object.assign(JSON.parse(JSON.stringify(WL.DEFAULT_CONFIG)), {})))))).toString('base64');
 const b2 = JSON.parse(JSON.stringify(WL.BUILDS[WL.BUILDS.length - 1]));   // the last ready build
-const buildCode = 'WFB1:' + Buffer.from(JSON.stringify({ v: 1, short: 'My web build', talents: b2.talents, pet: b2.pet, sacrifice: b2.sacrifice || null, oil: b2.oil, rotation: b2.rotation, p: b2.params, aw: b2.actWhen })).toString('base64');
+const buildCode = 'WFB1:' + Buffer.from(JSON.stringify({ v: 1, short: 'My web build', talents: b2.talents, pet: b2.pet, sacrifice: b2.sacrifice || null, oil: b2.oil, rotation: b2.rotation, p: b2.params, aw: b2.actWhen, rules: b2.rules })).toString('base64');
 step('codes: load settings, load a build, make both codes', `local box; for _, f in ipairs(MOCK.frames) do if f.__kind == "EditBox" and not f.template then box = f end end; assert(box, "no code box")
   box:SetText(${JSON.stringify(settingsCode)}); MOCK.click("Load the code")
   box:SetText(${JSON.stringify(buildCode)}); MOCK.click("Load the code"); assert(#WLX.imported == 1 and WLX.db.options.template == "import1", "build not imported")
@@ -586,6 +586,68 @@ step('a worn trinket and main-hand enchant with an effect count in the fight, an
   ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}; MOCK.equipped[13] = nil; MOCK.items[1005].ench = nil; WLX.doReadCharacter(); ${pump}
   assert(WLX.characterConfig().gearBuilder == nil, 'gone again')
   return 'a second Talisman of Ephemeral Power in the empty trinket slot: +' .. dps .. ' DPS; as you are ' .. plainBase .. ', without Revelation ' .. noEnch`);
+step("Headmaster's Charge: its buff on you while you are read counts once, kept over a reload; an item sim with it in and out", `local keep16, keep17, keepA = MOCK.equipped[16], MOCK.equipped[17], WLX.copy(MOCK.auras)
+  MOCK.items[13937] = { name = "Headmaster's Charge", loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, api = { ITEM_MOD_INTELLECT_SHORT = 20 }, lines = { "Headmaster's Charge", 'Use: Gives 20 additional intellect to party members within 30 yards. (10 Min Cooldown)' } }
+  MOCK.items[1011] = { name = 'Bare Staff', loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, api = { ITEM_MOD_INTELLECT_SHORT = 20 }, lines = { 'Bare Staff' } }
+  local function aura(x) MOCK.auras = WLX.copy(keepA); if x then table.insert(MOCK.auras, x) end; WLX.doReadCharacter(); return WLX.char.gear.int end
+  local ON, BYNAME = { name = "Headmaster's Charge", spellId = 18264 }, { name = 'Spell 18264', spellId = 1300099 }
+  -- every run's Intellect, as played: the last two of an item sim are you as you are (unless it was kept) and with the item
+  local simulate, ints = WLX.simulate, {}; WLX.simulate = function(b, race, c, ...) ints[#ints + 1] = WLX.computeStats(b, race, c).int; return simulate(b, race, c, ...) end
+  local use = 20 * (WLX.cfg.buffs.blessingOfKings.on and 1.1 or 1)
+  local function change() local me = WLX.computeStats(WLX.characterBuildNow(), 'orc', WLX.characterConfig()).int; return math.floor((ints[#ints] - me) * 100 / use + 0.5) end
+  MOCK.equipped[16], MOCK.equipped[17] = 1011, nil
+  local other = aura(); assert(WLX.char.state.prepull == nil, 'nothing on you')
+  assert(aura(ON) == other and WLX.char.state.prepull == true and WLX.characterConfig().gearBuilder == nil, "somebody else's stays in the numbers")
+  local listed = false; for _, x in ipairs(WLX.char.otherAuras) do if x == ON.name then listed = true end end; assert(listed, 'and is named among what is on you')
+  -- the staff put on in an item sim: nothing more from its use, as it is in the numbers; the same stats, so about the same
+  ItemRefTooltip.shown = true; MOCK.refItem = 13937; ${frames}; MOCK.click('Sim this item'); ${pump}; ${frames}
+  local t = WarlockSimItemPanel.text.text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
+  local d = change(); assert(d == 0, 'its use counts twice: ' .. d .. ' ' .. t)
+  assert(not t:find('Not counted', 1, true) and t:find("Counted on Headmaster's Charge: +20 Intellect, used before the pull", 1, true), 'its words: ' .. t)
+  aura(); ${frames}; MOCK.click('Sim this item'); ${pump}; ${frames}
+  t = WarlockSimItemPanel.text.text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
+  local up = change(); assert(up == 100, 'without the buff its use counts: ' .. t)
+  -- worn
+  MOCK.equipped[16] = 13937
+  local off = aura(); assert(off == other and WLX.char.state.prepull == nil and #WLX.prepullFx(WLX.characterConfig()) == 1, 'worn, the buff not on you')
+  local on = aura(ON); assert(math.abs(off - on - 20) < 0.01 and WLX.char.state.prepull == true, 'worn, the buff on you: taken off the numbers ' .. off .. ' ' .. on)
+  assert(aura(BYNAME) == on, 'by its name')
+  for _, x in ipairs(WLX.char.otherAuras) do assert(x ~= BYNAME.name, 'it is no unknown buff then') end
+  local cfg = WLX.characterConfig(); for k, x in pairs(cfg.buffs) do x.on = WLX.char.buffsOnYou[k] and true or false end; for _, x in pairs(cfg.consumables) do x.on = false end
+  assert(math.abs(WLX.computeStats(WLX.characterBuildNow(), 'orc', cfg).int - 420) < 0.01, 'the sim plays the Intellect of the sheet')
+  WLX.refresh(); local said = false
+  for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.height == 14 and f.scripts.OnEnter and not f.scripts.OnClick then f.scripts.OnEnter(f); if GameTooltip.text:find("Headmaster's Charge: +20 Intellect, used before the pull, up the whole fight. It was on you while you were read", 1, true) then said = true end end end
+  assert(said, 'not told on My DPS (hover)')
+  -- over a reload: the same; without the mark or with rubbish for it: as before it existed
+  WLX.char = nil; MOCK.fire('PLAYER_LOGIN'); local c = WLX.char; local store = WLX.charStore(true)
+  assert(c and c.restored and c.gear.int == on, 'kept over a reload: ' .. tostring(c and c.gear.int))
+  for _, p in ipairs({ 'none', 'yes', 7 }) do
+    local st = store.char.state; st.prepull = p ~= 'none' and p or nil
+    WLX.char = nil; MOCK.fire('PLAYER_LOGIN'); assert(WLX.char and math.abs(WLX.char.gear.int - off) < 0.01, 'saved with ' .. p .. ': ' .. tostring(WLX.char and WLX.char.gear.int))
+  end
+  for _, w in ipairs({ 5, 'x', { mainHand = {} } }) do store.char.worn = w; WLX.char = nil; local ok, e = pcall(MOCK.fire, 'PLAYER_LOGIN'); assert(ok, 'rubbish worn: ' .. tostring(e)) end
+  -- its worth: the staff against an empty hand, and another staff against it
+  WLX.doReadCharacter(); aura(ON); MOCK.refItem = 13937; ${frames}; MOCK.click('Sim this item'); ${pump}; ${frames}
+  t = WarlockSimItemPanel.text.text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''); local worth = change()
+  MOCK.refItem = 1011; ${frames}; MOCK.click('Sim this item'); ${pump}; ${frames}
+  t = WarlockSimItemPanel.text.text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''); local down = change()
+  assert(worth == -200 and down == -100, 'worth ' .. tostring(worth) .. ', the other staff ' .. tostring(down) .. ': ' .. t)
+  assert(not t:find('Not counted', 1, true) and t:find("Counted on Headmaster's Charge", 1, true), 'on what comes off: ' .. t)
+  WLX.simulate = simulate; ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}; MOCK.equipped[16], MOCK.equipped[17], MOCK.auras = keep16, keep17, keepA; WLX.doReadCharacter(); ${pump}
+  return 'in % of its use: swapped in ' .. up .. ', another in its place ' .. down .. ', off altogether ' .. worth .. '; gear Intellect ' .. off .. ' / ' .. on`);
+step('"Pop cooldowns" as the website says it, the label fits', `WLX.selectPage('raid'); WLX.refresh()
+  local l = MOCK.find('FontString', 'When Bane of Doom explodes'); assert(l and l.parent and l.parent.width == 190, 'the choice')
+  assert(6 + #l.text * 6 + 14 <= l.parent.width, 'wider than its box')
+  l.parent.scripts.OnEnter(l.parent); local t = GameTooltip.text; l.parent.scripts.OnLeave(l.parent)
+  assert(t:find('when the first Bane of Doom explodes (earlier if waiting would cost a use)', 1, true) and t:find('Eureka!', 1, true) and t:find('Wrack', 1, true), t)
+  WLX.selectPage('dps'); return (t:gsub('%c', ' '))`);
+step('Wrack DS as the rotation: its rules are played, coded and taken over from the ranking like any other build', `local o, keepT, keepP, keepS, tpl = WLX.db.options, WLX.char.talents, WLX.char.pet, WLX.char.sacrifice, WLX.db.options.template
+  local w = WLX.BUILD_BY_KEY.wrack_ds; WLX.char.talents, WLX.char.pet, WLX.char.sacrifice, o.template = WLX.copy(w.talents), nil, 'imp', nil
+  local b, notes, from = WLX.characterBuildNow(); assert(from == w and #b.rules == 2 and #WLX.validateBuild(b, true) == 0, 'not Wrack DS: ' .. tostring(from and from.key))
+  local back = WLX.decodeBuild(WLX.encodeBuild(b)); assert(#back.rules == 2 and table.concat(back.rotation, ',') == table.concat(w.rotation, ','), 'its code')
+  WLX.char.talents.siphonLife = nil; b, notes = WLX.characterBuildNow(); assert(#b.rules == 1 and #WLX.validateBuild(b, true) == 0 and table.concat(notes, ' '):find('Siphon Life if missing', 1, true) and not table.concat(notes, ' '):find('loaded build', 1, true), table.concat(notes, ' '))
+  WLX.char.talents = keepT; o.template = 'wrack_ds'; b = WLX.characterBuildNow(); assert(#WLX.validateBuild(b, true) == 0, 'with other talents')
+  WLX.char.pet, WLX.char.sacrifice, o.template = keepP, keepS, tpl; return table.concat(notes, ' ')`);
 step('an item that completes a set bonus: the item, the set bonus and the total', `local keep = { MOCK.equipped[1], MOCK.equipped[5], MOCK.equipped[7] }
   MOCK.items[16686] = { name = 'Magister\\'s Crown', loc = 'INVTYPE_HEAD', class = 4, sub = 1, api = { ITEM_MOD_INTELLECT_SHORT = 10 }, lines = { 'Magister\\'s Crown' } }
   MOCK.items[16688] = { name = 'Magister\\'s Robes', loc = 'INVTYPE_ROBE', class = 4, sub = 1, api = { ITEM_MOD_INTELLECT_SHORT = 10 }, lines = { 'Magister\\'s Robes' } }

@@ -45,11 +45,14 @@ for (const build of builds) {
 // (decide, extras, effects) from the very start of a fight, with full mana and the boss on its Fight-tab length, until
 // the racial shows among the extras. A build that never casts Bane of Doom: Blood Fury not with the opening DoTs and
 // curse, only with the first filler (Wrack); Berserking from the first spell. A Doom build: as before, when Doom explodes.
-function racialPlan(build, race, spellId) {
+function racialPlan(build, race, spellId, opt) {
+  opt = opt || {};
   reset({ build, race });
+  // opt: policy; duration (Raid setup's fight length); ttk (what the helper worked out from the boss's health, from t = 0 on)
   return JSON.parse(lua(`local H = WLX.helper
     local C, err = H.context(); assert(C, err)
-    local d = C.cfg.fight.duration
+    C.cfg.fight.duration = ${opt.duration || 'C.cfg.fight.duration'}; C.cfg.options.activesPolicy = ${opt.policy ? "'" + opt.policy + "'" : 'C.cfg.options.activesPolicy'}
+    local d = ${opt.ttk || 'C.cfg.fight.duration'}
     local P = { t = 0, now = 0, rNow = d, hpNow = 100, slope = -100 / d, mana = C.stats.maxMana, tapMana = 0, manaStart = C.stats.maxMana,
                 dots = {}, cds = {}, buffs = {}, brandCharges = 0, shards = math.huge, lastSpend = -math.huge }
     if C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on then P.buffs.coe = math.huge end
@@ -72,7 +75,7 @@ function racialPlan(build, race, spellId) {
     return WLX.jsonEncode({ policy = tostring(C.cfg.options.activesPolicy), castsDoom = C.castsDoom == true, steps = WLX.jsonArray(steps) })`));
 }
 {
-  const BLOOD_FURY = 20572, BERSERKING = 20554;
+  const BLOOD_FURY = 20572, BERSERKING = 20554, EUREKA = +lua("for _, r in ipairs(WLX.RACES.gnome.racials) do if r.effect == 'cooldown' then return tostring(r.id) end end");
   const seq = p => p.steps.map(x => x.key + (x.racial ? '+racial' : '')).join(' ');
   const before = bad;
   // 1. Wrack DS, Orc: Blood Fury waits for the first Wrack.
@@ -89,14 +92,98 @@ function racialPlan(build, race, spellId) {
   // 2. Wrack DS, Troll: Berserking from the first spell.
   const b = racialPlan('wrack_ds', 'troll', BERSERKING);
   if (!b.steps.length || !b.steps[0].racial || b.steps[0].fill) fail(`racial timing: wrack_ds (Troll) does not show Berserking with the first spell: ${seq(b)}`);
-  // 3. A Doom build, Orc: the old rule - not with the opening Bane of Doom, then when Doom explodes.
-  const m = racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY);
+  // 3. A Doom build, Orc: not with the opening Bane of Doom, then when Doom explodes, as waiting costs no use in a 120 s fight
+  //    (Blood Fury: 15 s, every 2 min). In a 180 s fight it costs one: with the first filler, the opening spells up.
+  //    The expected end is the boss's time to kill where it is known, whatever the fight length of Raid setup says.
+  const early = (name, p) => {
+    const i = p.steps.findIndex(x => x.racial), f = p.steps.findIndex(x => x.fill);
+    if (i < 1 || i !== f) fail('racial timing: ' + name + ': not with the first filler: ' + seq(p));
+  };
+  early('a 180 s fight', racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY));
+  early('150 s left by the boss, 120 s in Raid setup', racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY, { duration: 120, ttk: 150 }));
+  const live = racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY, { duration: 180, ttk: 115 }), liveLast = live.steps[live.steps.length - 1] || {};
+  if (!liveLast.racial || liveLast.t < 50) fail('racial timing: 115 s left by the boss, 180 s in Raid setup: ' + seq(live));
+  early('a timeline without a place for it', racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY, { policy: 'custom' }));
+  const pull = racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY, { policy: 'pull' });
+  if (!pull.steps[0].racial) fail('racial timing: at the pull: ' + seq(pull));
+  // Eureka! (Gnome): before the first filler, not at the Doom explosion, whatever the length; at the pull: the first long cast
+  for (const duration of [90, 120, 180, 240]) for (const b2 of ['demo_pact_succ_sb', 'destro_incin_succ', 'wrack_ds']) for (const policy of ['doom', 'custom'])
+    early('Eureka!, ' + b2 + ' ' + duration + ' s ' + policy, racialPlan(b2, 'gnome', EUREKA, { duration, policy }));
+  const m = racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY, { duration: 120 });
   const last = m.steps[m.steps.length - 1] || {};
   const doomEnd = m.steps.map(x => x.doomEnd).find(x => x != null);
   if (!m.castsDoom || !m.steps.length || m.steps[0].key !== 'baneOfDoom') fail(`racial timing: demo_pact_succ_sb should open with Bane of Doom: ${seq(m)}`);
   else if (m.steps[0].racial) fail('racial timing: demo_pact_succ_sb (Orc) shows Blood Fury with the opening Bane of Doom');
   else if (!last.racial || doomEnd == null || last.t < doomEnd - 4 || last.t > doomEnd + 4) fail(`racial timing: demo_pact_succ_sb (Orc) Blood Fury at ${last.t != null ? last.t.toFixed(1) : '-'} s (racial ${!!last.racial}), Bane of Doom explodes at ${doomEnd != null ? doomEnd.toFixed(1) : '-'} s`);
   if (bad === before) console.log(`ok   racial timing: Wrack DS Blood Fury with Wrack at ${w.steps[wi].t.toFixed(1)} s after ${w.steps.slice(0, wi).map(x => x.key).join(', ')}; Berserking with ${b.steps[0].key} at 0 s; Shadow Demo Blood Fury at ${last.t.toFixed(1)} s (Doom explodes at ${doomEnd.toFixed(1)} s)`);
+}
+// Every cooldown by its own length and cooldown: the rule itself (seconds worked out by hand), then what is shown with the first
+// filler of a Doom build: a trinket and a potion each wait or not on their own.
+{
+  const before = bad;
+  reset({ build: 'demo_pact_succ_sb', race: 'orc' });
+  const r = JSON.parse(lua(`local H = WLX.helper
+    local C = assert(H.context()); C.cfg.options.activesPolicy = 'doom'
+    local errs, n = {}, 0
+    local function state(t, left, doom) return { t = t, now = t, rNow = left, hpNow = 90, slope = -0.1, mana = C.stats.maxMana, tapMana = 0, manaStart = C.stats.maxMana, dots = { baneOfDoom = doom }, cds = {}, buffs = {}, brandCharges = 0, shards = 3, lastSpend = t } end
+    local function rule(want, what, t, left, doom, fill, cd, dur)
+      local P = state(t, left, doom); local S = H.newS(C, P); H.sync(S, P); n = n + 1
+      local got = H.waitLoses(C, P, S, fill, cd, dur)
+      if got ~= want then errs[#errs + 1] = what end
+    end
+    rule(true, 'Blood Fury, end at 180: 30 s of it, 15 when waiting', 6, 174, 61, true, 120, 15)
+    rule(false, 'Blood Fury, end at 120', 6, 114, 61, true, 120, 15)
+    rule(false, 'Blood Fury, end at 240: twice either way', 6, 234, 61, true, 120, 15)
+    rule(true, 'the end 5 s after the second use', 6, 125, 61, true, 120, 15)
+    rule(false, 'the end 3 s after the second use', 6, 123, 61, true, 120, 15)
+    rule(false, 'not before a DoT', 6, 174, 61, false, 120, 15)
+    rule(true, 'a list without a filler', 6, 174, 61, nil, 120, 15)
+    rule(false, 'a 90 s trinket, end at 180', 6, 174, 61, true, 90, 20)
+    rule(true, 'a 90 s trinket, end at 200', 6, 194, 61, true, 90, 20)
+    rule(true, 'without a duration', 6, 174, 61, true, 60, nil)
+    rule(false, 'without a duration, once either way', 6, 174, 61, true, 600, nil)
+    rule(false, 'without a cooldown', 6, 174, 61, true, 0, 15)
+    rule(false, 'no time left', 190, 0, 200, true, 120, 15)
+    rule(true, 'no Doom up yet: 60 s from now', 6, 174, nil, true, 120, 15)
+    C.cfg.options.activesPolicy = 'pull'; rule(false, 'at the pull: not its business', 6, 174, 61, true, 120, 15)
+    C.cfg.options.activesPolicy = 'execute'; rule(false, 'in the execute phase: not its business', 6, 174, 61, true, 120, 15)
+    C.cfg.options.activesPolicy = 'doom'; C.castsDoom = false; rule(false, 'a build without Doom', 6, 174, 61, true, 120, 15); C.castsDoom = true
+    -- shown: each by its own cooldown (the racial 2 min, the trinkets 90 s and 5 min, the potion 3 min); Doom explodes at 61 s
+    C.cfg.options.trinketUse = {}
+    C.trinkets = { { slot = 'trinket1', id = 11, fx = { name = 'Short', use = { kind = 'sp', sp = 50, duration = 20, cd = 90 } } }, { slot = 'trinket2', id = 12, fx = { name = 'Long', use = { kind = 'sp', sp = 50, duration = 20, cd = 300 } } } }
+    C.items = { { key = 'p', id = 13, cdGroup = 'potion', cd = 180, sp = true, spDur = 20, name = 'Potion' } }
+    local fi; for i = 1, #C.rot do local a = C.acts[i]; if a and a.filler then fi = i end end
+    local function shown(left, idx)
+      local P = state(6, left, 61); local S = H.newS(C, P); H.sync(S, P)
+      local x, o = H.extras(C, P, S, 'shadowBolt', idx), {}
+      for i = 1, #x do o[#o + 1] = x[i].label end
+      if P.actOpen then errs[#errs + 1] = 'the cooldowns all opened' end
+      return table.concat(o, ',')
+    end
+    local function same(got, want, what) n = n + 1; if got ~= want then errs[#errs + 1] = what .. ': ' .. got .. ' instead of ' .. want end end
+    same(shown(174, fi), C.racial.name, 'the end at 180')
+    same(shown(194, fi), 'Potion,Short', 'the end at 200')
+    same(shown(114, fi), 'Short', 'the end at 120')
+    same(shown(84, fi), '', 'the end at 90')
+    same(shown(194, 1), '', 'before a spell that is no filler')
+    C.cfg.options.trinketUse = { trinket1 = 'never', trinket2 = 'ready' }
+    same(shown(174, fi), C.racial.name .. ',Long', 'a trinket of its own setting')
+    return WLX.jsonEncode({ n = n, errs = WLX.jsonArray(errs) })`));
+  if (r.errs.length) fail('waiting for Doom: ' + r.errs.join('; '));
+  // idle: the global cooldown is over and nothing runs - for "right after a cast" that is as free as at its end
+  reset({ build: 'wrack_ds', race: 'orc', set: { auto: false, length: 60, raidDps: 3500 } });
+  step({ dt: 0.2 }); step({ dt: 0.1, pull: true }); step({ dt: 1 });
+  const idle = JSON.parse(lua(`local H = WLX.helper
+    local F = assert(H.F, 'no fight'); local read = H.readAuras; H.readAuras = function() end; local now = GetTime(); local t = now - F.t0
+    local function say(since, channel)
+      F.cast, F.gcdUntil, F.lastSpend = nil, now - 0.5, t - since
+      F.channel = channel and { key = 'wrack', finish = now + 6 - since, idx = #H.ctx.rot } or nil
+      F.dots = { corruption = t + 10, baneOfAgony = t + 0.6, siphonLife = t + 10 }; F.buffs = { coe = t + 100 }
+      local v = H.plan(now); return tostring(v.keys[1]) .. (v.clip and ' cut' or '')
+    end
+    local o = { idle = say(3), wrack = say(3, true), done = say(5.8), just = say(1.6) }; H.readAuras = read; return WLX.jsonEncode(o)`));
+  if (idle.idle !== 'baneOfAgony' || idle.done !== 'baneOfAgony' || idle.just !== 'baneOfAgony' || / cut/.test(idle.wrack)) fail('free to recast early: ' + JSON.stringify(idle));
+  if (bad === before) console.log('ok   waiting for Bane of Doom, per cooldown: ' + r.n + ' cases; free to recast early when nothing runs');
 }
 // An imported build with rules, groups and variables of its own as the rotation: the helper plays them with your character.
 function ownRules(build, edit, test) {

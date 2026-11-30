@@ -4,12 +4,12 @@ if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads 
 WL.EXPECTED = { fights = {
   { build = "demo_pact_succ_sb", race = "human", i = 0, total = 134144.34803321096 },
   { build = "demo_pact_succ_sb", race = "orc", i = 1, total = 125569.72178698205 },
-  { build = "demo_pact_fire", race = "gnome", i = 0, total = 125658.2424241301 },
+  { build = "demo_pact_fire", race = "gnome", i = 0, total = 128176.06794219732 },
   { build = "demo_pact_fire", race = "undead", i = 1, total = 131364.82499908408 },
-  { build = "destro_incin_succ", race = "orc", i = 0, total = 121092.31630330272 },
+  { build = "destro_incin_succ", race = "orc", i = 0, total = 121148.00136130885 },
   { build = "destro_incin_succ", race = "troll", i = 1, total = 123526.94049074028 },
   { build = "destro_incin_ds", race = "undead", i = 0, total = 120114.21608274987 },
   { build = "destro_incin_ds", race = "human", i = 1, total = 119119.11681119988 },
-  { build = "wrack_ds", race = "troll", i = 0, total = 123638.73713511246 },
-  { build = "wrack_ds", race = "gnome", i = 1, total = 126082.07013892075 },
+  { build = "wrack_ds", race = "troll", i = 0, total = 123046.02036060042 },
+  { build = "wrack_ds", race = "gnome", i = 1, total = 124085.09701627295 },
 } }

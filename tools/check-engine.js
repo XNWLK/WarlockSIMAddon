@@ -26,7 +26,17 @@ const missing = host.eval('return table.concat(WLX.ACTIONS_MISSING, ",")');
 if (missing) { console.log('FAIL: priority actions of the sim that Engine.lua does not know: ' + missing); process.exit(1); }
 
 // ---- scenes: a name and a list of [path, value] changes to the default settings ----
+// opt: builds (keys; then every race, unless races), races, rotation / timeline / mod (change the build), noRow; has: what must
+// have happened in some fight of the scene, or the scene tests nothing - a count of the result (chanEnds ...), 'early:Name'
+// (a racial, trinket, potion or Power Infusion used more than 10 s before the Bane of Doom that did explode first exploded),
+// 'use:Name' (used at all), 'prepull' (a worn item's pre-pull buff), 'unlike' (opt.unlike changes the build: the sim's total
+// must differ from that build's in some fight); hasNot: must not have happened; stats: compare the stats and spell table too
+// (statsOnly: no fights); problems: how many problems WL.validateBuild must find, in both engines (true = some)
 const S = (name, patch, opt) => Object.assign({ name, patch: patch || [] }, opt || {});
+const RACES_ALL = WL.RACE_KEYS.concat(['none']);
+// Wrack DS without Siphon Life and Wrack (Shadow Bolt the filler), as a copy from the website's editor would be: the rule stays in b.rules
+const noSiphon = b => { delete b.talents.siphonLife; delete b.talents.wrack; b.talents.improvedCorruption = 5; b.talents.felConcentration = 1;
+  b.rotation = b.rotation.filter(k => k !== 'rule:1' && k !== 'siphonLife').map(k => k === 'wrack' ? 'shadowBolt' : k); };
 const scenes = [
   S('defaults'),
   S('no buffs', [['buffs.*.on', false], ['debuffs.*.on', false]]),
@@ -299,11 +309,60 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     mod: b => { b.params = Object.assign({}, b.params, { wrack: { tick: 5 } }); }, has: ['chanRecasts'] }),
   S('channel reaction: a Wrack and a Drain Life in a timeline', [['fight.latencyMs', 40]], { builds: ['wrack_ds', 'wrack_succubus'], has: ['chanEnds', 'clipped'],
     timeline: [{ t: 0, k: 'corruption' }, { t: 2, k: 'wrack' }, { t: 12, k: 'drainLife' }, { t: 14.2, k: 'baneOfAgony' }, { t: 40, k: 'wrack' }, { t: 60, k: 'lifeTap' }] }),
+  // sim v234: under 'doom' (and unplaced rows of a custom timeline) a cooldown that would lose more than a quarter of a use by
+  // waiting for the Doom explosion goes right before the first filler; Eureka! always before a filler
+  S('cooldowns before Doom: 45 s', [['fight.duration', 45], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 22678 }, trinket2: { id: 19950 } } }]], { has: ['use:Blood Fury', 'use:Eureka!', 'use:Power Infusion'], builds: ['destro_incin_succ'], races: ['orc', 'gnome'] }),
+  S('cooldowns before Doom: 60 s', [['fight.duration', 60], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 21891 } } }]], { builds: ['sm_ruin_classic'], races: ['troll', 'human'] }),
+  S('cooldowns before Doom: 80 s', [['fight.duration', 80], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 22678 }, trinket2: { id: 23046 } } }]], { has: ['early:Talisman of Ascendance', 'early:The Restrained Essence of Sapphiron', 'early:Major Spellblasting Potion'], builds: ['destro_incin_succ', 'demo_pact_succ_sb'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: 100 s', [['fight.duration', 100], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 249469 } } }]], { has: ['use:Blood Fury', 'use:Power Infusion'], hasNot: ['early:Talisman of Ephemeral Power', 'early:Blood Fury', 'early:Major Spellblasting Potion', 'early:Power Infusion'], builds: ['destro_incin_succ', 'sm_ruin_classic'], races: ['orc', 'gnome'] }),
+  S('cooldowns before Doom: 130 s, a trinket that hits', [['fight.duration', 130], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 13171 }, trinket2: { id: 23046 } } }]], { has: ["early:Smokey's Lighter"], builds: ['destro_incin_imp'], races: ['troll', 'undead'] }),
+  S('cooldowns before Doom: 150 s', [['fight.duration', 150], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 21473 }, trinket2: { id: 19950 } } }]], { has: ['early:Blood Fury', 'early:Major Spellblasting Potion', 'early:Zandalarian Hero Charm'], builds: ['sm_ruin_classic', 'demo_pact_fire'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: 192 s, not the length of the single fight', [['fight.duration', 192], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 21891 }, trinket2: { id: 21473 } } }]], { has: ['early:Shard of the Fallen Star'], builds: ['destro_incin_succ', 'sm_ruin_classic'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: 200 s, every race', [['fight.duration', 200], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 272438 }, trinket2: { id: 19957 } } }]], { has: ["early:Hazza'rah's Charm of Destruction", 'early:Major Spellblasting Potion', 'early:Power Infusion', 'early:Berserking'], builds: ['destro_incin_succ'] }),
+  S('cooldowns before Doom: 240 s, two Priests', [['fight.duration', 240], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['buffs.powerInfusion.count', 2], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 272439 } } }]], { has: ['early:Talisman of Ephemeral Power', 'early:Power Infusion', 'early:Berserking'], builds: ['destro_incin_succ'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: Book of the Dead, 100 s', [['fight.duration', 100], ['consumables.elementalPurging.on', true], ['fight.bossType', 'elemental'],
+    ['gearBuilder', { on: true, slots: { offHand: { id: 13353 }, trinket1: { id: 274615 } } }]], { has: ['early:Book of the Dead'], builds: ['destro_incin_succ'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: Elemental Purging, 160 s', [['fight.duration', 160], ['consumables.elementalPurging.on', true], ['fight.bossType', 'elemental'],
+    ['gearBuilder', { on: true, slots: { offHand: { id: 13353 }, trinket1: { id: 274615 } } }]], { has: ['early:Potion of Elemental Purging', 'early:Blood Fury'], builds: ['destro_incin_succ'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: 2 targets multi-DoT', [['fight.duration', 215], ['fight.targets', 2], ['fight.multiDot', true], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]], { has: ['early:Talisman of Ephemeral Power', 'early:Power Infusion', 'early:Berserking'], builds: ['destro_incin_succ', 'sm_ruin_classic'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: movement, latency', [['fight.duration', 200], ['fight.moveEvery', 12], ['fight.moveDuration', 4], ['fight.latencyMs', 80], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]], { has: ['early:Talisman of Ephemeral Power', 'early:Major Spellblasting Potion', 'early:Power Infusion', 'early:Berserking'], builds: ['destro_incin_succ'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: a priority without a filler', [['fight.duration', 200], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]], { has: ['early:Talisman of Ephemeral Power', 'early:Major Spellblasting Potion', 'early:Power Infusion'], builds: ['sm_ruin_classic'], races: ['orc', 'gnome'], rotation: r => r.slice(0, -1) }),
+  S('cooldowns before Doom: a filler with a condition', [['fight.duration', 200], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]], { has: ['early:Talisman of Ephemeral Power', 'early:Major Spellblasting Potion', 'early:Power Infusion'], builds: ['sm_ruin_classic'], races: ['orc', 'gnome'],
+    mod: b => { b.actWhen = { shadowBolt: { t: 'fight', what: 'elapsed', op: '>', v: 12 } }; b.rotation = b.rotation.concat(['drainLife']); } }),
+  S('cooldowns before Doom: no Bane of Doom', [['fight.duration', 200], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]], { has: ['use:Blood Fury', 'use:Power Infusion'], builds: ['destro_incin_succ'], races: ['orc', 'troll'], rotation: r => r.map(k => k === 'bane' ? 'baneOfAgony' : k) }),
+  S('cooldowns before Doom: the pull', [['fight.duration', 200], ['options.activesPolicy', 'pull'], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]], { has: ['early:Talisman of Ephemeral Power', 'early:Blood Fury', 'early:Major Spellblasting Potion', 'early:Power Infusion', 'early:The Restrained Essence of Sapphiron'], builds: ['destro_incin_succ'], races: ['orc', 'gnome'] }),
+  S('cooldowns before Doom: the execute phase', [['fight.duration', 200], ['options.activesPolicy', 'execute'], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]], { has: ['use:Blood Fury', 'use:Power Infusion'], hasNot: ['early:Talisman of Ephemeral Power', 'early:Blood Fury', 'early:Major Spellblasting Potion', 'early:Power Infusion'], builds: ['destro_incin_succ'], races: ['orc', 'gnome'] }),
+  S('cooldowns before Doom: custom, some placed', [['fight.duration', 200], ['options.activesPolicy', 'custom'], ['options.activesTimeline', { racial: [10], trinket1: [5, 'doom'] }], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]],
+    { has: ['early:Talisman of Ephemeral Power', 'early:Blood Fury', 'early:Berserking', 'early:Major Spellblasting Potion', 'early:Power Infusion'], builds: ['destro_incin_succ', 'sm_ruin_classic'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: custom, the others placed', [['fight.duration', 200], ['options.activesPolicy', 'custom'], ['options.activesTimeline', { pi: [75], majorSpellblasting: ['doom'], trinket2: [80] }], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]],
+    { has: ['early:Talisman of Ephemeral Power', 'early:Berserking'], builds: ['destro_incin_succ'], races: ['orc', 'troll'] }),
+  S('cooldowns before Doom: a fight timeline', [['fight.duration', 200], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 23046 } } }]], { has: ['early:Talisman of Ephemeral Power', 'early:Major Spellblasting Potion', 'early:Power Infusion'], builds: ['demo_pact_fire', 'sm_ruin_classic', 'destro_incin_succ'], races: ['orc', 'gnome'],
+    timeline: [{ t: 0, k: 'baneOfDoom' }, { t: 1.5, k: 'corruption' }, { t: 3, k: 'immolate' }, { t: 5, k: 'incinerate' }, { t: 5, k: 'shadowBolt' }, { t: 7, k: 'searingPain' }, { t: 9, k: 'incinerate' }, { t: 12, k: 'shadowBolt' }] }),
+  S('Eureka! before a filler: Doom rule', [['fight.duration', 200]], { has: ['early:Eureka!'], builds: ['destro_incin_succ', 'demo_pact_fire', 'sm_ruin_classic', 'wrack_ds'], races: ['gnome'] }),
+  S('Eureka! before a filler: short fight, no filler', [['fight.duration', 70]], { builds: ['sm_ruin_classic'], races: ['gnome'], rotation: r => r.slice(0, -1) }),
+  S('Eureka! before a filler: custom, unplaced', [['options.activesPolicy', 'custom'], ['options.activesTimeline', { pi: [10] }], ['buffs.powerInfusion.on', true]], { has: ['early:Eureka!'], builds: ['destro_incin_succ', 'demo_pact_fire'], races: ['gnome'] }),
+  S('Eureka! before a filler: custom, placed at 20 s and Doom', [['options.activesPolicy', 'custom'], ['options.activesRacialSplit', true], ['options.activesTimeline', { racial_gnome: [20, 'doom'] }]], { has: ['early:Eureka!'], builds: ['destro_incin_succ'], races: ['gnome'] }),
+  // sim v234: Headmaster's Charge (used before the pull, +20 Intellect, stacks with everything), the race's Intellect in the crit
+  S("Headmaster's Charge: no buffs", [['buffs.*.on', false], ['gearBuilder', { on: true, slots: { mainHand: { id: 13937 } } }]], { builds: ['destro_incin_succ'], races: RACES_ALL, statsOnly: true, stats: true, has: ['prepull'] }),
+  S("Headmaster's Charge: Kings, Arcane Intellect, Elixir of the Owl", [['buffs.blessingOfKings.on', true], ['buffs.arcaneIntellect.on', true], ['consumables.elixirOwl.on', true],
+    ['gearBuilder', { on: true, slots: { mainHand: { id: 13937 }, trinket1: { id: 18820 } } }]], { builds: ['sm_ruin_classic'], races: ['gnome', 'troll'], stats: true, has: ['prepull'] }),
+  S("Headmaster's Charge: Elixir of the Owl alone, a custom item, Book of the Dead does not play", [['buffs.*.on', false], ['consumables.elixirOwl.on', true],
+    ['gearBuilder', { on: true, slots: { mainHand: { custom: { id: 13937, name: "Headmaster's Charge", slot: 'twoHand', stats: {} } }, offHand: { id: 13353 } } }]],
+    { builds: ['wrack_ds'], races: ['gnome', 'orc'], stats: true, has: ['prepull'], noRow: 'trinket:13353' }),
+  S("Headmaster's Charge: the worn items off", [['gearBuilder', { on: false, slots: { mainHand: { id: 13937 } } }]], { builds: ['wrack_ds'], races: ['orc'], stats: true, hasNot: ['prepull'] }),
+  S("race crit: crit includes all, Headmaster's Charge", [['gear.critIncludesAll', true], ['gearBuilder', { on: true, slots: { mainHand: { id: 13937 } } }]], { builds: ['wrack_ds'], races: RACES_ALL, statsOnly: true, stats: true, has: ['prepull'] }),
+  S('race crit: every race, low crit, oil, Kings', [['gear.critPct', 1], ['consumables.brilliantWizardOil.on', true], ['buffs.blessingOfKings.on', true]], { builds: ['destro_incin_imp', 'wrack_ds', 'demo_pact_fire'], races: RACES_ALL, statsOnly: true, stats: true }),
+  // sim v234: Wrack DS casts Bane of Agony / Siphon Life again a little early when it is free (its own rules)
+  S('wrack DS: its early recasts', [], { builds: ['wrack_ds'], races: ['troll', 'undead'], has: ['unlike'], unlike: b => { b.rotation = b.rotation.filter(k => !/^rule:/.test(k)); return b; }, problems: 0 }),
+  S('wrack DS: without Siphon Life, its rule not in the priority', [], { builds: ['wrack_ds'], races: ['orc', 'gnome'], problems: 0, mod: b => {
+    noSiphon(b); } }),
+  S('wrack DS: without Siphon Life, its rule in a group', [], { builds: ['wrack_ds'], races: ['orc'], problems: 1, mod: b => {
+    noSiphon(b); b.groups = { Spare: ['rule:1'] }; } }),
 ];
 
 const builds = WL.BUILDS.slice();
 (WL.RETIRED_BUILDS || []).forEach(b => builds.push(b));
-const RACES = WL.RACE_KEYS.concat(['none']);
+const RACES = RACES_ALL;
 
 function setPath(obj, p, v) {
   const parts = p.split('.');
@@ -313,6 +372,32 @@ function setPath(obj, p, v) {
   })(obj, 0);
 }
 function near(a, b) { return a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)); }
+
+// The racial, trinkets, Spellblasting potion and Power Infusion of one fight's log: used at all, and well before the first
+// Bane of Doom explosion (sim v234: a cooldown that would lose too much by waiting for it).
+const ACTIVE_NAMES = {};
+Object.keys(WL.DEFAULT_CONFIG.buffs).forEach(k => { const x = WL.DEFAULT_CONFIG.buffs[k]; if (x.spellDmgPct) ACTIVE_NAMES[x.name] = true; });
+Object.keys(WL.DEFAULT_CONFIG.consumables).forEach(k => { const x = WL.DEFAULT_CONFIG.consumables[k]; if (x.spPotion) ACTIVE_NAMES[x.name] = true; });
+function noteUses(seen, log) {
+  const boom = log.filter(e => e.type === 'tick' && e.spell === 'baneOfDoom')[0];
+  log.filter(e => e.type === 'racial' || e.type === 'trinket' || ((e.type === 'buff' || e.type === 'consumable') && ACTIVE_NAMES[e.spell])).forEach(e => {
+    seen['use:' + e.spell] = (seen['use:' + e.spell] || 0) + 1;
+    if (boom && e.t < boom.t - 10) seen['early:' + e.spell] = (seen['early:' + e.spell] || 0) + 1;
+  });
+}
+// How many values of a character's stats and spell table differ (sim / addon).
+const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
+function tableDiffs(who, stats, table, o) {
+  let n = 0;
+  const note = s => { n++; if (!firstBad) firstBad = s; };
+  STAT_KEYS.forEach(k => { if (!near(stats[k], o.stats[k])) note('stats ' + who + ' ' + k + ': sim ' + stats[k] + ' addon ' + o.stats[k]); });
+  Object.keys(table).forEach(k => ['cast', 'cd', 'range', 'cost', 'sp', 'critPct', 'critMult', 'directMult', 'periodicMult', 'ticks'].forEach(f => {
+    const a = table[k][f], bb = o.table[k] && o.table[k][f];
+    if (a !== undefined && !near(a, bb)) note('spell table ' + who + ' ' + k + '.' + f + ': sim ' + a + ' addon ' + bb);
+  }));
+  if (Object.keys(table).length !== Object.keys(o.table).length) note('spell table ' + who + ': different spells');
+  return n;
+}
 
 let fights = 0, bad = 0, firstBad = null, t0 = Date.now(), luaMs = 0, jsMs = 0;
 scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] === SHARD[0]).forEach(sc => {
@@ -327,14 +412,29 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
     if (sc.timeline) b.timeline = sc.timeline;
     if (sc.mod) sc.mod(b);
     host.run('CHK.setBuild(' + toLua(b) + ')');
-    const races = sc.builds ? RACES : [RACES[(bi + scenes.indexOf(sc)) % RACES.length], RACES[(bi + scenes.indexOf(sc) + 3) % RACES.length]];
+    const races = sc.races ? sc.races : sc.builds ? RACES : [RACES[(bi + scenes.indexOf(sc)) % RACES.length], RACES[(bi + scenes.indexOf(sc) + 3) % RACES.length]];
+    if (sc.problems !== undefined) {
+      const pj = WL.validateBuild(b).length, pl = Number(host.eval('return CHK.problems()'));
+      if (pj !== pl || (sc.problems === true ? !pj : pj !== sc.problems)) { bad++; sceneBad++; if (!firstBad) firstBad = sc.name + ' / ' + b.key + ': problems of the build: sim ' + pj + ' addon ' + pl + ', expected ' + sc.problems; }
+    }
+    const npp = WL.prepullFx(cfg).length;
+    if (npp !== Number(host.eval('return CHK.prepull()'))) { bad++; sceneBad++; if (!firstBad) firstBad = sc.name + ': pre-pull buffs differ'; }
+    seen.prepull = (seen.prepull || 0) + npp;
+    const other = sc.unlike ? sc.unlike(JSON.parse(JSON.stringify(b))) : null;
     races.forEach(race => {
       const stats = WL.computeStats(b, race, cfg), table = WL.buildSpellTable(b, stats, cfg);
-      for (let i = 0; i < FIGHTS; i++) {
+      if (sc.stats) {
+        const d = tableDiffs(sc.name + ' ' + b.key + ' ' + race, stats, table, JSON.parse(host.eval('return CHK.table("' + race + '")')));
+        if (d) { bad += d; sceneBad += d; }
+      }
+      for (let i = 0; i < (sc.statsOnly ? 0 : FIGHTS); i++) {
         const fp = WL.fightParams(cfg, i);
         let t = Date.now();
         const r = WL.simulateOnce(b, race, cfg, { stats, table, seed: fp.seed, duration: fp.duration, log: false });
-        jsMs += Date.now() - t; t = Date.now();
+        jsMs += Date.now() - t;
+        if (other && WL.simulateOnce(other, race, cfg, { seed: fp.seed, duration: fp.duration, log: false }).total !== r.total) seen.unlike = (seen.unlike || 0) + 1;
+        if (process.env.CHECK_SEEN || (sc.has || []).concat(sc.hasNot || []).some(k => /^(early|use):/.test(k))) noteUses(seen, WL.simulateOnce(b, race, cfg, { stats, table, seed: fp.seed, duration: fp.duration, log: true }).log);
+        t = Date.now();
         const out = host.eval('return CHK.fight("' + race + '", ' + i + ')');
         luaMs += Date.now() - t;
         const o = JSON.parse(out);
@@ -358,6 +458,8 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
       }
     });
   });
+  if (process.env.CHECK_SEEN) console.log('     ' + JSON.stringify(seen));
+  (sc.hasNot || []).filter(k => seen[k] > 0).forEach(k => { bad++; sceneBad++; if (!firstBad) firstBad = sc.name + ': ' + k + ' happened, it must not'; });
   (sc.has || []).filter(k => !(seen[k] > 0)).forEach(k => { bad++; sceneBad++; if (!firstBad) firstBad = sc.name + ': no ' + k + ' in any fight, the scene tests nothing'; });
   console.log((sceneBad ? 'FAIL ' : 'ok   ') + sc.name + ': ' + sceneFights + ' fights' + (sceneBad ? ', ' + sceneBad + ' differ' : ''));
 });
@@ -373,12 +475,7 @@ builds.concat([reach]).forEach(b => {
   RACES.forEach(race => {
     const stats = WL.computeStats(b, race, WL.DEFAULT_CONFIG), table = WL.buildSpellTable(b, stats, WL.DEFAULT_CONFIG);
     const o = JSON.parse(host.eval('return CHK.table("' + race + '")'));
-    ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'].forEach(k => { if (!near(stats[k], o.stats[k])) { tableBad++; if (!firstBad) firstBad = 'stats ' + b.key + ' ' + race + ' ' + k + ': sim ' + stats[k] + ' addon ' + o.stats[k]; } });
-    Object.keys(table).forEach(k => ['cast', 'cd', 'range', 'cost', 'sp', 'critPct', 'critMult', 'directMult', 'periodicMult', 'ticks'].forEach(f => {
-      const a = table[k][f], bb = o.table[k] && o.table[k][f];
-      if (a !== undefined && !near(a, bb)) { tableBad++; if (!firstBad) firstBad = 'spell table ' + b.key + ' ' + race + ' ' + k + '.' + f + ': sim ' + a + ' addon ' + bb; }
-    }));
-    if (Object.keys(table).length !== Object.keys(o.table).length) { tableBad++; if (!firstBad) firstBad = 'spell table ' + b.key + ': different spells'; }
+    tableBad += tableDiffs(b.key + ' ' + race, stats, table, o);
   });
 });
 }
