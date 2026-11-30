@@ -650,8 +650,8 @@ local function updateAddonRollButton(row, linkFor, on, edges)
     b = rollButton(row, function(self)
       if not enabled() or not self:IsVisible() then return end
       -- The row may have ended or been reused since the last update.
-      local current, rollID = linkFor(row)
-      if rollID == self.rollID and current == self.link then return current end
+      local ok, current, rollID = pcall(linkFor, row)
+      if ok and rollID == self.rollID and current == self.link then return current end
     end)
     addonRollButtons[row] = b
   end
@@ -661,18 +661,24 @@ local function updateAddonRollButton(row, linkFor, on, edges)
     b:SetShown(link ~= nil)
   end
 end
+-- These rows belong to other addons: should one ever look different, only its button is gone, the item panel goes on.
+local function tryAddonRollButton(row, linkFor, on, edges)
+  if pcall(updateAddonRollButton, row, linkFor, on, edges) then return end
+  local b = addonRollButtons[row]
+  if b then b.link, b.rollID = nil, nil; b:Hide() end
+end
 local function updateAddonRollButtons(on)
   -- EllesmereUI QoL pools rows under an anchor. Its preview rows have no roll ID.
   local anchor = _G.EllesmereUILootRolls
   if anchor and anchor:IsVisible() then
     for _, row in ipairs({ anchor:GetChildren() }) do
-      updateAddonRollButton(row, ellesmereRollLink, on)
+      tryAddonRollButton(row, ellesmereRollLink, on)
     end
   end
   -- ElvUI creates its numbered bars in order up to the user's configured limit.
   local i, bar = 1, _G.ElvUI_LootRollFrame1
   while bar do
-    updateAddonRollButton(bar, elvRollLink, on, elvRollEdges)
+    tryAddonRollButton(bar, elvRollLink, on, elvRollEdges)
     i = i + 1
     bar = _G['ElvUI_LootRollFrame' .. i]
   end
@@ -694,7 +700,7 @@ local function updateRollButtons()
       elseif b:IsShown() then b.link = nil; b:Hide() end
     end
   end
-  updateAddonRollButtons(on)
+  pcall(updateAddonRollButtons, on)
 end
 
 local watcher, since = CreateFrame('Frame'), 0

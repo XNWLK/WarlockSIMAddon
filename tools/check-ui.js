@@ -295,6 +295,13 @@ step('ElvUI loot rolls: queued bars, compact rows and the item icon', `
   assert(WLX.jobRunning() and WarlockSimItemPanel.title.text == 'Ring of Tests', 'the queued roll starts the matching item sim')
   WLX.cancelJob(); WarlockSimItemPanel:Hide()
   bar.rollID, icon.rollID, icon.link = 22, 22, MOCK.link(1007); ${frames}; assert(not b:IsVisible(), 'bread has no Sim button')
+  bar.rollID, icon.rollID, icon.link = 23, 23, MOCK.link(1001); ${frames}; assert(b:IsVisible(), 'back')
+  bar.button = 5; ${frames}; assert(not b:IsVisible(), 'a row that looks different keeps its button')
+  b.link, b.rollID = MOCK.link(1001), 23; b:Show(); b.scripts.OnClick(b, 'LeftButton'); assert(not WLX.jobRunning(), 'a click on it sims')
+  local other = EllesmereUILootRolls; EllesmereUILootRolls = 5; GroupLootFrame1.rollID = 7; MOCK.rolls[7] = 1001; GroupLootFrame1:Show(); ${frames}
+  local blizz; for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.text == 'Sim' and f.anchor == GroupLootFrame1 and f:IsVisible() then blizz = f end end
+  assert(blizz, 'the standard popup lost its button'); GroupLootFrame1:Hide(); EllesmereUILootRolls = other; ${frames}; assert(not blizz:IsVisible(), 'gone with the popup')
+  bar.button = icon; ${frames}; assert(b:IsVisible(), 'back when the row is as before')
   parent:Hide(); UIParent.GetRight = nil`);
 step('the click can be chosen; the tip names it', `local bag = MOCK.bagLocation()
   assert(MOCK.findLike("FontString", "Shift %+ right%-click any item"), "the tip line names Shift + right-click")

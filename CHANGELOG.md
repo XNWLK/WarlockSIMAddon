@@ -3,6 +3,11 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.1
+
+- The **Sim** button beside loot rolls now also works with the loot rolls of EllesmereUI and ElvUI. Thanks to n0n0man on
+  GitHub, who made it.
+
 ## v0.19.0
 
 - New page **History**: the last 10 raid bosses you killed (world bosses too, no dungeon bosses; per character; wipes are
