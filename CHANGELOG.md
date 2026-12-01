@@ -3,6 +3,11 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.3
+
+- From the website (its v235 and v236): Wrack DS has its talents from before back, 35/11/5 (Corruption is instant again);
+  956.5 DPS at the website's default settings.
+
 ## v0.19.2
 
 - From the website (its v234): smarter cooldown timing. With *When Bane of Doom explodes*, a cooldown that would lose more

@@ -10,6 +10,6 @@ WL.EXPECTED = { fights = {
   { build = "destro_incin_succ", race = "troll", i = 1, total = 123526.94049074028 },
   { build = "destro_incin_ds", race = "undead", i = 0, total = 120114.21608274987 },
   { build = "destro_incin_ds", race = "human", i = 1, total = 119119.11681119988 },
-  { build = "wrack_ds", race = "troll", i = 0, total = 123046.02036060042 },
-  { build = "wrack_ds", race = "gnome", i = 1, total = 124085.09701627295 },
+  { build = "wrack_ds", race = "troll", i = 0, total = 122476.95647090567 },
+  { build = "wrack_ds", race = "gnome", i = 1, total = 121606.50635483641 },
 } }

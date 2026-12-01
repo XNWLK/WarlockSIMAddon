@@ -6,7 +6,7 @@
 // Must say OK after every change of WarlockSim/Engine.lua or Sim.lua and after every tools/gen-data.js.
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
-const SIM = process.env.SIM_DIR || path.join(ROOT, '..', 'wow-forever-warlock-sim');
+const SIM = require('./sim-dir.js').simDir();               // the sim at the commit the addon is at
 const { toLua } = require('./lua-ser.js');
 const { newLua } = require('./lua-host.js');
 
@@ -35,7 +35,8 @@ if (missing) { console.log('FAIL: priority actions of the sim that Engine.lua do
 const S = (name, patch, opt) => Object.assign({ name, patch: patch || [] }, opt || {});
 const RACES_ALL = WL.RACE_KEYS.concat(['none']);
 // Wrack DS without Siphon Life and Wrack (Shadow Bolt the filler), as a copy from the website's editor would be: the rule stays in b.rules
-const noSiphon = b => { delete b.talents.siphonLife; delete b.talents.wrack; b.talents.improvedCorruption = 5; b.talents.felConcentration = 1;
+const noSiphon = b => { delete b.talents.siphonLife; delete b.talents.wrack; b.talents.improvedCorruption = 5; delete b.talents.felConcentration;
+  b.talents.felConcentration = 51 - Object.keys(b.talents).reduce((n, k) => n + b.talents[k], 0);   // the points left over
   b.rotation = b.rotation.filter(k => k !== 'rule:1' && k !== 'siphonLife').map(k => k === 'wrack' ? 'shadowBolt' : k); };
 const scenes = [
   S('defaults'),

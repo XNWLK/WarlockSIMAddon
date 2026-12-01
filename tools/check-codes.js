@@ -2,7 +2,7 @@
 //   node tools/check-codes.js
 const path = require('path'), assert = require('assert');
 const ROOT = path.join(__dirname, '..');
-const SIM = process.env.SIM_DIR || path.join(ROOT, '..', 'wow-forever-warlock-sim');
+const SIM = require('./sim-dir.js').simDir();               // the sim at the commit the addon is at
 const WL = require(path.join(SIM, 'tools', 'load-wl.js')).load(SIM, ['engine/settings-code.js', 'tests/retired-builds.js']);
 const { newLua } = require('./lua-host.js');
 { // the page's btoa / atob (a browser has them; the sim's engine runs here in a context of its own)

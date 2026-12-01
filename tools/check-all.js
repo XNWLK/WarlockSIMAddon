@@ -1,11 +1,15 @@
 // Runs every check. All of them must say OK before the addon is installed or pushed.
-//   node tools/check-all.js          quick: 1 fight per scene in the engine check
-//   node tools/check-all.js full     4 fights per scene
+//   node tools/check-all.js          4 fights per scene in the engine check (1 when LuaJIT is not here: tools/lua-host.js)
+//   node tools/check-all.js full     12 fights per scene (4 without LuaJIT)
 //   node tools/check-all.js --one    one check after the other, as before (slower; for a computer with few cores)
 //   CHECK_WORKERS=10 node tools/check-all.js   at most 10 at a time
 // The checks do not depend on each other, so they run at the same time, each in its own process (one core each), and the
 // engine check is split into pieces (CHECK_SHARD=i/n: every n-th scene). Each line gives how long its check took.
-const cp = require('child_process'), path = require('path'), os = require('os');
+// When all pass and no file changed meanwhile, private/check-ok.json says so for exactly these files (tools/publish.js asks for it).
+const cp = require('child_process'), path = require('path'), os = require('os'), fs = require('fs');
+const { newLua } = require('./lua-host.js');
+const ROOT = path.join(__dirname, '..'), STAMP = path.join(ROOT, 'private', 'check-ok.json');
+const kind = newLua().kind;
 const args = process.argv.slice(2);
 const full = args.indexOf('full') >= 0, oneByOne = args.indexOf('--one') >= 0;
 const cores = Math.max(1, (os.cpus() || []).length);
@@ -14,7 +18,17 @@ const cores = Math.max(1, (os.cpus() || []).length);
 try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch (e) { /* not allowed: run as is */ }
 const workers = oneByOne ? 1 : Math.max(1, Math.min(cores - 1, parseInt(process.env.CHECK_WORKERS, 10) || cores - 1));
 const pieces = oneByOne ? 1 : Math.max(1, Math.min(16, workers - 7));   // the engine check's pieces, beside the 8 other checks
-const fightsPerScene = full ? '4' : '1';
+const fightsPerScene = kind === 'LuaJIT' ? (full ? '12' : '4') : (full ? '4' : '1');
+
+// The files as git would commit them now (its tree hash), through an index of our own: the real one is not touched.
+function treeNow() {
+  const idx = path.join(os.tmpdir(), 'warlocksim-index-' + process.pid);
+  try {
+    const git = a => cp.execFileSync('git', a, { cwd: ROOT, env: Object.assign({}, process.env, { GIT_INDEX_FILE: idx }), stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    git(['read-tree', 'HEAD']); git(['add', '-A']);
+    return git(['write-tree']);
+  } catch (e) { return null; } finally { try { fs.unlinkSync(idx); } catch (e) { /* not made */ } }
+}
 
 const runs = [['check-api.js'], ['check-limits.js'], ['check-codes.js'], ['check-character.js'], ['check-items.js'], ['check-ui.js'], ['check-helper.js'], ['check-history.js']]
   .map(r => ({ name: r[0], file: r[0], args: r.slice(1), env: {} }));
@@ -38,6 +52,8 @@ function runOne(r) {
 }
 async function main() {
   let next = 0;
+  const tree = treeNow();
+  try { fs.unlinkSync(STAMP); } catch (e) { /* none */ }
   async function lane() { while (next < queue.length) { const r = queue[next++]; await runOne(r); } }
   await Promise.all(Array.from({ length: Math.min(workers, queue.length) }, lane));
 
@@ -56,8 +72,13 @@ async function main() {
   if (failed.length) { bad++; failed.forEach(r => console.log('FAIL check-engine.js piece ' + r.env.CHECK_SHARD + ' (' + secs(r.secs) + ')\n' + r.out + r.err)); }
   else console.log('ok   check-engine.js: the addon\'s engine and the sim\'s engine agree in all ' + fights + ' fights  [' + secs(slowest) +
     (eng.length > 1 ? ' for the slowest of ' + eng.length + ' pieces, ' + secs(cpu) + ' in all' : '') + ']');
+  const text = 'in ' + secs((Date.now() - t0) / 1000) + ', ' + fights + ' fights, ' + kind;
+  if (!bad && tree) {
+    if (treeNow() !== tree) console.log('NOTE: files changed while the checks ran, so this result is not kept for tools/publish.js.');
+    else if (fs.existsSync(path.dirname(STAMP))) fs.writeFileSync(STAMP, JSON.stringify({ tree, when: new Date().toISOString(), text }));
+  }
   console.log('\n' + (bad ? 'FAIL: ' + bad + ' checks failed' : 'OK: all checks pass') + ' in ' + secs((Date.now() - t0) / 1000) +
-    (oneByOne ? ' (one after the other)' : ' (' + Math.min(workers, queue.length) + ' at a time on ' + cores + ' cores)'));
+    (oneByOne ? ' (one after the other)' : ' (' + Math.min(workers, queue.length) + ' at a time on ' + cores + ' cores, ' + kind + ')'));
   process.exit(bad ? 1 : 0);
 }
 main();

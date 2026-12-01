@@ -1,9 +1,15 @@
 // Writes WarlockSim/Data.lua from the DPS sim's own data files, so no number is ever copied by hand.
-//   node tools/gen-data.js            (sim folder: ../wow-forever-warlock-sim, or the SIM_DIR environment variable)
+//   node tools/gen-data.js                 the sim's newest commit (uncommitted changes there are left out)
+//   node tools/gen-data.js 1f0ae08         that commit
+//   node tools/gen-data.js --out x.lua     into another file (to look at; WarlockSim/Data.lua stays)
+//   SIM_DIR=folder node tools/gen-data.js  that folder as it is, uncommitted changes included
 // Run it after every change of the sim's data/ files, then tools/check-engine.js.
-const fs = require('fs'), path = require('path'), vm = require('vm'), cp = require('child_process');
+const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.join(__dirname, '..');
-const SIM = process.env.SIM_DIR || path.join(ROOT, '..', 'wow-forever-warlock-sim');
+const simDir = require('./sim-dir.js');
+const args = process.argv.slice(2), oi = args.indexOf('--out');
+const OUT = oi >= 0 ? path.resolve(args.splice(oi, 2)[1]) : path.join(ROOT, 'WarlockSim', 'Data.lua');
+const info = simDir.simInfo(args[0] || 'HEAD'), SIM = info.dir;
 const WL = require(path.join(SIM, 'tools', 'load-wl.js')).load(SIM, ['engine/settings-code.js', 'data/item-db.js']);   // + the retired settings
 
 // ---- Lua writer: keeps the key order of the JS objects (and writes it out where the engine depends on it) ----
@@ -34,16 +40,16 @@ function lua(v, ind, drop) {
 const order = o => lua(Object.keys(o));
 
 // ---- talent ids of the game client (trait node, definition, rank spell) from the archived talent data ----
-const rawFile = path.join(SIM, 'research', 'raw', 'wowhead_forever_talents-classic_dv27.js');
-const nodes = {};
-if (fs.existsSync(rawFile)) {
+const rawFile = simDir.rawFile(SIM), nodes = {};
+if (!rawFile) { console.error('FAIL: ' + simDir.RAW + ' not found in the sim\'s folder - without it the talents have no spell ids. Nothing written.'); process.exit(1); }
+{
   const ctx = { RAW: {} };
   ctx.WH = { setPageData: (k, v) => { ctx.RAW.talentCalc = v; }, Gatherer: { addData: () => {} } };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(rawFile, 'utf8'), ctx);
   const t = ctx.RAW.talentCalc.talents;
   Object.keys(t).forEach(tree => Object.keys(t[tree]).forEach(id => { nodes[id] = t[tree][id]; }));
-} else console.warn('NOTE: ' + rawFile + ' not found - talents are written without their spell ids');
+}
 
 const talents = WL.TALENTS.map(t => {
   const o = {}, n = nodes[t.wid];
@@ -61,12 +67,16 @@ const actions = Object.keys(WL.ACTIONS).map(k => {
   return o;
 });
 
-let commit = 'unknown', dirty = false;
-try {
-  commit = cp.execSync('git -C "' + SIM + '" rev-parse --short HEAD').toString().trim();
-  dirty = cp.execSync('git -C "' + SIM + '" status --short -- data engine').toString().trim().length > 0;
+let commit = info.commit || 'unknown', dirty = false;       // a commit: exactly that one, from the sim's folder or a snapshot
+if (process.env.SIM_DIR) try {                              // SIM_DIR: whatever is in that folder (if it is a git folder itself, not just inside one)
+  if (!simDir.git(['rev-parse', '--show-prefix']).toString().trim()) {
+    commit = simDir.git(['rev-parse', '--short', 'HEAD']).toString().trim();
+    dirty = simDir.git(['status', '--short', '--', 'data', 'engine']).toString().trim().length > 0;
+  }
 } catch (e) { /* no git */ }
 if (dirty) console.warn('NOTE: the sim folder has uncommitted changes in data/ or engine/ - they are in this copy');
+if (info.dirty.length) console.log('NOTE: left out, not committed in the sim: ' + info.dirty.join(', '));
+if (info.snapshot) console.log('sim: commit ' + commit + ' from private/sim-cache');
 
 const book = WL.spellsFor({ options: { bookRanks: true } });
 const NO_TEXT = new Set(['text', 'icon']);
@@ -157,8 +167,8 @@ out.push('WL.PROFESSION_ORDER = ' + order(WL.DEFAULT_CONFIG.professions));
   out.push('WL.BUFF_PRESETS = ' + lua(presets));
 }
 out.push('');
-fs.mkdirSync(path.join(ROOT, 'WarlockSim'), { recursive: true });
-fs.writeFileSync(path.join(ROOT, 'WarlockSim', 'Data.lua'), out.join('\n'));
-console.log('WarlockSim/Data.lua written from sim commit ' + commit + (dirty ? ' (+ uncommitted changes)' : '') + ': ' +
+fs.mkdirSync(path.dirname(OUT), { recursive: true });
+fs.writeFileSync(OUT, out.join('\n'));
+console.log((oi >= 0 ? OUT : 'WarlockSim/Data.lua') + ' written from sim commit ' + commit + (dirty ? ' (+ uncommitted changes)' : '') + ': ' +
   Object.keys(WL.SPELLS).length + ' spells, ' + talents.length + ' talents (' + talents.filter(t => t.spell).length + ' with ids), ' +
   WL.BUILDS.length + ' builds, ' + actions.length + ' priority actions');

@@ -4,7 +4,7 @@
 //   node tools/check-ui.js
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const ROOT = path.join(__dirname, '..');
-const SIM = process.env.SIM_DIR || path.join(ROOT, '..', 'wow-forever-warlock-sim');
+const SIM = require('./sim-dir.js').simDir();               // the sim at the commit the addon is at
 const WL = require(path.join(SIM, 'tools', 'load-wl.js')).load(SIM, ['engine/settings-code.js']);
 const { newLua } = require('./lua-host.js');
 const { toLua } = require('./lua-ser.js');

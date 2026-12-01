@@ -1,5 +1,6 @@
 # Local only (not in the public repository)
 tools/node_modules/
+tools/.luajit/
 private/
 docs/
 CLAUDE.md
