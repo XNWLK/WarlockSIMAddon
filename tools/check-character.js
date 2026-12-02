@@ -33,6 +33,11 @@ for bi = 1, #WL.BUILDS do
             n = n + 1
             if math.abs(g[f] - gears[gi][f]) > 0.001 then bad[#bad + 1] = b.key .. ' ' .. race .. ' buffs ' .. si .. ' gear ' .. gi .. ' ' .. f .. ': ' .. tostring(g[f]) .. ' instead of ' .. tostring(gears[gi][f]) end
           end
+          -- the gear found plays with the same health (sim v237: 15 health per Stamina above 20; Touch of the Grave and Life Tap go by it)
+          local c2 = WL.copy(cfg); c2.gear = g
+          local s2 = WL.computeStats(build, race, c2)
+          n = n + 1
+          if math.abs(s2.maxHealth - s.maxHealth) > 0.05 then bad[#bad + 1] = b.key .. ' ' .. race .. ' buffs ' .. si .. ' gear ' .. gi .. ' health: ' .. s2.maxHealth .. ' instead of ' .. s.maxHealth end
         end
       end
     end
@@ -45,6 +50,16 @@ for bi = 1, #WL.BUILDS do
   n = n + 1
   if table.concat(cb.rotation, ',') ~= table.concat(b.rotation, ',') or #notes > 0 or #WL.validateBuild(cb) > 0 then
     bad[#bad + 1] = 'character build of ' .. b.key .. ': ' .. table.concat(cb.rotation, ',') .. ' / ' .. table.concat(notes, ' ') .. ' / ' .. table.concat(WL.validateBuild(cb), ' ')
+  end
+end
+-- sim v237 (patch of 1 December 2026): 15 health per point of Stamina above 20 (was 10), whatever adds to the Stamina
+do
+  for _, key in ipairs({ 'demo_pact_succ_sb', 'wrack_ds' }) do
+    local cfg = WL.copy(WL.DEFAULT_CONFIG); cfg.gear = WL.copy(cfg.gear)
+    cfg.gear.sta = 100; local s0 = WL.computeStats(WL.BUILD_BY_KEY[key], 'undead', cfg)
+    cfg.gear.sta = 160; local s1 = WL.computeStats(WL.BUILD_BY_KEY[key], 'undead', cfg)
+    n = n + 1
+    if s1.sta <= s0.sta or math.abs((s1.maxHealth - s0.maxHealth) - 15 * (s1.sta - s0.sta)) > 1e-6 then bad[#bad + 1] = key .. ': ' .. (s1.maxHealth - s0.maxHealth) .. ' health for ' .. (s1.sta - s0.sta) .. ' Stamina' end
   end
 end
 -- the Wrack filler's number (cast again on itself after its tick) goes with the rotation you picked; left out without the Wrack talent
@@ -267,7 +282,7 @@ do
   check(nt == '' and #b.rules == 2 and b.actWhen.shadowTrance and b.actWhen.lifeTapNeed and table.concat(b.rotation, ',') == table.concat(w.rotation, ','), 'with its talents: ' .. nt)
   check(b.rules ~= w.rules and b.rules[1] ~= w.rules[1] and b.rules[1].when ~= w.rules[1].when, 'the rules are copies')
   local sb, sn = char('siphonLife')
-  check(table.concat(sb.rotation, ',') == 'deathCoilFinisher,corruption,rule:0,baneOfAgony,shadowTrance,curseOfElements,lifeTapNeed,activateTrinket,wrack', 'list without Siphon Life: ' .. table.concat(sb.rotation, ','))
+  check(table.concat(sb.rotation, ',') == 'curseOfElements,deathCoilFinisher,corruption,rule:0,baneOfAgony,shadowTrance,lifeTapNeed,activateTrinket,wrack', 'list without Siphon Life: ' .. table.concat(sb.rotation, ','))
   check(#sb.rules == 1 and sb.rules[1].spell == 'baneOfAgony', 'rules without Siphon Life')
   check(sn == 'Left out of the priority list (talent or demon missing): ' .. WL.ACTIONS.siphonLife.label .. '.', 'note without Siphon Life: ' .. sn)
   check(#WL.validateBuild(sb, true) == 0 and WL.simulate(sb, 'orc', WL.DEFAULT_CONFIG, { iterations = 2 }).dps > 50, 'does not play without Siphon Life')

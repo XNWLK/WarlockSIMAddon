@@ -347,6 +347,16 @@ function H.waitLoses(C, P, S, fill, cd, duration)
   end
   return upTime(P.t) - upTime((d and d > P.t + EPS) and d or P.t + C.SPELLS.baneOfDoom.duration) > w / 4 + EPS
 end
+-- The first Bane of Doom explodes within the global cooldown of the spell now, before the end of the fight, and the
+-- cooldowns still wait for it ("Pop cooldowns": "When Bane of Doom explodes"; not with a cooldown timeline of a code). The
+-- sim then uses them right before that spell, a Life Tap or a curse too (sim v237: before, they came just after it).
+function H.boomInGcd(C, P, S)
+  if (C.cfg.options.activesPolicy or 'pull') ~= 'doom' or P.actOpen then return false end
+  local d = P.dots.baneOfDoom
+  if not d or d <= P.t + EPS then return false end
+  local toBoom = d - P.t
+  return toBoom <= S.remaining and toBoom <= H.gcd(C, P) + EPS
+end
 -- What to use together with the next spell: cooldowns before a damaging cast, mana items once their mana is missing.
 function H.extras(C, P, S, key, idx)
   local out = {}
@@ -365,9 +375,13 @@ function H.extras(C, P, S, key, idx)
     end
   end
   local s = C.SPELLS[key]
-  if not s or s.kind == 'utility' or key == 'lifeTap' or P.mana < C.tbl[key].cost then return out end
   local fill = nil
-  if C.hasFill then local a = idx and C.acts[idx]; fill = (a and (a.filler or a.preFiller)) and true or false end
+  if not s or s.kind == 'utility' or key == 'lifeTap' or P.mana < C.tbl[key].cost then
+    -- cooldowns go before damaging casts only, but with "When Bane of Doom explodes" (sim v237) also before a Life Tap or a
+    -- curse whose global cooldown the explosion falls in (as no filler: Eureka! still waits for one)
+    if not (s and H.boomInGcd(C, P, S)) then return out end
+    fill = false
+  elseif C.hasFill then local a = idx and C.acts[idx]; fill = (a and (a.filler or a.preFiller)) and true or false end
   local open = H.activesOpen(C, P, S, key, fill)
   local function may(cd, duration) return open or H.waitLoses(C, P, S, fill, cd, duration) end   -- each by its own cooldown
   local r = C.racial

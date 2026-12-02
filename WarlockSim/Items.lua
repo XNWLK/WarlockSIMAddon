@@ -261,6 +261,47 @@ function WL.setChange(before, after)
   return { gain = gain, lose = lose, delta = delta, fx = fx, names = names }
 end
 
+-- Unique items (sim v237: the website's gear builder never puts on two items of one unique-equipped category).
+-- Don Julio's Band and Don Rodrigo's Band share one since the patch of 1 December 2026, though their tooltips say only
+-- "Unique" (the sim's item data has it so).
+WL.UNIQUE_CATS = { [19325] = "Don's Band", [21563] = "Don's Band" }
+-- What an item's tooltip says about it being unique: { cat = name, max = n } for a category ("Unique-Equipped: Rune of
+-- Battle (1)"), { max = 1 } for "Unique" / "Unique-Equipped" (one of this item), { max = n } for "Unique (n)"; nil for none.
+-- lines: the tooltip's lines as texts; strings: function(name) -> the game's text; id: the item's id.
+function WL.itemUnique(lines, strings, id)
+  strings = strings or function() return nil end
+  local u
+  local cats = { strings('ITEM_LIMIT_CATEGORY_MULTIPLE') or 'Unique-Equipped: %s (%d)', strings('ITEM_LIMIT_CATEGORY') or 'Unique: %s (%d)' }
+  local one = { [strings('ITEM_UNIQUE') or 'Unique'] = true, [strings('ITEM_UNIQUE_EQUIPPABLE') or 'Unique-Equipped'] = true }
+  local many = strings('ITEM_UNIQUE_MULTIPLE') or 'Unique (%d)'
+  local function pat(fmt)                                     -- "Unique-Equipped: %s (%d)" -> "^Unique%-Equipped: (.-) %((%d+)%)$"
+    local p = fmt:gsub('%%s', '\1'):gsub('%%d', '\2')
+    p = p:gsub('[%(%)%.%%%+%-%*%?%[%]%^%$]', function(c) return '%' .. c end)
+    return '^' .. p:gsub('\1', '(.-)'):gsub('\2', '(%%d+)') .. '$'
+  end
+  for li = 1, #(lines or {}) do
+    local s = type(lines[li]) == 'string' and clean(lines[li]) or ''
+    for i = 1, #cats do
+      local name, n = s:match(pat(cats[i]))
+      if name and tonumber(n) then u = { cat = name, max = tonumber(n) } end
+    end
+    if not u then
+      if one[s] then u = { max = 1 }
+      else local n = tonumber(s:match(pat(many))); if n then u = { max = n } end end
+    end
+    if u then break end
+  end
+  if id and WL.UNIQUE_CATS[id] and not (u and u.cat) then u = { cat = WL.UNIQUE_CATS[id], max = 1 } end
+  return u
+end
+-- Whether an item (id, its uniqueness) cannot be worn next to another one (otherId, otherUnique): the same unique item, or
+-- two of a category that allows one. With two slots for rings and trinkets, a category of 2 or more never stops it.
+function WL.uniqueClash(id, u, otherId, otherU)
+  if not id or not otherId then return false end
+  if id == otherId and ((u and u.max == 1 and not u.cat) or (otherU and otherU.max == 1 and not otherU.cat)) then return true end
+  return (u and u.cat and otherU and otherU.cat == u.cat and u.max < 2) and true or false
+end
+
 -- "+14 spell power, +7 Intellect, -1% hit"; "nothing the sim counts" when all are zero.
 function WL.describeStats(d, signed)
   local parts = {}

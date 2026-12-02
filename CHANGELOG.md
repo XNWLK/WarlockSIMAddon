@@ -3,6 +3,23 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.4
+
+- From the website (its v237), the patch of 1 December: Stamina gives 15 health per point above 20; your demons crit with
+  your own spell crit.
+- Curse of the Elements is first in every ready build, because other casters need it at once, and is cast again with 3 s
+  or less left.
+- The fight length now varies by seconds or by %, by default give or take 5 s. A new row under the fight length on the
+  Raid setup page. Saved settings with the old 10% become 5 s once.
+- With *When Bane of Doom explodes*, Blood Fury, the potion and Power Infusion are used right before a Life Tap or a curse
+  when the explosion falls into its global cooldown. The helper bar shows this too.
+- Insight: 35% on each landing, 45 s cooldown. Draconic Infused Emblem also on the second and third target. Rain of Fire
+  counts as a 1 s cast for procs. Blood Fury raises your Imp's Demonic Brand. Magister's and Devout 5 pieces: on every cast
+  that costs mana, not Life Tap.
+- Item sims: two items of which only one can be worn (Don Julio's and Don Rodrigo's Band, or any "Unique" ring or trinket
+  you already wear) are simmed in place of each other.
+- History: a kill is simmed at exactly its own length again.
+
 ## v0.19.3
 
 - From the website (its v235 and v236): Wrack DS has its talents from before back, 35/11/5 (Corruption is instant again);

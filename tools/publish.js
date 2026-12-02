@@ -271,7 +271,11 @@ function main(o) {
   const subjects = gitOk('cat-file', '-e', base + '^{commit}') ? git('log', '--no-merges', '--format=%s', base + '..HEAD').split('\n').filter(Boolean).reverse() : [];
   const note = o.note || cut(released && entry ? entry.bullets.join(' ') : subjects.map(s => cell(s)).join('; '), 600);
   const brief = o.short || (entry && entry.bullets.length ? cut((/^.*?[.!?](?= |$)/.exec(entry.bullets[0]) || [entry.bullets[0]])[0], 200) : tag);
-  const simV = (/(?:its|the sim's|sim) (v\d+)/.exec((entry && released ? entry.bullets.join(' ') : '') + ' ' + subjects.join(' ')) || [])[1];
+  // the sim's version: its commit's own subject ("v236: ..."); else the newest one named in the changelog or the commits
+  let simSubject = '';
+  try { simSubject = spawnSync('git', ['-C', path.join(ROOT, '..', 'wow-forever-warlock-sim'), 'log', '-1', '--format=%s', sim], { encoding: 'utf8', windowsHide: true }).stdout || ''; } catch (e) { /* no sim here */ }
+  const named = ((entry && released ? entry.bullets.join(' ') : '') + ' ' + subjects.join(' ')).match(/v\d{3,}/g) || [];
+  const simV = (/^(v\d+):/.exec(simSubject) || [])[1] || named.sort((a, b) => +b.slice(1) - +a.slice(1))[0];
   const simWords = o.sim || (simV ? 'its ' + simV : 'see the GitHub row');
   const notes = (zipSize, count) => {
     const summary = (released ? '**' + tag + '** = `' + short + '` (sim ' + sim + '): ' + dot(note) + ' Release **' + tag + ' Latest**, zip ' + zipSize + ' bytes, ' + count + ' files, content compared.'

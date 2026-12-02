@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.19.3'
+WL.VERSION = '0.19.4'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -59,6 +59,13 @@ local function initDB()
   -- moved over once; a length set by hand afterwards stays.
   if WL.cfg.fight.duration == 120 and db.options.fightDefault ~= 180 then WL.cfg.fight.duration = WL.DEFAULT_CONFIG.fight.duration end
   db.options.fightDefault = 180
+  -- Settings saved before the length variation in seconds (sim v237) count as a code made before it (+-%). The addon had
+  -- no control for the variation then, so a saved +-10% is the old default: moved over once to the new one (+-5 s).
+  -- Another % came from a website code and stays. Saved again, the settings hold the mode and this is not done again.
+  local sf = type(db.settings) == 'table' and type(db.settings.fight) == 'table' and db.settings.fight
+  if sf and sf.durationVarMode == nil and (sf.durationVarPct == nil or sf.durationVarPct == 10) then
+    WL.cfg.fight.durationVarMode, WL.cfg.fight.durationVarSec = WL.DEFAULT_CONFIG.fight.durationVarMode, WL.DEFAULT_CONFIG.fight.durationVarSec
+  end
   WL.loadImported()
 end
 function WL.loadImported()

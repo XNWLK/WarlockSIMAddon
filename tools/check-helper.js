@@ -91,7 +91,9 @@ function racialPlan(build, race, spellId, opt) {
   }
   // 2. Wrack DS, Troll: Berserking from the first spell.
   const b = racialPlan('wrack_ds', 'troll', BERSERKING);
-  if (!b.steps.length || !b.steps[0].racial || b.steps[0].fill) fail(`racial timing: wrack_ds (Troll) does not show Berserking with the first spell: ${seq(b)}`);
+  // sim v237: Curse of the Elements comes first in every build; cooldowns never go with a curse (only at the Doom explosion)
+  const firstHit = p => p.steps.findIndex(x => x.key !== 'curseOfElements');
+  if (!b.steps.length || b.steps[0].key !== 'curseOfElements' || b.steps[0].racial || firstHit(b) < 1 || !b.steps[firstHit(b)].racial || b.steps[firstHit(b)].fill) fail(`racial timing: wrack_ds (Troll) does not show Berserking with the first spell after the curse: ${seq(b)}`);
   // 3. A Doom build, Orc: not with the opening Bane of Doom, then when Doom explodes, as waiting costs no use in a 120 s fight
   //    (Blood Fury: 15 s, every 2 min). In a 180 s fight it costs one: with the first filler, the opening spells up.
   //    The expected end is the boss's time to kill where it is known, whatever the fight length of Raid setup says.
@@ -105,17 +107,17 @@ function racialPlan(build, race, spellId, opt) {
   if (!liveLast.racial || liveLast.t < 50) fail('racial timing: 115 s left by the boss, 180 s in Raid setup: ' + seq(live));
   early('a timeline without a place for it', racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY, { policy: 'custom' }));
   const pull = racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY, { policy: 'pull' });
-  if (!pull.steps[0].racial) fail('racial timing: at the pull: ' + seq(pull));
+  if (pull.steps[0].key !== 'curseOfElements' || pull.steps[0].racial || firstHit(pull) < 1 || !pull.steps[firstHit(pull)].racial) fail('racial timing: at the pull (the curse first, then the first damaging spell): ' + seq(pull));
   // Eureka! (Gnome): before the first filler, not at the Doom explosion, whatever the length; at the pull: the first long cast
   for (const duration of [90, 120, 180, 240]) for (const b2 of ['demo_pact_succ_sb', 'destro_incin_succ', 'wrack_ds']) for (const policy of ['doom', 'custom'])
     early('Eureka!, ' + b2 + ' ' + duration + ' s ' + policy, racialPlan(b2, 'gnome', EUREKA, { duration, policy }));
   const m = racialPlan('demo_pact_succ_sb', 'orc', BLOOD_FURY, { duration: 120 });
   const last = m.steps[m.steps.length - 1] || {};
   const doomEnd = m.steps.map(x => x.doomEnd).find(x => x != null);
-  if (!m.castsDoom || !m.steps.length || m.steps[0].key !== 'baneOfDoom') fail(`racial timing: demo_pact_succ_sb should open with Bane of Doom: ${seq(m)}`);
-  else if (m.steps[0].racial) fail('racial timing: demo_pact_succ_sb (Orc) shows Blood Fury with the opening Bane of Doom');
+  if (!m.castsDoom || m.steps.length < 2 || m.steps[0].key !== 'curseOfElements' || m.steps[1].key !== 'baneOfDoom') fail(`racial timing: demo_pact_succ_sb should open with Curse of the Elements, then Bane of Doom: ${seq(m)}`);
+  else if (m.steps[0].racial || m.steps[1].racial) fail('racial timing: demo_pact_succ_sb (Orc) shows Blood Fury with the opening curse or Bane of Doom');
   else if (!last.racial || doomEnd == null || last.t < doomEnd - 4 || last.t > doomEnd + 4) fail(`racial timing: demo_pact_succ_sb (Orc) Blood Fury at ${last.t != null ? last.t.toFixed(1) : '-'} s (racial ${!!last.racial}), Bane of Doom explodes at ${doomEnd != null ? doomEnd.toFixed(1) : '-'} s`);
-  if (bad === before) console.log(`ok   racial timing: Wrack DS Blood Fury with Wrack at ${w.steps[wi].t.toFixed(1)} s after ${w.steps.slice(0, wi).map(x => x.key).join(', ')}; Berserking with ${b.steps[0].key} at 0 s; Shadow Demo Blood Fury at ${last.t.toFixed(1)} s (Doom explodes at ${doomEnd.toFixed(1)} s)`);
+  if (bad === before) console.log(`ok   racial timing: Wrack DS Blood Fury with Wrack at ${w.steps[wi].t.toFixed(1)} s after ${w.steps.slice(0, wi).map(x => x.key).join(', ')}; Berserking with ${b.steps[firstHit(b)].key} at ${b.steps[firstHit(b)].t.toFixed(1)} s; Shadow Demo Blood Fury at ${last.t.toFixed(1)} s (Doom explodes at ${doomEnd.toFixed(1)} s)`);
 }
 // Every cooldown by its own length and cooldown: the rule itself (seconds worked out by hand), then what is shown with the first
 // filler of a Doom build: a trinket and a potion each wait or not on their own.
@@ -184,6 +186,56 @@ function racialPlan(build, race, spellId, opt) {
     local o = { idle = say(3), wrack = say(3, true), done = say(5.8), just = say(1.6) }; H.readAuras = read; return WLX.jsonEncode(o)`));
   if (idle.idle !== 'baneOfAgony' || idle.done !== 'baneOfAgony' || idle.just !== 'baneOfAgony' || / cut/.test(idle.wrack)) fail('free to recast early: ' + JSON.stringify(idle));
   if (bad === before) console.log('ok   waiting for Bane of Doom, per cooldown: ' + r.n + ' cases; free to recast early when nothing runs');
+}
+// sim v237: Curse of the Elements is cast again with 3 s or less left (before: once it had fallen off); and with "When Bane of
+// Doom explodes", when the explosion falls in the global cooldown of a Life Tap or a curse (before the end of the fight),
+// the cooldowns are used right before that Life Tap / curse, not just after it. Eureka! still waits for a filler.
+{
+  const before = bad;
+  const one = (build, race, body) => { reset({ build, race }); return JSON.parse(lua(`local H = WLX.helper
+    local C = assert(H.context()); C.cfg.options.activesPolicy = 'doom'
+    local function state(t, left, doom, coe) return { t = t, now = t, rNow = left, hpNow = 90, slope = -0.1, mana = C.stats.maxMana, tapMana = 0, manaStart = C.stats.maxMana, dots = { baneOfDoom = doom }, cds = {}, buffs = { coe = coe }, brandCharges = 0, shards = 3, lastSpend = t } end
+    local errs, n = {}, 0
+    local function same(got, want, what) n = n + 1; if got ~= want then errs[#errs + 1] = what .. ': ' .. tostring(got) .. ' instead of ' .. tostring(want) end end
+    ${body}
+    return WLX.jsonEncode({ n = n, errs = WLX.jsonArray(errs) })`)); };
+  const coe = one('demo_pact_succ_sb', 'orc', `
+    same(C.rot[1], 'curseOfElements', 'the curse first')
+    local function nextOne(left) local P = state(20, 160, 61, left and 20 + left or nil); local S = H.newS(C, P); return (H.decide(C, P, S)) end
+    same(nextOne(nil), 'curseOfElements', 'no curse on the boss'); same(nextOne(2.5), 'curseOfElements', '2.5 s left'); same(nextOne(3), 'curseOfElements', '3 s left')
+    n = n + 1; if nextOne(3.5) == 'curseOfElements' then errs[#errs + 1] = '3.5 s left: cast again already' end
+    n = n + 1; if nextOne(30) == 'curseOfElements' then errs[#errs + 1] = '30 s left: cast again already' end`);
+  if (coe.errs.length) fail('Curse of the Elements recast: ' + coe.errs.join('; '));
+  const boom = one('demo_pact_succ_sb', 'orc', `
+    C.cfg.options.trinketUse = {}
+    C.trinkets = { { slot = 'trinket1', id = 11, fx = { name = 'Short', use = { kind = 'sp', sp = 50, duration = 20, cd = 90 } } } }
+    C.items = { { key = 'p', id = 13, cdGroup = 'potion', cd = 180, sp = true, spDur = 20, name = 'Potion' } }
+    local gcd = H.gcd(C, state(60, 120, 61))
+    local function shown(key, t, left, doom, open)
+      local P = state(t, left, doom, t + 100); P.actOpen = open; local S = H.newS(C, P); H.sync(S, P)
+      local x, o = H.extras(C, P, S, key, nil), {}
+      for i = 1, #x do o[#o + 1] = x[i].label end
+      return table.concat(o, ',')
+    end
+    local all = C.racial.name .. ',Potion,Short'
+    same(shown('lifeTap', 60, 120, 61), all, 'a Life Tap, Doom explodes 1 s later')
+    same(shown('curseOfElements', 60, 120, 61), all, 'a curse, Doom explodes 1 s later')
+    same(shown('lifeTap', 60, 120, 60 + gcd - 0.01), all, 'a Life Tap, Doom explodes at the end of its global cooldown')
+    same(shown('lifeTap', 60, 120, 60 + gcd + 0.3), '', 'a Life Tap, Doom explodes after its global cooldown')
+    same(shown('lifeTap', 60, 0.5, 61), '', 'a Life Tap, the fight is over before Doom explodes')
+    same(shown('lifeTap', 60, 120, nil), '', 'a Life Tap, no Doom on the boss')
+    same(shown('lifeTap', 60, 120, 61, true), '', 'a Life Tap once the cooldowns were let go: nothing with it')
+    C.cfg.options.activesPolicy = 'custom'; same(shown('lifeTap', 60, 120, 61), '', 'a cooldown timeline of a code'); C.cfg.options.activesPolicy = 'pull'
+    same(shown('lifeTap', 60, 120, 61), '', 'at the pull: never with a Life Tap'); C.cfg.options.activesPolicy = 'doom'
+    C.trinkets[1].slot = 'trinket2'; C.cfg.options.trinketUse = { trinket2 = 'never' }
+    same(shown('lifeTap', 60, 120, 61), C.racial.name .. ',Potion', 'a trinket set to Never')`);
+  if (boom.errs.length) fail('Doom explodes in a Life Tap: ' + boom.errs.join('; '));
+  const eureka = one('demo_pact_succ_sb', 'gnome', `
+    C.items, C.trinkets = {}, {}; local P = state(60, 120, 61, 160); local S = H.newS(C, P); H.sync(S, P)
+    local x = H.extras(C, P, S, 'lifeTap', nil); local o = {}; for i = 1, #x do o[#o + 1] = x[i].label end
+    same(table.concat(o, ','), '', 'Eureka! with a Life Tap')`);
+  if (eureka.errs.length) fail('Doom explodes in a Life Tap: ' + eureka.errs.join('; '));
+  if (bad === before) console.log(`ok   Curse of the Elements again with 3 s or less left (${coe.n} cases); cooldowns before a Life Tap or curse the Doom explosion falls in (${boom.n + eureka.n} cases)`);
 }
 // An imported build with rules, groups and variables of its own as the rotation: the helper plays them with your character.
 function ownRules(build, edit, test) {

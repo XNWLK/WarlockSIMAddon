@@ -67,6 +67,7 @@ local function readItem(link)
   item.enchantLines = enchants
   item.stats, item.unknown = WL.itemStats(type(api) == 'table' and api or nil, lines, gameString, toPct)
   local id = tonumber(link:match('item:(%d+)'))
+  item.uniq = WL.itemUnique(lines, gameString, id)              -- "Unique", "Unique-Equipped: <category> (n)"
   if id and WL.TRINKET_FX[id] then                              -- its use effect, proc or bonus is counted in the fight
     local fx = WL.TRINKET_FX[id]
     item.unknown, item.fx = {}, fx
@@ -212,16 +213,26 @@ local function alternatives(item, worn)
     return list
   end
   if slots[1] == 17 and mainIs2H then return nil, 'You hold a two-hand weapon: an off-hand item cannot be compared on its own.' end
-  local same = 0
+  local same, worn, id = 0, {}, itemID(item.link)
+  -- a unique item (two rings or trinkets): only in the place of the one it cannot be worn next to, as the game allows
+  local clash
   for i = 1, #slots do
-    local old = equipped(slots[i])
-    if old and itemID(old.link) == itemID(item.link) then same = same + 1
-    else
+    worn[i] = equipped(slots[i])
+    if worn[i] and not clash and WL.uniqueClash(id, item.uniq, itemID(worn[i].link), worn[i].uniq) then clash = i end
+  end
+  if clash and itemID(worn[clash].link) == id then return worth(item) end   -- the unique item you wear: what it is worth
+  for i = 1, #slots do
+    local old = worn[i]
+    if old and itemID(old.link) == id then same = same + 1
+    elseif not clash or i == clash then
       list[#list + 1] = { label = old and old.name or 'the empty slot', olds = old and { old.stats } or {}, items = { old }, mainHand = slots[i] == 16, slot = slots[i] }
     end
   end
   if #list == 0 then return worth(item) end
-  if same > 0 and #list == 1 then list[1].note = 'You wear one of these already; this is it in your other slot.' end
+  if clash then
+    local cat = (item.uniq and item.uniq.cat) or (worn[clash].uniq and worn[clash].uniq.cat)
+    list[1].note = 'Only one of ' .. (cat and ('"' .. cat .. '"') or 'these') .. ' can be worn: this is it in the place of ' .. worn[clash].name .. '.'
+  elseif same > 0 and #list == 1 then list[1].note = 'You wear one of these already; this is it in your other slot.' end
   return list
 end
 

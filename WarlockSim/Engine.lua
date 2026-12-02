@@ -321,7 +321,7 @@ function WL.computeStats(build, raceKey, cfg)
   if fvPct ~= 0 then add('maxMana', 'Fel Vitality', manaFlat * fvPct / 100) end
   if raceManaPct ~= 0 then add('maxMana', raceMana.name, maxMana - manaFlat * (1 + fvPct / 100)) end
   maxMana = maxMana + conStat('maxMana')
-  local maxHealth = base.health + 20 + 10 * (sta - 20)
+  local maxHealth = base.health + 20 + 15 * (sta - 20)        -- patch of 2026-12-01 (sim v237): 15 health per point above 20 (was 10)
 
   -- Pet state
   local petActive = build.pet ~= nil and build.pet ~= false
@@ -642,10 +642,16 @@ function WL.minDotLeft(S)
   return m
 end
 
+-- sim v237: Curse of the Elements is recast with this much (or less) left (the sim's rotation.js; not in the generated data)
+if WL.COE_REFRESH_S == nil then WL.COE_REFRESH_S = 3 end
+-- sim v237 (its data/trinkets.js, not in the generated data): the cast time an area channel's cast (Rain of Fire) is priced
+-- on, on each enemy, for 'ppmCast' items (Sim.lua TR.itemOnLand)
+if WL.AREA_CAST_S == nil then WL.AREA_CAST_S = 1 end
 local MULTI_ORDER = { 'curseOfElements', 'corruption', 'siphonLife', 'baneOfAgony', 'immolate' }
 local SPREAD_DOTS = { 'corruption', 'siphonLife', 'baneOfAgony', 'immolate' }
 local PICK = {
-  curseOfElements = function(S) return (S.cfg.options.useCurseOfElements and not S.buff('coe') and S.remaining > 10) and 'curseOfElements' or nil end,
+  -- sim v237: also with WL.COE_REFRESH_S (3 s) or less left (before: once it had fallen off)
+  curseOfElements = function(S) return (S.cfg.options.useCurseOfElements and (S.buff('coe') and S.buffs.coe - S.t or 0) <= WL.COE_REFRESH_S and S.remaining > 10) and 'curseOfElements' or nil end,
   -- every on-use trinket you wear (not the mana ones) that is ready, off the global cooldown: the priority goes on to the
   -- next action at once. With it in the priority, the trinkets' own "Use" settings are not read (except "never").
   activateTrinket = function(S) return (S.trinketReady and S.trinketReady()) and 'trinket:use' or nil end,
@@ -688,7 +694,7 @@ local PICK = {
       for j = 1, #MULTI_ORDER do
         local k = MULTI_ORDER[j]
         if k == 'curseOfElements' then
-          if S.cfg.options.useCurseOfElements and S.xDebLeft(ti, 'coe') <= 0 and S.remaining > 10 then S.nextTarget = ti; return k end
+          if S.cfg.options.useCurseOfElements and S.xDebLeft(ti, 'coe') <= WL.COE_REFRESH_S and S.remaining > 10 then S.nextTarget = ti; return k end
         elseif not (not S.has(k) or (k == 'baneOfAgony' and ti == S.havocTarget)) then
           if not (S.xDotLeft(ti, k) > S.castTime(k)) then
             if dotWorthOr(S, k, ti, S.remaining - S.castTime(k) >= WL.SPELLS[k].tickEvery * 2) then S.nextTarget = ti; return k end

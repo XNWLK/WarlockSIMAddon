@@ -9,7 +9,7 @@ host.loadAddon(['Data.lua', 'Engine.lua', 'Sim.lua', 'Codes.lua', 'Character.lua
 const ref = path.join(__dirname, '..', 'private', 'ref', 'GlobalStrings_enUS.lua');
 const strings = {};
 if (fs.existsSync(ref)) {
-  fs.readFileSync(ref, 'utf8').split('\n').forEach(l => { const m = l.match(/^(ITEM_MOD_[A-Z0-9_]+|ITEM_SPELL_TRIGGER_[A-Z]+|ITEM_SET_BONUS|ITEM_SET_BONUS_GRAY) = "(.*)";\s*$/); if (m && !/_SHORT$/.test(m[1])) strings[m[1]] = m[2].replace(/\\"/g, '"'); });
+  fs.readFileSync(ref, 'utf8').split('\n').forEach(l => { const m = l.match(/^(ITEM_MOD_[A-Z0-9_]+|ITEM_SPELL_TRIGGER_[A-Z]+|ITEM_SET_BONUS|ITEM_SET_BONUS_GRAY|ITEM_UNIQUE[A-Z_]*|ITEM_LIMIT_CATEGORY[A-Z_]*) = "(.*)";\s*$/); if (m && !/_SHORT$/.test(m[1])) strings[m[1]] = m[2].replace(/\\"/g, '"'); });
 } else console.log('NOTE: private/ref/GlobalStrings_enUS.lua is missing - only the classic wording is checked');
 const haveRef = Object.keys(strings).length > 0;
 host.run('STRINGS = ' + toLua(strings));
@@ -152,6 +152,34 @@ do
   local twice = WL.prepullTwice({ state = { prepull = true }, worn = worn }, on)
   local s2 = stats(on, (WL.gearWithSwap(cfg.gear, {}, { twice }, cfg)))
   check('counts once', { int = s2.int - s0.int, crit = s2.critPct - s0.critPct, mana = s2.maxMana - s0.maxMana }, {})
+end
+-- sim v237: unique items. What the tooltip says (the Forever client's words if present, else the English ones built in),
+-- Don Julio's Band and Don Rodrigo's Band one category although their tooltips say only "Unique"; which two clash
+do
+  local function u(lines, id) local x = WL.itemUnique(lines, S, id); return x and ((x.cat or '-') .. '/' .. x.max) or 'nil' end
+  local function same(got, want, what) n = n + 1; if got ~= want then bad[#bad + 1] = 'unique: ' .. what .. ': ' .. tostring(got) .. ', expected ' .. tostring(want) end end
+  same(u({ 'Rune of Perfection', 'Binds when picked up', 'Unique-Equipped: Rune of Battle (1)', '+8 Stamina' }, 21565), 'Rune of Battle/1', 'a category')
+  same(u({ 'X', '|cffffffffUnique-Equipped: Some Gems (3)|r' }, 1), 'Some Gems/3', 'a category of 3, coloured')
+  same(u({ 'X', 'Unique: Some Thing (2)' }, 1), 'Some Thing/2', 'Unique: category (2)')
+  same(u({ 'X', 'Unique' }, 1), '-/1', 'Unique')
+  same(u({ 'X', 'Unique-Equipped' }, 1), '-/1', 'Unique-Equipped')
+  same(u({ 'X', 'Unique (5)' }, 1), '-/5', 'Unique (5)')
+  same(u({ 'X', '+10 Stamina', 'Equip: Unique powers.' }, 1), 'nil', 'not unique')
+  same(u({ "Don Julio's Band", 'Unique', '+10 Stamina' }, 19325), "Don's Band/1", "Don Julio's Band")
+  same(u({ "Don Rodrigo's Band", 'Unique' }, 21563), "Don's Band/1", "Don Rodrigo's Band")
+  same(u({}, 21563), "Don's Band/1", "Don Rodrigo's Band without its tooltip")
+  local function clash(a, ua, b, ub) return tostring(WL.uniqueClash(a, WL.itemUnique(ua, S, a), b, WL.itemUnique(ub, S, b))) end
+  same(clash(19325, { 'Unique' }, 21563, { 'Unique' }), 'true', "the two Don's Bands")
+  same(clash(21563, {}, 19325, {}), 'true', "the two Don's Bands the other way")
+  same(clash(19325, { 'Unique' }, 19325, { 'Unique' }), 'true', 'the same unique ring twice')
+  same(clash(1, { 'Unique' }, 1, { 'Unique' }), 'true', 'the same Unique item twice')
+  same(clash(1, {}, 1, {}), 'false', 'the same plain item twice')
+  same(clash(1, { 'Unique' }, 2, { 'Unique' }), 'false', 'two different Unique items')
+  same(clash(21565, { 'Unique-Equipped: Rune of Battle (1)' }, 21566, { 'Unique-Equipped: Rune of Battle (1)' }), 'true', 'two of a category of 1')
+  same(clash(5, { 'Unique-Equipped: Gems (2)' }, 6, { 'Unique-Equipped: Gems (2)' }), 'false', 'two of a category of 2')
+  same(clash(5, { 'Unique-Equipped: Gems (1)' }, 6, { 'Unique-Equipped: Other (1)' }), 'false', 'two categories')
+  same(clash(19325, { 'Unique' }, 1003, {}), 'false', "Don Julio's Band and a plain ring")
+  same(clash(19325, { 'Unique' }, nil, nil), 'false', 'an empty slot')
 end
 -- every equip location maps to slots that exist
 for loc, slots in pairs(WL.ITEM_SLOTS) do n = n + 1; for _, s in ipairs(slots) do if s < 1 or s > 18 then bad[#bad + 1] = loc .. ' slot ' .. s end end end

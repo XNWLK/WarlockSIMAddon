@@ -248,7 +248,7 @@ function T.perfect(key, i, T0)
   WL.doReadCharacter()
   WL.db.options.template = key
   local build, cfg, race = WL.characterBuildNow(), WL.characterConfig(), WL.raceKey()
-  cfg.fight.durationVarPct = 0; cfg.fight.duration = T0
+  cfg.fight.durationVarPct = 0; cfg.fight.durationVarSec = 0; cfg.fight.duration = T0
   local ev, casts, chan = {}, {}, nil
   local function add(t, ...) ev[#ev + 1] = { t = t, n = #ev, ... } end
   local K = { up = {}, busy = 0, fights = 0, endMana = 0 }
@@ -312,6 +312,21 @@ step('a good half and an idle half: the costs fit the gap', `T.clear(); local ov
 step('very short and very long', `T.clear(); T.kill('Short', 2, 3000); assert(T.start()); T.pump(); local v = HI.view(HI.list()[1]); assert(v.costs == nil and v.costNote:find('Too short'))
   WL.db.options.fights = 10; T.pull('Long'); T.bar('shadowBolt', 2.5); MOCK.time = MOCK.time + 2400; T.over(1); T.meter('Long', 2402, 900000); T.calm(); T.wait(3); assert(T.start()); T.pump(); v = HI.view(HI.list()[1])
   assert(HI.list()[1].sim.dur == 1800 and T.has(v.notes, 'very long') and T.row(v, 'corruption').simDmg > 0)`);
+step('a kill is simmed at its own length: no length variation, whether Raid setup has it in seconds (the default) or in %', `T.clear(); WL.cfg = WL.newConfig(); WL.db.options.fights = 10
+  assert(WL.cfg.fight.durationVarMode == 'sec' and WL.cfg.fight.durationVarSec == 5, 'the default: 5 s')
+  local got, sim = {}, WL.simulate
+  WL.simulate = function(b, r, cfg, opt) got[#got + 1] = WL.copy(cfg); return sim(b, r, cfg, opt) end
+  local ok, err = pcall(function()
+    for _, m in ipairs({ { 'sec', 5, 10 }, { 'pct', 7, 20 }, { 'sec', 30, 0 } }) do
+      T.clear(); WL.cfg.fight.durationVarMode, WL.cfg.fight.durationVarSec, WL.cfg.fight.durationVarPct = m[1], m[2], m[3]
+      T.kill('Ragnaros', 12, 40000); assert(T.start()); T.pump()
+    end
+  end)
+  WL.simulate = sim; WL.cfg = WL.newConfig(); assert(ok, err); assert(#got == 3, 'sims: ' .. #got)
+  for _, c in ipairs(got) do for i = 0, 9 do
+    local _, d = WL.fightParams(c, i); assert(math.abs(d - c.fight.duration) < 1e-9, c.fight.durationVarMode .. ': fight ' .. i .. ' lasts ' .. d .. ' instead of ' .. c.fight.duration)
+  end end
+  return string.format('%s s every fight', got[1].fight.duration)`);
 console.log(host.limits());
 console.log(bad ? 'FAIL: ' + bad + ' steps failed' : 'OK: ' + done + ' steps of the History page\'s data pass');
 process.exit(bad ? 1 : 0);

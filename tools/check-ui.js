@@ -113,6 +113,35 @@ step('More fight settings: the channel end delay and the reaction before a clip'
   assert(dl.parent ~= cl.parent and dl.parent.height == 24 and cl.parent.height == 24, "rows of their own")
   assert(x(dl) + #dl.text * 6 <= x(e) - 5, "the box over its label"); local right = math.max(x(e) + e.width, x(c) + c.width + 2 + #cl.text * 6); assert(right <= 620 - 118 - 3 * 12 - 28, "wider than the page: " .. right)
   return "220; 9999 -> 2000; -5 -> 0; off and on; rows up to " .. right .. " wide"`);
+step('Raid setup: the length varies by 5 s by default; in seconds or in % of the length, one box for the one chosen', `local F = function() return WLX.cfg.fight end
+  assert(F().durationVarMode == "sec" and F().durationVarSec == 5 and F().durationVarPct == 10, "the sim's settings: " .. tostring(F().durationVarMode) .. " " .. tostring(F().durationVarSec))
+  local lab = MOCK.find("FontString", "Give or take"); local e, d
+  for _, f in ipairs(MOCK.frames) do if f.parent == lab.parent then if f.__kind == "EditBox" then e = f elseif f.__kind == "Button" and type(f.text) == "table" then d = f end end end
+  assert(e and d, "no box / choice beside Give or take"); WLX.refresh()
+  local foot = function() return MOCK.findLike("FontString", "^%d+ fights, ").text end
+  assert(e.text == "5" and d.text.text == "seconds", "shown: " .. e.text .. " " .. d.text.text); assert(foot() == "10 fights, 175-185 s", "the bottom line: " .. foot())
+  e:SetText("8"); e.scripts.OnEnterPressed(e); assert(F().durationVarSec == 8 and F().durationVarPct == 10, "typed seconds"); assert(foot() == "10 fights, 172-188 s", foot())
+  e:SetText("900"); e.scripts.OnEnterPressed(e); assert(F().durationVarSec == 600, "at most 600 s"); assert(foot() == "10 fights, 1-359 s", "never below 1 s: " .. foot())
+  e:SetText("-3"); e.scripts.OnEnterPressed(e); assert(F().durationVarSec == 0 and foot() == "10 fights, 180 s each", "0: " .. foot())
+  e:SetText("8"); e.scripts.OnEnterPressed(e)
+  e.scripts.OnEnter(e); local tipSec = GameTooltip.text; e.scripts.OnLeave(e)
+  d.scripts.OnClick(d); local pick; for _, f in ipairs(MOCK.frames) do if f.__kind == "FontString" and f.text == "% of the length" and f.parent ~= d and f.parent.shown and f.parent.scripts.OnClick then pick = f.parent end end
+  assert(pick, "no % in the list"); pick.scripts.OnClick(pick)
+  assert(F().durationVarMode == "pct" and e.text == "10" and d.text.text == "% of the length", "the % way: " .. tostring(F().durationVarMode) .. " " .. e.text .. " " .. d.text.text)
+  assert(foot() == "10 fights, 162-198 s", foot())
+  e:SetText("20"); e.scripts.OnEnterPressed(e); assert(F().durationVarPct == 20 and F().durationVarSec == 8, "typed %: only the % changes")
+  e:SetText("80"); e.scripts.OnEnterPressed(e); assert(F().durationVarPct == 50, "at most 50%"); e:SetText("20"); e.scripts.OnEnterPressed(e)
+  e.scripts.OnEnter(e); local tipPct = GameTooltip.text; e.scripts.OnLeave(e)
+  assert(tipSec:find("seconds", 1, true) and tipPct:find("percent", 1, true) and tipPct ~= tipSec, "tooltips: " .. tipSec .. " / " .. tipPct)
+  d.scripts.OnEnter(d); local tipD = GameTooltip.text; d.scripts.OnLeave(d); assert(tipD:find("Only the one chosen is used", 1, true), tipD)
+  local c = WLX.characterConfig(); assert(c.fight.durationVarMode == "pct" and c.fight.durationVarPct == 20, "your character is simmed with it")
+  WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(F().durationVarMode == "pct" and F().durationVarPct == 20 and F().durationVarSec == 8, "kept over a reload")
+  MOCK.click("Back to the sim's settings"); WLX.refresh(); assert(F().durationVarMode == "sec" and F().durationVarSec == 5 and e.text == "5" and d.text.text == "seconds", "back to the sim's settings")
+  local function x(o) return o.points[1][4] end
+  assert(x(lab) + #lab.text * 6 <= x(e) - 5, "the box over its label"); assert(x(e) + e.width <= x(d) - 4, "the box over the choice")
+  for _, it in ipairs({ "seconds", "% of the length" }) do assert(6 + #it * 6 + 14 <= d.width, it .. " wider than its box") end
+  local right = x(d) + d.width; assert(right <= 620 - 118 - 3 * 12 - 28, "wider than the page: " .. right)
+  return "5 s; 8 s; 600 at most; 20%; kept; back to 5 s; the row " .. right .. " wide"`);
 step('sim builds with your gear', 'WLX.db.options.weights = false; MOCK.click("Rank builds"); ' + pump + '; local r = WLX.lastResult; WLX.lastRank = r; assert(r.kind == "rank" and #r.rows == #WLX.BUILDS + 1, "rows " .. tostring(r.rows and #r.rows)); return r.rows[1].build.short .. " first with " .. string.format("%.1f", r.rows[1].res.dps) .. ", my character at place " .. (function() for i = 1, #r.rows do if r.rows[i].build.key == "character" then return i end end end)()');
 step('click a ranking row and go back', `local row; for _, f in ipairs(MOCK.frames) do if f.__kind == "Button" and f.onClick and f.shown then row = f; break end end
   assert(row, "no clickable row"); row.scripts.OnClick(row); assert(MOCK.findLike("FontString", "back to the ranking"), "no way back shown")
@@ -182,7 +211,20 @@ step('item link window: a ring against both rings', `MOCK.refItem = 1001; ItemRe
   return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%c", " / "))`);
 step('item link window: second click reuses the run as you are', `MOCK.refItem = 1003; ${frames}; MOCK.click("Sim this item"); local _, total = WLX.jobProgress(); assert(total == 150, "fights planned: " .. tostring(total)); ${pump}; ${frames}
   assert(WarlockSimItemPanel.text.text:find("Instead of Old Band", 1, true)); assert(WarlockSimItemPanel.text.text:find("You wear one of these already", 1, true))`);
-step('item link window: two-hand weapon, off-hand, worn item, not wearable, switched off', `MOCK.refItem = 1004; ${frames}; MOCK.click("Sim this item"); ${pump}; ${frames}
+step('item link window: unique rings (sim v237: Don Julio\'s and Don Rodrigo\'s Band, one of the two) only in the place of the one they clash with', `MOCK.items[19325] = { name = "Don Julio's Band", loc = 'INVTYPE_FINGER', class = 4, sub = 0, api = { ITEM_MOD_STAMINA_SHORT = 10 }, lines = { "Don Julio's Band", 'Unique', '+10 Stamina' } }
+  MOCK.items[21563] = { name = "Don Rodrigo's Band", loc = 'INVTYPE_FINGER', class = 4, sub = 0, api = { ITEM_MOD_STAMINA_SHORT = 6 }, lines = { "Don Rodrigo's Band", 'Unique', '+6 Stamina' } }
+  MOCK.items[1030] = { name = 'Rune Ring', loc = 'INVTYPE_FINGER', class = 4, sub = 0, api = { ITEM_MOD_STAMINA_SHORT = 4 }, lines = { 'Rune Ring', 'Unique-Equipped: Rune of Tests (1)', '+4 Stamina' } }
+  MOCK.items[1031] = { name = 'Other Rune Ring', loc = 'INVTYPE_FINGER', class = 4, sub = 0, api = { ITEM_MOD_STAMINA_SHORT = 5 }, lines = { 'Other Rune Ring', 'Unique-Equipped: Rune of Tests (1)', '+5 Stamina' } }
+  local function sim(id) MOCK.refItem = id; ${frames}; MOCK.click("Sim this item"); ${pump}; ${frames}; return WarlockSimItemPanel.text.text end
+  MOCK.equipped[12] = 19325; local t = sim(21563)
+  assert(t:find("Instead of Don Julio's Band", 1, true) and not t:find("Instead of Old Band", 1, true), "only in the place of Don Julio's Band: " .. t)
+  assert(t:find('Only one of "Don\\'s Band" can be worn', 1, true), "says why: " .. t)
+  t = sim(19325); assert(t:find("You are wearing this. It is worth", 1, true), "a unique ring you wear is not put in your other slot: " .. t)
+  MOCK.equipped[12] = 1030; t = sim(1031); assert(t:find("Instead of Rune Ring", 1, true) and not t:find("Instead of Old Band", 1, true) and t:find('Only one of "Rune of Tests"', 1, true), "a category of the tooltip: " .. t)
+  t = sim(19325); assert(t:find("Instead of Old Band", 1, true) and t:find("Instead of Rune Ring", 1, true) and not t:find("Only one of", 1, true), "no clash: both rings: " .. t)
+  MOCK.equipped[12] = 1003; ItemRefTooltip.shown = true
+  return "Don Rodrigo's Band in the place of Don Julio's Band only; a worn unique ring: its worth; a tooltip category"`);
+step('item link window: two-hand weapon, off-hand, worn item, not wearable, switched off',`MOCK.refItem = 1004; ${frames}; MOCK.click("Sim this item"); ${pump}; ${frames}
   assert(WarlockSimItemPanel.text.text:find("Instead of Short Blade and Orb", 1, true), WarlockSimItemPanel.text.text)
   assert(WarlockSimItemPanel.text.text:find("+15 spell power, +1% crit", 1, true), WarlockSimItemPanel.text.text)
   assert(WarlockSimItemPanel.text.text:find("Enchant ignored: +8 Intellect on Orb.", 1, true) and WarlockSimItemPanel.text.text:find("as you are (without the enchant)", 1, true), "the Orb's enchant: " .. WarlockSimItemPanel.text.text)
@@ -558,6 +600,14 @@ step('saved settings of the versions before get the new fight settings at their 
   s = WarlockSimDB.settings.fight; s.channelEndDelayMs = nil; s.clipReaction = nil   -- saved by a version without them
   MOCK.fire("ADDON_LOADED", "WarlockSim"); local f = WLX.cfg.fight; assert(f.latencyMs == 80 and f.channelEndDelayMs == 150 and f.clipReaction == true, "old settings: " .. tostring(f.latencyMs) .. " " .. tostring(f.channelEndDelayMs) .. " " .. tostring(f.clipReaction))
   f.latencyMs = 0; WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); WLX.refresh()`);
+step('saved settings from before the length variation in seconds: a saved 10% (the old default) moves to 5 s once, another % stays', `local s, f
+  WLX.cfg = WLX.newConfig(); WLX.saveSettings(); s = WarlockSimDB.settings.fight; s.durationVarMode = nil; s.durationVarSec = nil
+  MOCK.fire("ADDON_LOADED", "WarlockSim"); f = WLX.cfg.fight; assert(f.durationVarMode == "sec" and f.durationVarSec == 5 and f.durationVarPct == 10, "moved over: " .. tostring(f.durationVarMode))
+  WLX.saveSettings(); assert(WarlockSimDB.settings.fight.durationVarMode == "sec", "saved with the mode")
+  f.durationVarMode = "pct"; WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.durationVarMode == "pct", "a choice made afterwards stays")
+  s = WarlockSimDB.settings.fight; s.durationVarMode = nil; s.durationVarSec = nil; s.durationVarPct = 15
+  MOCK.fire("ADDON_LOADED", "WarlockSim"); f = WLX.cfg.fight; assert(f.durationVarMode == "pct" and f.durationVarPct == 15, "a % from a code stays: " .. tostring(f.durationVarMode))
+  WLX.cfg = WLX.newConfig(); WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); WLX.refresh(); assert(WLX.cfg.fight.durationVarMode == "sec")`);
 step('the tip fits on one line', `WLX.refresh(); local t = MOCK.findLike("FontString", "^|cff9482c9Tip:|r "); assert(t, "no tip"); local plain = t.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
   assert(#plain <= 60, "the tip is " .. #plain .. " characters: " .. plain); return plain`);
 step('a worn trinket and main-hand enchant with an effect count in the fight, and go with the item in an item sim', `MOCK.items[18820] = { name = 'Talisman of Ephemeral Power', loc = 'INVTYPE_TRINKET', class = 4, sub = 0, api = {},

@@ -1178,11 +1178,26 @@ local function buildRaidPage(p)
   header('fight', 'Fight')
   local r = row(24, 'fight')
   label(r, 'Length (s)', 8)
-  place(r, keep(Edit(r, 50, function() return f().duration end, function(v) f().duration = math.max(10, math.min(1800, v)) end, 'Each fight lasts this long, give or take 10%.')), 100)
+  place(r, keep(Edit(r, 50, function() return f().duration end, function(v) f().duration = math.max(10, math.min(1800, v)) end,
+    'How long a fight lasts, in seconds. Each fight is a little shorter or longer than this: by up to the amount in "Give or take" below.')), 100)
   label(r, 'Targets', 170)
   place(r, keep(Dropdown(r, 50, function() return { { value = 1, label = '1' }, { value = 2, label = '2' }, { value = 3, label = '3' } } end,
     function() return f().targets end, function(v) f().targets = v end, 'With 2 or 3 targets, Bane of Havoc (if talented) copies damage to the second one.')), 222)
   place(r, keep(Check(r, 'DoTs on all targets', function() return f().multiDot end, function(v) f().multiDot = v end, 'With 2 or 3 targets: your DoTs and curse are kept up on the extra targets too.')), 280)
+  -- the length variation: in seconds (the sim's default, 5) or in percent of the length; one box, for the one chosen
+  r = row(24, 'fight')
+  local function bySec() return f().durationVarMode == 'sec' end
+  label(r, 'Give or take', 8)
+  place(r, keep(Edit(r, 36, function() if bySec() then return f().durationVarSec or 0 end return f().durationVarPct or 0 end, function(v)
+    if bySec() then f().durationVarSec = math.max(0, math.min(600, v)) else f().durationVarPct = math.max(0, math.min(50, v)) end
+  end, function()
+    return (bySec() and 'Each fight is shorter or longer than the length above by up to this many seconds'
+      or 'Each fight is shorter or longer than the length above by up to this many percent of it')
+      .. ', a different amount in every fight, so that the result does not hang on one exact fight length. 0 = every fight exactly as long.'
+  end)), 100)
+  place(r, keep(Dropdown(r, 110, function() return { { value = 'sec', label = 'seconds' }, { value = 'pct', label = '% of the length' } } end,
+    function() return bySec() and 'sec' or 'pct' end, function(v) f().durationVarMode = v end,
+    'Whether "Give or take" counts in seconds or in percent of the length. Only the one chosen is used.\n\nThe sim starts with 5 seconds. A settings code from the website made before this choice existed keeps its percent.')), 142)
   r = row(24, 'fight')
   label(r, 'Pop cooldowns', 8)
   place(r, keep(Dropdown(r, 190, function()
@@ -1190,7 +1205,7 @@ local function buildRaidPage(p)
   end, function()
     local v = WL.cfg.options.activesPolicy
     return (v == 'pull' or v == 'doom' or v == 'execute') and v or 'doom'
-  end, function(v) WL.cfg.options.activesPolicy = v end, 'When the racial cooldown, the Spellblasting potion and Power Infusion are used for the first time. Afterwards each is used again whenever it is ready.\n\n"When Bane of Doom explodes": when the first Bane of Doom explodes (earlier if waiting would cost a use). A cooldown that would lose more than a quarter of a use by waiting is used right before the first filler cast (Shadow Bolt and the like), once the opening DoTs are up. Eureka! is always used right before a filler.\n\nWith a build that never casts Bane of Doom (the Wrack builds): right before the first Wrack or Shadow Bolt, once the DoTs and the curse are up. Blood Fury and Power Infusion also wait for the last 17 s of a Bane of Agony with Amplify Curse, its strongest ticks. Berserking stays on the pull.')), 100)
+  end, function(v) WL.cfg.options.activesPolicy = v end, 'When the racial cooldown, the Spellblasting potion and Power Infusion are used for the first time. Afterwards each is used again whenever it is ready.\n\n"When Bane of Doom explodes": when the first Bane of Doom explodes (earlier if waiting would cost a use). If the explosion comes while a Life Tap or a curse is cast, they are used right before that one. A cooldown that would lose more than a quarter of a use by waiting is used right before the first filler cast (Shadow Bolt and the like), once the opening DoTs are up. Eureka! is always used right before a filler.\n\nWith a build that never casts Bane of Doom (the Wrack builds): right before the first Wrack or Shadow Bolt, once the DoTs and the curse are up. Blood Fury and Power Infusion also wait for the last 17 s of a Bane of Agony with Amplify Curse, its strongest ticks. Berserking stays on the pull.')), 100)
   r = row(24, 'fight')
   label(r, 'Trinkets', 8)
   place(r, keep(Dropdown(r, 190, function()
@@ -1209,7 +1224,8 @@ local function buildRaidPage(p)
   place(r, keep(Dropdown(r, 130, typeList(WL.ZONE_TYPES), function() return f().zone or '' end, function(v) f().zone = v end,
     'Where the fight is. Only some trinkets and set bonuses care ("This effect is doubled in ... areas"): Briarwood Reed (Marsh / Swamp), Golden Banana, Rune of Perfection, Enriched Seal (Forest / Grassland), Second Wind (Mountainous), Rotmender\'s Raiment (Haunted / Wasteland), Violet Sorcerer\'s Vestments (Stronghold / City) and more.\n\n"Not set": none of those bonuses count.')), 268)
   r = row(24, 'fight')
-  place(r, keep(Check(r, 'Keep Curse of the Elements up', function() return WL.cfg.options.useCurseOfElements end, function(v) WL.cfg.options.useCurseOfElements = v end)), 6)
+  place(r, keep(Check(r, 'Keep Curse of the Elements up', function() return WL.cfg.options.useCurseOfElements end, function(v) WL.cfg.options.useCurseOfElements = v end,
+    'Your Curse of the Elements on the boss. It comes first in every ready build, because the other casters of the raid need it at once, and it is cast again when 3 seconds or less are left.\n\nOff: you never cast it. If another Warlock keeps it up, tick it under "On the boss" instead.')), 6)
   header('fightMore', 'More fight settings', 'Precast, movement, hits taken, latency, your reaction after a channel.')
   r = row(24, 'fightMore')
   label(r, 'Precast', 8)
@@ -1538,7 +1554,11 @@ function WL.refresh()
   local click = WL.itemClickText()
   foot.tip:SetText(click and ('|cff9482c9Tip:|r ' .. click .. ' any item to sim what it is worth.')
     or 'Item sims are switched off (Items, "Sim an item with").')
-  foot.fights:SetText(string.format('%d fights, %d s each', opts().fights or 0, floor((WL.cfg.fight.duration or 0) + 0.5)))
+  local F = WL.cfg.fight                                  -- the length with its variation: "10 fights, 175-185 s"
+  local d = F.duration or 0
+  local v = F.durationVarMode == 'sec' and math.min(F.durationVarSec or 0, math.max(0, d - 1)) or d * (F.durationVarPct or 0) / 100
+  if v >= 0.5 then foot.fights:SetText(string.format('%d fights, %d-%d s', opts().fights or 0, floor(d - v + 0.5), floor(d + v + 0.5)))
+  else foot.fights:SetText(string.format('%d fights, %d s each', opts().fights or 0, floor(d + 0.5))) end
   WL.saveSettings()
 end
 WL.onJobEnd = function(res, err)

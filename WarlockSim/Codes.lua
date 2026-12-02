@@ -269,6 +269,8 @@ function WL.applySettings(c, o)
   if type(o.fight) == 'table' then
     if o.fight.channelEndDelayMs == nil then c.fight.channelEndDelayMs = WL.DEFAULT_CONFIG.fight.channelEndDelayMs end
     if o.fight.clipReaction == nil then c.fight.clipReaction = WL.DEFAULT_CONFIG.fight.clipReaction end
+    -- sim v237: a code from before the length variation in seconds was made with the % one; it keeps that, whatever was set.
+    if o.fight.durationVarMode == nil then c.fight.durationVarMode = 'pct' end
   end
   local pairsOf = { { 'buffs', 'buffs' }, { 'debuffs', 'debuffs' }, { 'cons', 'consumables' } }
   for i = 1, 3 do

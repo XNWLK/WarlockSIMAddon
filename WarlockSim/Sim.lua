@@ -569,6 +569,17 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if g == 1 or (g == 2 and (ACT_TL.pi or (activesOk(key, PI or NONE) and not ampHold()))) then if usePowerInfusion() then slotUsed('pi') end end
       gateKey = nil
     end
+    -- Sim v237 (the sim's popForBoom): under 'doom' the explosion can fall inside the GCD of a Life Tap or a curse, where
+    -- nothing is popped (only before damaging casts), and the first use came after it. Then the cooldowns go right before
+    -- that Life Tap / curse. popFill false: not a filler (Eureka! waits for one).
+    TR.popForBoom = function(key)
+      if ACT_POL ~= 'doom' or ACT_TL or actOpen then return end
+      local d = dots.baneOfDoom
+      if not d or d.expires <= S.t + EPS then return end
+      local toBoom = d.expires - S.t
+      if toBoom > S.remaining or toBoom > gcd() + EPS then return end
+      popFill = false; popActives(key); popFill = nil
+    end
   end
   -- Mana potion / rune: when at least their amount of mana is missing.
   local function useManaItems()
@@ -732,7 +743,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local TRD = {}                                                -- procs on any damage of yours (Bolt's Charged Eyeball)
   for i = 1, NTRK do local p = TRK[i].fx.proc; if p and p.onDamage then TRD[#TRD + 1] = TRK[i] end end
   local REV
-  for i = 1, #EPR do eps[EPR[i].id] = { upTo = -1 }; if not REV and EPR[i].fx.proc.kind == 'crit' then REV = EPR[i] end end
+  for i = 1, #EPR do eps[EPR[i].id] = { upTo = -1, cdUntil = -1 }; if not REV and EPR[i].fx.proc.kind == 'crit' then REV = EPR[i] end end
   TR.REV = REV
   local function epUp(x) return eps[x.id].upTo > S.t + EPS end
   local function trUp(x) return trs[x.slot].upTo > S.t + EPS end
@@ -841,12 +852,14 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   for i = 1, #IFX do ifs[IFX[i].id] = { icdUntil = -1 } end
   TR.landCT = 0
   -- areaCast (sim v224): an extra target of an area channel's cast; only an item with areaCastPerTarget rolls on it.
-  TR.itemOnLand = function(ti, castT, areaCast)
+  -- aoe (sim v237): Rain of Fire's cast, on the boss and on each enemy in its area, priced on WL.AREA_CAST_S (1 s, below
+  -- minCast; before: max(minCast, 0) = 1.5 s).
+  TR.itemOnLand = function(ti, castT, areaCast, aoe)
     for i = 1, #IFX do
       local x = IFX[i]
       local p, st = x.fx.proc, ifs[x.id]
       if p.kind == 'ppmCast' and not (S.t < st.icdUntil - EPS) and not (areaCast and not p.areaCastPerTarget)
-        and not (Rproc() >= p.procsPerMin * max(p.minCast, castT or 0) / 60) then
+        and not (Rproc() >= p.procsPerMin * (aoe and WL.AREA_CAST_S or max(p.minCast, castT or 0)) / 60) then
         st.icdUntil = S.t + p.icd
         if p.mana and p.mana ~= 0 then                       -- also when its hit is resisted (sim v224: Kindling Stave has none)
           local g = min(p.mana, stats.maxMana - S.mana)
@@ -882,7 +895,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         if u.kind == 'spStack' and st.n >= u.casts then st.upTo = -1 end
       end
       if u and u.kind == 'dmgAfter' and st.pending > 0 then st.pending = st.pending - 1; if st.pending == 0 then trHit(x, u) end end
-      if p and not p.onDamage and not (p.icd and S.t < st.icdUntil - EPS) and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then   -- onlyVs: Scented Runewood Brooch, Furbolg only
+      -- onManaCast (sim v237: Magister's / Devout 5) rolls in TR.onManaCast instead
+      if p and not p.onDamage and not p.onManaCast and not (p.icd and S.t < st.icdUntil - EPS) and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then   -- onlyVs: Scented Runewood Brooch, Furbolg only
         if p.icd then st.icdUntil = S.t + p.icd end             -- Draconic Infused Emblem: 60 s internal cooldown
         if p.kind == 'dmg' then trHit(x, p)                     -- Cursed Murloc Eye, Necropile Raiment: a hit
         elseif p.kind == 'mana' then                            -- Magister's / Devout 5
@@ -896,23 +910,50 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local p = x.fx.proc
       if p.kind == 'dmg' then                                   -- Dismantle: against Mechanical only, a guessed chance (sim v207)
         if WL.fxOn(cfg, p) and Rproc() * 100 < (cb.dismantleChancePct ~= nil and cb.dismantleChancePct or p.chancePct) then trHit({ id = 'ench' .. x.id, fx = x.fx }, p) end
-      elseif (p.kind == 'sp' or p.kind == 'spiPct') and Rproc() * 100 < p.chancePct then
-        eps[x.id].upTo = S.t + p.duration
-        if p.mana then local g = min(p.mana, stats.maxMana - S.mana); S.mana = S.mana + g; res.manaFromConsumables = (res.manaFromConsumables or 0) + g end
+      elseif p.kind == 'sp' or p.kind == 'spiPct' then TR.epRoll(x) end
+    end
+  end
+  -- A buff enchant's roll (Grand Sorcerer / Arcanist, Insight; the sim's epRoll). Sim v237: cd - no roll for cd s after a
+  -- gain (Insight: 35%, 45 s; before: 5.4%, no cooldown).
+  TR.epRoll = function(x)
+    local p, st = x.fx.proc, eps[x.id]
+    if p.cd and S.t < st.cdUntil - EPS then return end
+    if Rproc() * 100 < p.chancePct then
+      st.upTo = S.t + p.duration; if p.cd then st.cdUntil = S.t + p.cd end
+      if p.mana then local g = min(p.mana, stats.maxMana - S.mana); S.mana = S.mana + g; res.manaFromConsumables = (res.manaFromConsumables or 0) + g end
+    end
+  end
+  -- Sim v237 (the sim's trOnManaCast): onManaCast set procs (Magister's / Devout 5) roll on every cast of yours that costs
+  -- mana, when it is made - landed, missed, damaging or not (curses, Hellfire, summons, Bane of Havoc) - never on Life Tap.
+  -- TR.MCL: those effects (that count in this fight), in the order worn; nil: none.
+  for i = 1, NTRK do
+    local p = TRK[i].fx.proc
+    if p and p.onManaCast and WL.fxOn(cfg, p) then TR.MCL = TR.MCL or {}; TR.MCL[#TR.MCL + 1] = TRK[i] end
+  end
+  TR.onManaCast = function()
+    local l = TR.MCL
+    for i = 1, #l do
+      local p = l[i].fx.proc
+      if not (Rproc() * 100 >= p.chancePct) then
+        local mg = min(p.amount * trMult(p), stats.maxMana - S.mana)
+        S.mana = S.mana + mg; res.manaFromConsumables = (res.manaFromConsumables or 0) + mg
       end
     end
   end
   -- A landing on an extra target (ti > 1) rolls only the set procs that roll once per target (perTarget: Necropile
   -- Raiment 3, Violet Sorcerer's Vestments 4; sim v209); trinkets and enchants count your casts on the boss only.
+  -- Sim v237: Draconic Infused Emblem (perTarget, kind 'sp') rolls here too; Insight (an enchant with a cd) rolls on a cast
+  -- at an extra target as on one at the boss - one roll per cast.
   TR.onLandX = function(ti, key)
     for i = 1, NTRK do
       local x = TRK[i]
       local p = x.fx.proc
       if p and p.perTarget and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then
         if p.kind == 'dmg' then trHit(x, p, ti)
-        elseif p.kind == 'castRegen' then trs[x.slot].procUntil = S.t + p.duration end
+        elseif p.kind == 'castRegen' or p.kind == 'sp' then trs[x.slot].procUntil = S.t + p.duration end
       end
     end
+    for i = 1, #EPR do if EPR[i].fx.proc.cd then TR.epRoll(EPR[i]) end end
   end
   -- Sim v229 (sim trOnCurse): a proc with onCurse also rolls on a landed curse that deals no damage (Curse of the Elements,
   -- on any target; Bane of Havoc's cast): "on harmful spellcast". Only buff procs (kind 'sp') use it. TR.C: any such proc.
@@ -1493,6 +1534,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local instantTrance = key == 'shadowBolt' and buff('shadowTrance')
     local paid = effectiveCost(key)
     S.mana = S.mana - paid
+    if TR.MCL and e.cost > 0 then TR.onManaCast() end   -- sim v237: a cast that costs mana (its spell's cost)
     if paid > 0 then
       if castT > EPS and s.kind ~= 'channel' then S.spendAt = S.t + castT else S.lastSpend = S.t end
     end
@@ -1531,8 +1573,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       -- Hellfire's cast targets you and rolls nothing (castOnSelf, sim v209): no item, set, trinket or enchant procs, no
       -- Touch of the Grave, no Judgement of Wisdom. Its ticks never did.
       if not s.castOnSelf then
-        if #IFX > 0 then TR.itemOnLand(0, 0) end          -- on cast (a channel prices as an instant), not on its ticks
-        if #IFX > 0 and s.aoe then for ati = 2, S.multiTargets do TR.itemOnLand(ati, 0, true) end end   -- sim v224: Rain of Fire's cast on each enemy in its area (Kindling Stave)
+        if #IFX > 0 then TR.itemOnLand(0, 0, false, s.aoe) end   -- on cast (a channel prices as an instant; sim v237: Rain of Fire's on 1 s), not on its ticks
+        if #IFX > 0 and s.aoe then for ati = 2, S.multiTargets do TR.itemOnLand(ati, 0, true, true) end end   -- sim v224: Rain of Fire's cast on each enemy in its area (Kindling Stave)
         if TR.A and s.aoe then for ati = 2, S.multiTargets do TR.onAreaCast(key) end end   -- sim v230: Draconic Infused Emblem once more per extra enemy
         touchOfTheGrave(0, key)
         jowProc(false)
@@ -1678,7 +1720,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     S.brandCharges = S.brandCharges - 1
     local db, school = cfg.demonicBrand, build.pet == 'imp' and 'fire' or 'shadow'
     local m = petMult(school)
-    local amt = ((db.baseMin + db.baseMax) / 2 + db.shadowSpCoef * (warlockSpNow() + (stats.schoolSp.shadow or 0))) * m
+    -- Sim v237: Blood Fury multiplies the Shadow-only part as well (before: warlockSpNow() + Shadow spell power unscaled)
+    local bsp = stats.sp + (stats.schoolSp.shadow or 0) + potSp() + (TRX and TR.sp(nil) or 0)
+    if FURY and buff('bloodFury') then bsp = bsp * (1 + FURY / 100) end
+    local amt = ((db.baseMin + db.baseMax) / 2 + db.shadowSpCoef * bsp) * m
     amt = amt * petResRoll(petRes(school, 'brand'))            -- partial resists
     deal('pet:brand', amt, false, false)
     local r = row('pet:brand'); r.casts = r.casts + 1
@@ -1795,6 +1840,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     nb.sacrifice = from; nb.pet = nil; P = nil; rebuild(nb)
     cds.felDomination = S.t + PS.felDom.cd
     S.mana = S.mana - cost; minManaCheck()
+    if TR.MCL and cost > 0 then TR.onManaCast() end        -- sim v237: a summon costs mana
     if cost > 0 then S.lastSpend = S.t end
     local castT, gcdT = summonCast() / hasteFactor(), gcd()
     S.busyUntil = S.t + castT; S.gcdReady = S.t + gcdT
@@ -2000,6 +2046,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       -- Patch of 2026-11-10: it takes a global cooldown (before: off the GCD, the in-game bug the patch fixed).
       local hg = gcd()
       S.mana = S.mana - tbl.baneOfHavoc.cost; buffs.havoc = S.t + SPELLS.baneOfHavoc.duration
+      if TR.MCL and tbl.baneOfHavoc.cost > 0 then TR.onManaCast() end   -- sim v237
       if tbl.baneOfHavoc.cost > 0 then S.lastSpend = S.t end
       local r = row('baneOfHavoc'); r.casts = r.casts + 1; r.castTime = r.castTime + hg
       if #IFX > 0 then TR.itemOnLand(HAV_T, 0) end         -- a curse on target 2 (sim v202)
@@ -2017,10 +2064,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if not key and TL and TL.wake ~= nil and TL.wake > S.t + EPS then res.idle = res.idle + (TL.wake - S.t); scheduleDecide(TL.wake); return end
     if not key and MV and fight.lifeTapWhileMoving and S.mana < stats.maxMana - EPS and canTap() then lifeTap(true); return end
     if not key then res.idle = res.idle + 0.1; scheduleDecide(S.t + 0.1); return end
-    if key == 'lifeTap' then lifeTap(); return end
+    if key == 'lifeTap' then TR.popForBoom('lifeTap'); lifeTap(); return end   -- popForBoom: sim v237
     if sub(key, 1, 5) == 'swap:' then doSwap(sub(key, 6)); return end
     -- Racial cooldowns fire only right before an actual damaging cast (never before a curse or a Life Tap).
     local damaging = SPELLS[key].kind ~= 'utility'
+    if not damaging then TR.popForBoom(key) end             -- sim v237: the Doom explosion in a curse's GCD
     if damaging and S.mana >= discountedCost(key) then
       if ACTS.hasFill then                                 -- the opener rule (sim v212)
         local a = ACTS[index]
@@ -2030,7 +2078,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
     if S.mana < effectiveCost(key) then
       if stats.maxMana < effectiveCost(key) then res.oom = res.oom + 1; scheduleDecide(S.t + 1); return end
-      lifeTap(); return
+      TR.popForBoom('lifeTap'); lifeTap(); return          -- popForBoom: sim v237
     end
     startCast(key, target, false, index)
   end
@@ -2086,6 +2134,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local preGcd = max(0, gcd() - preCast)
     S.mana = S.mana - preCost
     if preCost > 0 then S.lastSpend = 0 end
+    if TR.MCL and preCost > 0 then TR.onManaCast() end     -- sim v237
     if tbl[PRE].cd ~= 0 then cds[PRE] = tbl[PRE].cd end
     if SPELLS[PRE].shards then S.shards = S.shards - SPELLS[PRE].shards end
     S.gcdReady = preGcd
@@ -2238,10 +2287,25 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 end
 
 -- Seed and length of fight i (0-based) of a run. Fight length varies per fight (uniform +-durationVarPct).
+-- Sim v237: durationVarMode 'sec' = +- durationVarSec seconds instead of +- durationVarPct % (the same draw; the % way keeps
+-- its exact arithmetic).
 function WL.fightParams(cfg, i)
-  local fseed = (cfg.fight.seed * 7919 + i) % TWO32
-  local vp = cfg.fight.durationVarPct or 0
-  return fseed, cfg.fight.duration * (1 + vp / 100 * (2 * makeRng(xorSeed(fseed, 0x5bd1e995))() - 1))
+  local F = cfg.fight
+  local fseed = (F.seed * 7919 + i) % TWO32
+  local u = 2 * makeRng(xorSeed(fseed, 0x5bd1e995))() - 1
+  if F.durationVarMode == 'sec' then return fseed, max(1, F.duration + (F.durationVarSec or 0) * u) end
+  return fseed, F.duration * (1 + (F.durationVarPct or 0) / 100 * u)
+end
+-- +- how many seconds a fight's length may vary, and its label ("+-10%" / "+-15 s"; '' for none) (sim v237; the sim's
+-- WL.durVarSec / WL.durVarText, with "±" as there)
+function WL.durVarSec(F)
+  if F.durationVarMode == 'sec' then return min(F.durationVarSec or 0, max(0, F.duration - 1)) end
+  return F.duration * (F.durationVarPct or 0) / 100
+end
+function WL.durVarText(F)
+  local function n(x) return x == floor(x) and string.format('%d', x) or tostring(x) end
+  if F.durationVarMode == 'sec' then return ((F.durationVarSec or 0) ~= 0) and '\194\177' .. n(F.durationVarSec) .. ' s' or '' end
+  return ((F.durationVarPct or 0) ~= 0) and '\194\177' .. n(F.durationVarPct) .. '%' or ''
 end
 
 local ROW_FIELDS = { 'casts', 'landed', 'misses', 'crits', 'hits', 'ticks', 'tickCrits', 'dmg', 'castTime', 'glances', 'threat' }

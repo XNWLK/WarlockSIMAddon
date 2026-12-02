@@ -359,6 +359,50 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     noSiphon(b); } }),
   S('wrack DS: without Siphon Life, its rule in a group', [], { builds: ['wrack_ds'], races: ['orc'], problems: 1, mod: b => {
     noSiphon(b); b.groups = { Spare: ['rule:1'] }; } }),
+  // sim v237 (the rules of v237; the has keys are listed above noteRules): Curse of the Elements recast with 3 s left
+  S('v237: Curse of the Elements again with 3 s left, 400 s', [['fight.duration', 400]], { builds: ['demo_pact_succ_sb', 'destro_incin_imp', 'wrack_ds'], races: ['orc', 'undead'], has: ['coeRefresh'] }),
+  S('v237: Curse of the Elements again with 3 s left, 3 targets multi-DoT, 400 s', [['fight.duration', 400], ['fight.targets', 3], ['fight.multiDot', true]],
+    { builds: ['sm_ruin_classic', 'destro_incin_succ'], races: ['gnome', 'orc'], has: ['coeRefresh', 'coeRefreshX'] }),
+  // Insight: 35% per landing, 45 s cooldown, a cast at an extra target rolls too (one roll per cast)
+  S('v237: Insight on extra targets, 3 targets multi-DoT', [['gearBuilder', { on: true, slots: { mainHand: { id: 1 } }, enchants: { mainHand: { id: 8216 } } }],
+    ['fight.targets', 3], ['fight.multiDot', true], ['fight.duration', 300], ['gear.spi', 60]], { builds: ['sm_ruin_classic', 'demo_pact_fire', 'destro_incin_succ'], has: ['buffX:Insight'] }),
+  // Draconic Infused Emblem rolls on the 2nd / 3rd target's hits too
+  S('v237: Draconic Emblem on extra targets, 3 targets multi-DoT, dragonkin', [['gearBuilder', { on: true, slots: { trinket1: { id: 22268 } } }], ['fight.targets', 3], ['fight.multiDot', true], ['fight.bossType', 'dragonkin']],
+    { builds: ['demo_pact_succ_sb', 'destro_incin_imp', 'wrack_ds'], races: ['orc', 'troll'], has: ['buffX:Draconic Infused Emblem'] }),
+  // Rain of Fire's cast priced at 1 s for the items that proc on cast time, on every enemy in its area (Blade of Eternal Darkness too now)
+  S('v237: Blade of Eternal Darkness on Rain of Fire casts, 3 targets', [['gearBuilder', { on: true, slots: { mainHand: { id: 17780 } } }], ['fight.targets', 3], ['fight.duration', 240]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire'], rotation: r => r.slice(0, -1).concat(['rainOfFire']), has: ['rofProc:trinket:17780'] }),
+  S('v237: Kindling Stave on Rain of Fire casts, 2 targets, a plant', [['gearBuilder', { on: true, slots: { mainHand: { id: 11750 } } }], ['fight.targets', 2], ['fight.bossType', 'plant']],
+    { builds: ['destro_incin_imp'], races: ['orc', 'gnome', 'undead'], rotation: r => r.slice(0, -1).concat(['rainOfFire']), has: ['rofProc:trinket:11750'] }),
+  // Blood Fury raises Demonic Brand's Shadow-only spell power too
+  S('v237: Blood Fury and Demonic Brand, Shadow spell power', [['options.activesPolicy', 'pull'], ['gear.shadowSp', 40], ['consumables.majorSpellblasting.on', true]],
+    { builds: ['demo_pact_succ_sb', 'demo_pact_fire'], races: ['orc'], has: ['brandFury'] }),
+  // Magister's / Devout 5: every cast that costs mana (curses, Bane of Havoc, Hellfire, summons, the precast), never Life Tap
+  S("v237: Magister's 5 on curses and Bane of Havoc, 2 targets", [['gearBuilder', { on: true, slots: { head: { id: 16686 }, chest: { id: 16688 }, legs: { id: 16687 }, hands: { id: 16684 }, feet: { id: 16682 } } }],
+    ['fight.targets', 2], ['gear.int', 20], ['gear.spi', 0], ['fight.duration', 240]], { builds: ['destro_incin_succ', 'destro_incin_ds', 'demo_pact_fire'], has: ['manaCast:baneOfHavoc', 'manaCast:curseOfElements'] }),
+  S("v237: Magister's 5 on Hellfire, 3 targets", [['gearBuilder', { on: true, slots: { head: { id: 16686 }, chest: { id: 16688 }, legs: { id: 16687 }, hands: { id: 16684 }, feet: { id: 16682 } } }],
+    ['fight.targets', 3]], { builds: ['destro_incin_imp'], races: ['orc', 'gnome', 'human'], rotation: r => r.slice(0, -1).concat(['hellfire']), has: ['manaCast:hellfire'] }),
+  S("v237: Vestments of the Devout 5 on the precast and a summon", [['gearBuilder', { on: true, slots: { head: { id: 16693 }, chest: { id: 16690 }, legs: { id: 16694 }, hands: { id: 16692 }, feet: { id: 16691 } } }],
+    ['fight.precast', 'soulFire']], { builds: ['demo_pact_succ_sb'], rotation: r => ['swapToImp'].concat(r), fights: 12, has: ['manaCast:precast', 'manaCast:summon:imp'],
+    mod: b => { b.talents.felDomination = 1; b.talents.agonizingFlames = 2; } }),   // the swap needs Fel Domination
+  // Blood Fury / the potion / Power Infusion right before a Life Tap or a curse whose GCD holds the Doom explosion
+  S('v237: cooldowns at the Doom explosion before a Life Tap or a curse, 120 s', [['fight.duration', 120], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true]],
+    { builds: ['demo_pact_fire', 'demo_pact_succ_sb', 'sm_ruin_classic', 'destro_incin_succ'], races: ['orc', 'troll', 'gnome'], fights: 12, has: ['boomPop:Blood Fury', 'boomPopTap:Power Infusion'] }),
+  // ... before a Life Tap for mana (no Life Tap action in the priority: every Life Tap is one for the next cast's mana)
+  S('v237: cooldowns at the Doom explosion before a Life Tap for mana, low mana', [['fight.duration', 120], ['gear.int', 0], ['gear.spi', 0], ['gear.mp5', 0], ['buffs.*.on', false],
+    ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true]], { builds: ['demo_pact_fire', 'sm_ruin_classic', 'destro_incin_succ'], races: ['orc', 'troll'], fights: 12,
+    rotation: r => r.filter(k => !/^lifeTap/.test(k)), has: ['boomPopTap:Blood Fury', 'boomPopTap:Major Spellblasting Potion'] }),
+  // ... before a curse: an own rule casts Curse of the Elements while Bane of Doom has 3 s or less left
+  S('v237: cooldowns at the Doom explosion before a curse', [['fight.duration', 150], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true]],
+    { builds: ['demo_pact_fire', 'sm_ruin_classic', 'destro_incin_succ'], races: ['orc', 'troll'], has: ['boomPopCurse:Berserking', 'boomPopCurse:Power Infusion'], mod: b => {
+      b.rules = [{ spell: 'curseOfElements', when: { t: 'all', c: [{ t: 'dot', spell: 'baneOfDoom', op: '>', v: 0 }, { t: 'dot', spell: 'baneOfDoom', op: '<=', v: 3 }] } }];
+      b.rotation = ['rule:0'].concat(b.rotation); } }),
+  // fight length: +- seconds (the default now), +- % (codes made before), none, and a draw below 1 s
+  S('v237: fight length +-10% (the way before)', [['fight.durationVarMode', 'pct']]),
+  S('v237: fight length without variation', [['fight.durationVarSec', 0]], { builds: ['wrack_ds', 'destro_incin_imp'], races: ['orc'] }),
+  S('v237: fight length +-30 s of a 20 s fight', [['fight.duration', 20], ['fight.durationVarSec', 30]], { builds: ['demo_pact_fire', 'wrack_ds'], races: ['orc', 'undead'], fights: 12, has: ['durClamp'] }),
+  // demons: their own crit + your gear's crit, the rule before the patch of 2026-12-01 (petCrit.fromOwner false; the default is true now)
+  S('demons: own crit + gear crit (before the patch of 2026-12-01)', [['petCrit.fromOwner', false], ['gear.critPct', 12]], { builds: ['demo_pact_succ_sb', 'destro_incin_imp', 'wrack_succubus', 'demo_pact_fire'] }),
 ];
 
 const builds = WL.BUILDS.slice();
@@ -379,13 +423,55 @@ function near(a, b) { return a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Ma
 const ACTIVE_NAMES = {};
 Object.keys(WL.DEFAULT_CONFIG.buffs).forEach(k => { const x = WL.DEFAULT_CONFIG.buffs[k]; if (x.spellDmgPct) ACTIVE_NAMES[x.name] = true; });
 Object.keys(WL.DEFAULT_CONFIG.consumables).forEach(k => { const x = WL.DEFAULT_CONFIG.consumables[k]; if (x.spPotion) ACTIVE_NAMES[x.name] = true; });
+const isActive = e => e.type === 'racial' || e.type === 'trinket' || ((e.type === 'buff' || e.type === 'consumable') && ACTIVE_NAMES[e.spell]);
 function noteUses(seen, log) {
   const boom = log.filter(e => e.type === 'tick' && e.spell === 'baneOfDoom')[0];
-  log.filter(e => e.type === 'racial' || e.type === 'trinket' || ((e.type === 'buff' || e.type === 'consumable') && ACTIVE_NAMES[e.spell])).forEach(e => {
+  log.filter(isActive).forEach(e => {
     seen['use:' + e.spell] = (seen['use:' + e.spell] || 0) + 1;
     if (boom && e.t < boom.t - 10) seen['early:' + e.spell] = (seen['early:' + e.spell] || 0) + 1;
   });
 }
+// sim v237: what the new rules did in one fight's log (has / hasNot keys):
+//   'boomPop:Name'  a cooldown used right before a Life Tap or a curse whose GCD holds the first Doom explosion (popForBoom);
+//                   'boomPopTap:Name' / 'boomPopCurse:Name' the same before a Life Tap / a curse
+//   'buffX:Name'    a buff gained right after a hit / DoT landed on an extra target (Insight, Draconic Infused Emblem per target)
+//   'manaCast:key'  a mana-costing-cast set proc (Magister's / Devout 5) right before the cast of key (curses, Havoc, summons,
+//                   the precast, misses)
+//   'rofProc:key'   an item proc (Blade of Eternal Darkness, Kindling Stave) on a Rain of Fire cast
+//   'brandFury'     a Demonic Brand hit while Blood Fury is up
+//   'coeRefresh' / 'coeRefreshX'  Curse of the Elements cast on the boss / an extra target while the last one still lasted
+const SET_MANA_NAMES = {};
+Object.keys(WL.SET_FX || {}).forEach(k => { const s = WL.SET_FX[k]; Object.keys(s.at).forEach(n => { if (s.at[n].onManaCast) SET_MANA_NAMES[s.name] = true; }); });
+const BF_DUR = (() => { let d = 0; Object.keys(WL.RACES).forEach(r => (WL.RACES[r].racials || []).forEach(x => { if (x.name === 'Blood Fury') d = x.duration; })); return d; })();
+const COE_DUR = WL.SPELLS.curseOfElements.duration;
+const isX = s => /^x\d:/.test(s || '');
+function noteRules(seen, log) {
+  const add = k => { seen[k] = (seen[k] || 0) + 1; };
+  const boom = log.filter(e => e.type === 'tick' && e.spell === 'baneOfDoom')[0];
+  let bfUntil = -1, lastCast = null;
+  const coeAt = {};
+  log.forEach((e, i) => {
+    if (e.type === 'racial' && e.spell === 'Blood Fury') bfUntil = e.t + BF_DUR;
+    if (e.type === 'pet' && e.spell === 'pet:brand' && e.t < bfUntil - 1e-6) add('brandFury');
+    const nextCast = () => { for (let j = i + 1; j < log.length && log[j].t === e.t; j++) if (log[j].type === 'cast') return log[j]; return null; };
+    if (boom && isActive(e) && boom.t >= e.t && boom.t - e.t <= 1.5 + 1e-6) {
+      const c = nextCast();
+      if (c && (c.spell === 'lifeTap' || (WL.SPELLS[c.spell.replace(/^x\d:/, '')] || {}).kind === 'utility')) add('boomPop:' + e.spell);
+      if (c && c.spell === 'lifeTap') add('boomPopTap:' + e.spell);
+      else if (c && (WL.SPELLS[c.spell.replace(/^x\d:/, '')] || {}).kind === 'utility') add('boomPopCurse:' + e.spell);
+    }
+    if (e.type === 'buff' && i > 0 && (log[i - 1].type === 'hit' || log[i - 1].type === 'apply') && isX(log[i - 1].spell)) add('buffX:' + e.spell);
+    if (e.type === 'buff' && SET_MANA_NAMES[e.spell]) { const c = nextCast(); if (c) add('manaCast:' + (c.precast !== undefined ? 'precast' : c.spell.replace(/^x\d:/, ''))); }
+    if (e.type === 'cast') lastCast = e;
+    if ((e.type === 'hit' || e.type === 'miss') && /^trinket:/.test(e.spell) && lastCast && lastCast.spell === 'rainOfFire' && lastCast.t === e.t) add('rofProc:' + e.spell);
+    if (e.type === 'cast' && /(^|:)curseOfElements$/.test(e.spell)) {
+      const tk = isX(e.spell) ? e.spell.slice(0, 2) : 'boss';
+      if (coeAt[tk] !== undefined && e.t < coeAt[tk] + COE_DUR - 1e-6) add(tk === 'boss' ? 'coeRefresh' : 'coeRefreshX');
+    }
+    if (e.type === 'debuff' && /(^|:)curseOfElements$/.test(e.spell)) coeAt[isX(e.spell) ? e.spell.slice(0, 2) : 'boss'] = e.t;
+  });
+}
+const LOG_KEYS = /^(early|use|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(brandFury|coeRefresh|coeRefreshX)$/;
 // How many values of a character's stats and spell table differ (sim / addon).
 const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
 function tableDiffs(who, stats, table, o) {
@@ -428,13 +514,17 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
         const d = tableDiffs(sc.name + ' ' + b.key + ' ' + race, stats, table, JSON.parse(host.eval('return CHK.table("' + race + '")')));
         if (d) { bad += d; sceneBad += d; }
       }
-      for (let i = 0; i < (sc.statsOnly ? 0 : FIGHTS); i++) {
+      for (let i = 0; i < (sc.statsOnly ? 0 : Math.max(FIGHTS, sc.fights || 0)); i++) {
         const fp = WL.fightParams(cfg, i);
         let t = Date.now();
         const r = WL.simulateOnce(b, race, cfg, { stats, table, seed: fp.seed, duration: fp.duration, log: false });
         jsMs += Date.now() - t;
         if (other && WL.simulateOnce(other, race, cfg, { seed: fp.seed, duration: fp.duration, log: false }).total !== r.total) seen.unlike = (seen.unlike || 0) + 1;
-        if (process.env.CHECK_SEEN || (sc.has || []).concat(sc.hasNot || []).some(k => /^(early|use):/.test(k))) noteUses(seen, WL.simulateOnce(b, race, cfg, { stats, table, seed: fp.seed, duration: fp.duration, log: true }).log);
+        if (process.env.CHECK_SEEN || (sc.has || []).concat(sc.hasNot || []).some(k => LOG_KEYS.test(k))) {
+          const lg = WL.simulateOnce(b, race, cfg, { stats, table, seed: fp.seed, duration: fp.duration, log: true }).log;
+          noteUses(seen, lg); noteRules(seen, lg);
+        }
+        if (fp.duration === 1) seen.durClamp = (seen.durClamp || 0) + 1;   // sim v237: a +- seconds draw below 1 s (Math.max(1, ...))
         t = Date.now();
         const out = host.eval('return CHK.fight("' + race + '", ' + i + ')');
         luaMs += Date.now() - t;

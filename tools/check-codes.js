@@ -109,8 +109,35 @@ variants.forEach((v, i) => {
   });
 }
 
+// sim v237: the length variation in seconds or in %. A code without durationVarMode (made before) keeps its ± %, whatever is set
+// now, on both sides; a code with it keeps mode, seconds and % both ways; no fight part at all: what is set now stays
+{
+  const oldSnap = norm(WL.settingsSnapshot(norm(WL.DEFAULT_CONFIG))); delete oldSnap.fight.durationVarMode; delete oldSnap.fight.durationVarSec;
+  const KEYS = ['durationVarMode', 'durationVarSec', 'durationVarPct'];
+  const cases = [[oldSnap, ['pct', 7, 10]]];
+  const old15 = norm(oldSnap); old15.fight.durationVarPct = 15; cases.push([old15, ['pct', 7, 15]]);
+  [['sec', 5, 10], ['sec', 12.5, 10], ['pct', 5, 20], ['sec', 0, 0]].forEach(([m, s, p]) => { const x = norm(oldSnap); x.fight.durationVarMode = m; x.fight.durationVarSec = s; x.fight.durationVarPct = p; cases.push([x, [m, s, p]]); });
+  const noFight = norm(oldSnap); delete noFight.fight; cases.push([noFight, ['sec', 7, 3]]);
+  cases.forEach(([s, want]) => {
+    const code = 'WFS1:' + b64(JSON.stringify(s));
+    const back = host.eval('local o = WLX.decodeSettings(' + q(code) + '); local c = WLX.copy(WLX.DEFAULT_CONFIG); c.fight.durationVarMode = "sec"; c.fight.durationVarSec = 7; c.fight.durationVarPct = 3; local u = WLX.applySettings(c, o); ' +
+      'return #u .. "|" .. c.fight.durationVarMode .. "|" .. c.fight.durationVarSec .. "|" .. c.fight.durationVarPct .. "|" .. WLX.encodeSettings(c)').split('|');
+    assert.strictEqual(back.slice(0, 4).join('|'), '0|' + want.join('|'), 'length variation out of ' + JSON.stringify(s.fight || null));
+    const c2 = norm(WL.DEFAULT_CONFIG); c2.fight.durationVarMode = 'sec'; c2.fight.durationVarSec = 7; c2.fight.durationVarPct = 3; WL.applySettings(c2, WL.decodeSettings(code));
+    assert.deepStrictEqual(KEYS.map(k => c2.fight[k]), want, 'the page does the same');
+    const c3 = norm(WL.DEFAULT_CONFIG); assert.strictEqual(WL.applySettings(c3, WL.decodeSettings(back[4])).length, 0);
+    assert.deepStrictEqual(KEYS.map(k => c3.fight[k]), want, 'the page reads the addon\'s code');
+    n++;
+  });
+  // the defaults: ± 5 s on both sides, and the addon's default code carries it
+  const d = host.eval('local f = WLX.DEFAULT_CONFIG.fight; return f.durationVarMode .. "|" .. f.durationVarSec').split('|');
+  assert.deepStrictEqual(d, [WL.DEFAULT_CONFIG.fight.durationVarMode, String(WL.DEFAULT_CONFIG.fight.durationVarSec)], 'the default variation');
+  assert.deepStrictEqual(d, ['sec', '5'], 'the default is ± 5 s');
+  n++;
+}
+
 // builds: page -> addon -> page
-const builds = WL.BUILDS.concat(WL.RETIRED_BUILDS || []);
+const builds =WL.BUILDS.concat(WL.RETIRED_BUILDS || []);
 builds.push(Object.assign(norm(WL.BUILDS[0]), { short: 'Tïmeline "test" \ build', timeline: [{ t: 0, k: 'curseOfElements' }, { t: 12.345, k: 'soulFire' }], rotation: ['shadowBoltR2LowMana', 'bane', 'isbUpkeepR2', 'shadowBoltR2'] }));
 builds.forEach(b => {
   const o = { v: 1, short: b.short, talents: b.talents, pet: b.pet || null, sacrifice: b.sacrifice || null, oil: b.oil, rotation: b.rotation };

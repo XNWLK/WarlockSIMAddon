@@ -112,7 +112,7 @@ local function buildContext(snap)
   if snap.tpl then given = WL.decodeBuild(snap.tpl); if given then given.key = o.template or 'import' end end
   local build, notes, tpl = WL.characterBuildNow(ch, o, given, base)
   local cfg = WL.characterConfig(ch, base, o)
-  cfg.fight.targets, cfg.fight.multiDot, cfg.fight.durationVarPct = 1, false, 0
+  cfg.fight.targets, cfg.fight.multiDot, cfg.fight.durationVarPct, cfg.fight.durationVarSec = 1, false, 0, 0   -- one fight as long as the kill: no variation (in % or in seconds)
   local race = ch.raceKey or o.race or 'human'
   local stats = WL.computeStats(build, race, cfg)
   return { build = build, notes = notes, cfg = cfg, race = race, stats = stats, tbl = WL.buildSpellTable(build, stats, cfg), SPELLS = WL.spellsFor(cfg),
