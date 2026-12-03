@@ -73,11 +73,24 @@ function WL.activesTimelineOf(cfg)
   return out
 end
 
+-- Sim v238 [A83]: health regeneration in combat - { tick = s, amt = health a tick, hp5, troll } or nil when nothing
+-- regenerates. A tick every combat.healthRegen.tickS (2.02 s) from the pull credits HP5 x tickS / 5 (0.404 x HP5; HP5 =
+-- the worn items', WL.gearHp5); no Spirit health regeneration in combat, except a Troll's share of its own out-of-combat
+-- tick (Regeneration).
+function WL.healthRegenTick(cfg, raceKey, stats)
+  local hr = cfg and cfg.combat and cfg.combat.healthRegen
+  if not hr or not (type(hr.tickS) == 'number' and hr.tickS > 0) then return nil end
+  local hp5, spi, troll = WL.gearHp5 and WL.gearHp5(cfg) or 0, (stats and stats.spi) or 0, 0
+  if raceKey == 'troll' then troll = hr.trollInCombat * hr.trollRegen * hr.spiritK * (hr.perSpi50 * min(spi, 50) + hr.perSpiAbove * max(spi - 50, 0)) end
+  local amt = hp5 * hr.tickS / 5 + troll
+  return amt > 0 and { tick = hr.tickS, amt = amt, hp5 = hp5, troll = troll } or nil
+end
+
 function WL.simulateOnce(build, raceKey, cfg, opt)
   opt = opt or {}
   local stats = opt.stats or WL.computeStats(build, raceKey, cfg)
   local tbl = opt.table or WL.buildSpellTable(build, stats, cfg)
-  local SPELLS = WL.spellsFor(cfg)
+  local SPELLS = WL.spellsFor(cfg, build)                -- trainer ranks, or the AQ20 book ranks; the build's ranks (sim v238)
   local seed0 = opt.seed
   if seed0 == nil then seed0 = floor((opt.rng or makeRng(cfg.fight.seed))() * TWO32) end
   -- Independent random streams per roll type (common random numbers for stat weights).
@@ -156,12 +169,12 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     lastSpend = -huge, spendAt = nil, innervateUntil = 0,
     wrackRate = 1, wrackOn = false, wrackTime = 0, wrackOnAt = 0,
     cds = cds, dots = dots, buffs = buffs, channel = nil, ampUp = false,
-    targetHpPct = 100,
+    targetHpPct = 100, spells = SPELLS,                 -- spells: at the build's ranks (sim v238, engine/rotation.js)
   }
   local inst, decideToken = 0, 0
   local bySpell = {}
   local res = { bySpell = bySpell, lifeTaps = 0, manaFromTaps = 0, manaFromSpirit = 0, fsrOutTime = 0, manaFromSac = 0, threat = 0,
-    health = { min = stats.maxHealth, tap = 0, self = 0, healed = 0, leech = 0, sac = 0, blocked = 0 }, minMana = stats.maxMana,
+    health = { min = stats.maxHealth, tap = 0, self = 0, healed = 0, leech = 0, sac = 0, blocked = 0, regen = 0 }, minMana = stats.maxMana,
     total = 0, oom = 0, clipped = 0, idle = 0, pushbacks = 0, pushbackTime = 0, pushResisted = 0, petOomTime = 0, exDmg = 0 }
   local resHealth = res.health
 
@@ -227,9 +240,14 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     S.mana = min(stats.maxMana, S.mana + SPI_REGEN * (b - from))
     res.manaFromSpirit = res.manaFromSpirit + (S.mana - before); res.fsrOutTime = res.fsrOutTime + (b - from)
   end
+  -- Health settings and state in one table (the fight function's local limit; filled in under "health" below): HL.heal =
+  -- the healing setting { amt, every } or nil, HL.tapHp = Life Tap's health cost, HL.leechF = the leech factor, HL.rgn =
+  -- health regeneration ticks (WL.healthRegenTick) or nil, HL.n = regeneration ticks credited so far, HL.regenTo.
+  local HL = { n = 0 }
   local function updateTime(t)
     S.t = t; S.remaining = max(0, dur - t)
     S.targetHpPct = 100 * (1 - t / dur)
+    if HL.rgn then HL.regenTo(t) end                      -- sim v238: health regeneration ticks
     if stats.mp5 ~= 0 then S.mana = min(stats.maxMana, S.mana + stats.mp5 / 5 * (t - S.lastRegen)) end
     if SPI_REGEN > 0 then
       if S.spendAt ~= nil and S.spendAt <= t + EPS then
@@ -303,26 +321,44 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local armorRed = WL.armorReduction(cfg)
 
   -- ---------- health ----------
-  local HEAL = ((fight.healAmount or 0) > 0 and (fight.healEvery or 0) > 0) and { amt = fight.healAmount, every = fight.healEvery } or nil
-  local TAP_HP = SPELLS.lifeTap.healthCost or 0
+  HL.heal = ((fight.healAmount or 0) > 0 and (fight.healEvery or 0) > 0) and { amt = fight.healAmount, every = fight.healEvery } or nil
+  HL.tapHp = SPELLS.lifeTap.healthCost or 0
+  -- Sim v238 [A83]: a leech (Drain Life, Siphon Life, Death Coil, Touch of the Grave) heals its damage x the factor the
+  -- target sets (fight.leechFactor, default 1; a crit's heal follows the crit's damage).
+  do
+    local lf = fight.leechFactor
+    if type(lf) == 'string' then lf = tonumber(lf) end
+    HL.leechF = (type(lf) == 'number' and lf == lf and lf ~= huge and lf ~= -huge and lf >= 0) and lf or WL.DEFAULT_CONFIG.fight.leechFactor
+  end
+  -- Sim v238 [A83]: health regeneration ticks - a tick at every multiple of HL.rgn.tick from the pull, credited when time
+  -- reaches it (updateTime); health only changes at events, so ticks between two events add up (capped at the maximum).
+  HL.rgn = WL.healthRegenTick(cfg, raceKey, stats)
   local function gainHealth(amt, src)
     local before = S.health
     S.health = min(stats.maxHealth, S.health + amt)
     resHealth[src] = resHealth[src] + (S.health - before)
+  end
+  HL.regenTo = function(t)
+    local n = floor((min(t, dur) + EPS) / HL.rgn.tick) - HL.n
+    if n > 0 then HL.n = HL.n + n; gainHealth(n * HL.rgn.amt, 'regen') end
   end
   local function loseHealth(amt, src)
     S.health = S.health - amt
     resHealth[src] = resHealth[src] + amt
     if S.health < resHealth.min then resHealth.min = S.health end
   end
-  local function canTap() return S.health > TAP_HP end
+  local function canTap() return S.health > HL.tapHp end
   local function selfTakenMult() return (1 - tv('moltenSkin', 'dmgTakenPct') / 100) * (stats.petActive and 1 - tv('soulLink', 'toPetPct') / 100 or 1) end
   local spNow                                            -- defined below
   local function selfTick(key)
     local s = SPELLS[key]
     return s.selfDamage and round((s.tickBase + s.tickCoef * spNow(tbl[key])) * selfTakenMult()) or 0
   end
-  local function healsDue(untilT) return HEAL and HEAL.amt * (floor((untilT + EPS) / HEAL.every) - floor((S.t + EPS) / HEAL.every)) or 0 end
+  local function healsDue(untilT)
+    local H, R = HL.heal, HL.rgn
+    return (H and H.amt * (floor((untilT + EPS) / H.every) - floor((S.t + EPS) / H.every)) or 0) +
+      (R and R.amt * (floor((min(untilT, dur) + EPS) / R.tick) - HL.n) or 0)   -- sim v238: and the regeneration ticks due
+  end
   local function healthOk(k)
     local s = SPELLS[k]
     return not s or not s.selfDamage or S.health + healsDue(S.t + s.duration) > selfTick(k) * tbl[k].ticks
@@ -728,7 +764,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local th = (amount + copied) * (THREAT[bk] or threatMult(bk))
       r.threat = r.threat + th; res.threat = res.threat + th
       local lz = bk == 'touchOfTheGrave' and 1 or ((SPELLS[bk] and SPELLS[bk].leech) or 0)
-      if lz ~= 0 then gainHealth(amount * lz, 'leech') end
+      if lz ~= 0 then gainHealth(amount * lz * HL.leechF, 'leech') end   -- sim v238: x the target's leech factor (Touch of the Grave too)
     end
   end
 
@@ -956,7 +992,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     for i = 1, #EPR do if EPR[i].fx.proc.cd then TR.epRoll(EPR[i]) end end
   end
   -- Sim v229 (sim trOnCurse): a proc with onCurse also rolls on a landed curse that deals no damage (Curse of the Elements,
-  -- on any target; Bane of Havoc's cast): "on harmful spellcast". Only buff procs (kind 'sp') use it. TR.C: any such proc.
+  -- on any target; Bane of Havoc's cast): "on harmful spellcast". Buff procs (kind 'sp') and, since sim v238, hits (kind 'dmg': Scented Runewood Brooch, on that target) use it. TR.C: any such proc.
   -- Sim v230 (sim trOnAreaCast): a buff proc with areaCastPerTarget rolls once more for each extra enemy in an area cast's
   -- area (Rain of Fire; the boss's roll is the usual TR.onCast): Draconic Infused Emblem, 1 - 0.92^n a cast. TR.A: any such proc.
   TR.C, TR.A = false, false
@@ -965,11 +1001,14 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if p and p.onCurse then TR.C = true end
     if p and p.areaCastPerTarget and p.kind == 'sp' then TR.A = true end
   end
-  TR.onCurse = function(key)
+  TR.onCurse = function(key, ti)                                -- ti (sim v238): the target the curse landed on (nil: the boss)
     for i = 1, NTRK do
       local x = TRK[i]
       local p = x.fx.proc
-      if p and p.onCurse and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then trs[x.slot].procUntil = S.t + p.duration end
+      if p and p.onCurse and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then
+        if p.kind == 'dmg' then trHit(x, p, ti)                 -- sim v238: a hit (Scented Runewood Brooch: a debuff applied rolls it)
+        else trs[x.slot].procUntil = S.t + p.duration end
+      end
     end
   end
   TR.onAreaCast = function(key)
@@ -1308,16 +1347,17 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   local makeSnap, touchOfTheGrave, jowProc               -- defined below
   local P = nil                                          -- the pet
-  local function landExtra(key, eureka, castMult, ti, rev)     -- rev: as for land (sim v209)
+  local function landExtra(key, eureka, castMult, ti, rev, nf) -- rev, nf: as for land (sim v209, v238)
     local s, e, rk = SPELLS[key], tbl[key], xkey(ti, key)
     local r = row(rk)
+    if nf and e.nf ~= nil then e = e.nf; s = e.spell end
     if Rhit() * 100 >= (TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end
     if binResisted(key, ti) then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return false end   -- a binary spell fully resisted
     r.landed = r.landed + 1
     if #IFX > 0 then TR.itemOnLand(ti, TR.landCT) end    -- Blade of Eternal Darkness (sim v202)
     if key == 'baneOfAgony' then S.ampUp = false end    -- Amplify Curse spent on a landed Bane
     if s.kind == 'utility' then
-      if key == 'curseOfElements' then xdeb[ti].coe = S.t + s.duration; if TR.C then TR.onCurse(key) end end   -- sim v229
+      if key == 'curseOfElements' then xdeb[ti].coe = S.t + s.duration; if TR.C then TR.onCurse(key, ti) end end   -- sim v229; sim v238: on that target
       return true
     end
     if s.kind == 'hybrid' or s.kind == 'direct' then
@@ -1397,9 +1437,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 
   -- Direct-damage landing (cast finished or instant). Returns true if it hit.
   -- rev (sim v209): this cast took Revelation when it was cast (TR.revTake).
-  local function land(key, eureka, castMult, target, rev)
-    if (target or 0) > 1 then return landExtra(key, eureka, castMult, target, rev) end
+  -- nf (sim v238): a Shadow Bolt cast under Shadow Trance at the build's Nightfall rank - that rank's damage and coefficient.
+  local function land(key, eureka, castMult, target, rev, nf)
+    if (target or 0) > 1 then return landExtra(key, eureka, castMult, target, rev, nf) end
     local s, e, r = SPELLS[key], tbl[key], bySpell[key] or row(key)
+    if nf and e.nf ~= nil then e = e.nf; s = e.spell end
     if Rhit() * 100 >= (TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end
     if binResisted(key, nil) then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return false end   -- a binary spell fully resisted
     r.landed = r.landed + 1
@@ -1513,15 +1555,21 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
 
   -- ---------- casting ----------
+  -- Sim v238 (the sim's ent): the table entry a cast of key started now uses - the Nightfall rank's for a Shadow Bolt under
+  -- Shadow Trance (when the build picked another rank for it), else the spell's own. Written out in both costs below.
   local function effectiveCost(key)
-    local c = tbl[key].cost
+    local e = tbl[key]
+    if e.nf ~= nil then local x = buffs.shadowTrance; if x ~= nil and x > S.t + EPS then e = e.nf end end
+    local c = e.cost
     if eurekaAt(key, finishesAt(key)) then c = c * (1 - EUREKA.costRedPct / 100) end
     if TRX and c > 0 then c = max(0, c - TR.costRed()) end      -- Burst of Knowledge
     return c
   end
   -- Cost if Eureka! were popped now (used to decide whether popping racials is worthwhile before this cast).
   local function discountedCost(key)
-    local cd, c = racialCd, tbl[key].cost
+    local cd, e = racialCd, tbl[key]
+    if e.nf ~= nil then local x = buffs.shadowTrance; if x ~= nil and x > S.t + EPS then e = e.nf end end
+    local c = e.cost
     if cd and cd.costRedPct and (buff('eureka') or ready('racial')) then c = c * (1 - cd.costRedPct / 100) end
     return c
   end
@@ -1532,6 +1580,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local rk = (target or 0) > 1 and xkey(target, key) or key
     local castT, gcdT = castTime(key), gcd()
     local instantTrance = key == 'shadowBolt' and buff('shadowTrance')
+    local nfc = instantTrance and e.nf ~= nil                   -- sim v238: cast at the build's Nightfall rank
+    if nfc then e = e.nf; s = e.spell end
     local paid = effectiveCost(key)
     S.mana = S.mana - paid
     if TR.MCL and e.cost > 0 then TR.onManaCast() end   -- sim v237: a cast that costs mana (its spell's cost)
@@ -1590,7 +1640,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     elseif castT > EPS then
       S.busyUntil = S.t + castT; S.gcdReady = S.t + gcdT
       rr.castTime = rr.castTime + castT
-      local ce = { t = S.busyUntil + (s.projectile and TRAVEL or 0), o = 1, type = 'castEnd', key = key, castMult = castMult, target = target, tl = fromTL, castT = castT }
+      local ce = { t = S.busyUntil + (s.projectile and TRAVEL or 0), o = 1, type = 'castEnd', key = key, castMult = castMult, target = target, tl = fromTL, castT = castT, nf = nfc }
       push(ce)
       S.cast = { key = key, rk = rk, full = castT, finish = S.busyUntil, ev = ce, n = 0 }
       -- a projectile in flight took Revelation when its cast completed - checked then (revCast, sim v209)
@@ -1601,10 +1651,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       rr.castTime = rr.castTime + gcdT
       local rvt = TR.revTake and TR.revTake(key) or false   -- an instant takes Revelation when cast (sim v209)
       if s.projectile and TRAVEL > EPS then
-        push({ t = S.t + TRAVEL, o = 1, type = 'castEnd', key = key, castMult = castMult, target = target, tl = fromTL, castT = castT, rev = rvt })
+        push({ t = S.t + TRAVEL, o = 1, type = 'castEnd', key = key, castMult = castMult, target = target, tl = fromTL, castT = castT, rev = rvt, nf = nfc })
       else
         TR.landCT = castT
-        if not land(key, eurekaAt(key, S.t), castMult, target, rvt) and fromTL then TL.turn = true end
+        if not land(key, eurekaAt(key, S.t), castMult, target, rvt, nfc) and fromTL then TL.turn = true end
       end
       scheduleDecide(S.gcdReady)
     end
@@ -1612,7 +1662,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 
   local function lifeTap(moving)
     if not canTap() then resHealth.blocked = resHealth.blocked + 0.1; res.idle = res.idle + 0.1; scheduleDecide(S.t + 0.1); return end
-    loseHealth(TAP_HP, 'tap')
+    loseHealth(HL.tapHp, 'tap')
     local gain = (SPELLS.lifeTap.manaBase + stats.spi + (TRX and TR.spi() or 0)) * (1 + tv('improvedLifeTap', 'manaPct') / 100)
     local before = S.mana
     S.mana = min(stats.maxMana, S.mana + gain)
@@ -1867,8 +1917,15 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function hitChance() return min(100, stats.hitPct) / 100 end
   local function occupies(key) return SPELLS[key].kind == 'channel' and SPELLS[key].duration or max(castTime(key), gcd()) end
   -- Expected damage of one cast of a direct spell or a full channel right now.
-  local function expCast(key, ti, noImmolate)
+  -- nf (sim v238): true / false = the Shadow Bolt at the build's Nightfall rank / its filler rank; nil = the one a cast now
+  -- would be (the Nightfall rank while Shadow Trance is up).
+  local function expCast(key, ti, noImmolate, nf)
     local s, e = SPELLS[key], tbl[key]
+    if e.nf ~= nil then
+      local use = nf
+      if use == nil then use = buff('shadowTrance') end
+      if use then e = e.nf; s = e.spell end
+    end
     local amt
     if s.aoe then
       local sum = 0
@@ -1954,8 +2011,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if NIGHTFALL[key] and tv('nightfall') ~= 0 and sbKey then
       local procTicks = 0
       for j = 1, nTicks do if (times and times[j] or tL + j * s.tickEvery) <= dur - g + EPS then procTicks = procTicks + 1 end end
-      local sbNow, sbCast = expCast(sbKey, 0), tbl[sbKey].cast / hasteFactor()
-      value = value + hit * procTicks * tv('nightfall', 'procPct') / 100 * max(0, sbNow - g * (sbKey == f and sbNow / max(sbCast, g) or fRate))
+      -- sim v238: the proc bolt at the build's Nightfall rank, the filler bolt it replaces at its own rank
+      local sbNow, sbCast = expCast(sbKey, 0, false, true), tbl[sbKey].cast / hasteFactor()
+      local sbFill = sbNow
+      if tbl[sbKey].nf ~= nil then sbFill = expCast(sbKey, 0, false, false) end
+      value = value + hit * procTicks * tv('nightfall', 'procPct') / 100 * max(0, sbNow - g * (sbKey == f and sbFill / max(sbCast, g) or fRate))
     end
     if f and SPELLS[f].drain and tv('soulSiphon') ~= 0 and ti <= 1 and SIPHON_SET[key] then
       local others, per, cap = 0, tv('soulSiphon', 'perEffectPct'), tv('soulSiphon', 'maxPct')
@@ -2050,7 +2110,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if tbl.baneOfHavoc.cost > 0 then S.lastSpend = S.t end
       local r = row('baneOfHavoc'); r.casts = r.casts + 1; r.castTime = r.castTime + hg
       if #IFX > 0 then TR.itemOnLand(HAV_T, 0) end         -- a curse on target 2 (sim v202)
-      if TR.C then TR.onCurse('baneOfHavoc') end            -- sim v229: a harmful cast (Draconic Infused Emblem)
+      if TR.C then TR.landCT = 0; TR.onCurse('baneOfHavoc', HAV_T) end   -- sim v229: a harmful cast (Draconic Infused Emblem); sim v238: an instant on target 2
       S.busyUntil = S.t; S.gcdReady = S.t + hg; scheduleDecide(S.gcdReady); return
     end
     manaBuffCheck()
@@ -2144,9 +2204,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     decideToken = decideToken + 1
     push({ t = preGcd + LAT, o = 2, type = 'decide', token = decideToken })
   else scheduleDecide(0) end
-  if HEAL then
-    local ht = HEAL.every
-    while ht < dur - EPS do push({ t = ht, o = 0, type = 'heal' }); ht = ht + HEAL.every end
+  if HL.heal then
+    local ht = HL.heal.every
+    while ht < dur - EPS do push({ t = ht, o = 0, type = 'heal' }); ht = ht + HL.heal.every end
   end
   local SAC = cfg.demonicSacrifice
   if SAC and (build.sacrifice == 'voidwalker' or build.sacrifice == 'felhunter') then
@@ -2212,7 +2272,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         -- Revelation is taken when the cast completes - now, unless it flew (then at revCast / the instant's cast; sim v209)
         local rvl = ev.rev
         if rvl == nil then rvl = TR.revTake and not (SPELLS[ev.key].projectile and TRAVEL > EPS) and TR.revTake(ev.key) or false end
-        if not land(ev.key, eurekaAt(ev.key, fin), ev.castMult, ev.target, rvl) and ev.tl and TL then TL.turn = true end
+        if not land(ev.key, eurekaAt(ev.key, fin), ev.castMult, ev.target, rvl, ev.nf) and ev.tl and TL then TL.turn = true end
       end
     elseif ty == 'revCast' then                            -- a projectile's cast completes: it may take Revelation (sim v209)
       local rcs = ev.cs
@@ -2235,7 +2295,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         if ev.i == dx.ticks - 1 then xdots[ev.ti][ev.key] = nil end
       end
     elseif ty == 'heal' then
-      gainHealth(HEAL.amt, 'healed')
+      gainHealth(HL.heal.amt, 'healed')
     elseif ty == 'mana' then
       local before = S.mana
       S.mana = min(stats.maxMana, S.mana + ev.amount); res.manaFromBuffs = (res.manaFromBuffs or 0) + (S.mana - before)
@@ -2309,7 +2369,7 @@ function WL.durVarText(F)
 end
 
 local ROW_FIELDS = { 'casts', 'landed', 'misses', 'crits', 'hits', 'ticks', 'tickCrits', 'dmg', 'castTime', 'glances', 'threat' }
-local HP_FIELDS = { 'tap', 'self', 'healed', 'leech', 'sac', 'blocked' }
+local HP_FIELDS = { 'tap', 'self', 'healed', 'leech', 'sac', 'blocked', 'regen' }   -- regen: sim v238
 
 -- Monte-Carlo wrapper: averages `iterations` fights. opt.onFight(i, n) is called after each fight (progress).
 -- Addon only (not in the sim's engine): opt.stop(i, dps of fight i) -> true ends the run after fight i ("exact
@@ -2323,7 +2383,7 @@ function WL.simulate(build, raceKey, cfg, opt)
   local dpsList, agg, rowOrder = {}, {}, {}
   local lifeTaps, movingTaps, minMana, clipped, durSum = 0, 0, huge, 0, 0
   local tapPct, petOomFights, petOomSec, idleSec, spiRegen, sacMana, oom = 0, 0, 0, 0, 0, 0, 0
-  local tpsSum, hp = 0, { min = huge, tap = 0, self = 0, healed = 0, leech = 0, sac = 0, blocked = 0 }
+  local tpsSum, hp = 0, { min = huge, tap = 0, self = 0, healed = 0, leech = 0, sac = 0, blocked = 0, regen = 0 }
   local exDmg, exTime, preDmg, preTime = 0, 0, 0, 0
   local onFight, stop, planned = opt.onFight, opt.stop, n
   for i = 0, planned - 1 do
@@ -2333,7 +2393,7 @@ function WL.simulate(build, raceKey, cfg, opt)
     clipped = clipped + r.clipped; minMana = min(minMana, r.minMana); oom = oom + r.oom
     tapPct = tapPct + 100 * (r.tapTime or 0) / r.duration; idleSec = idleSec + r.idle; spiRegen = spiRegen + (r.manaFromSpirit or 0); sacMana = sacMana + (r.manaFromSac or 0)
     tpsSum = tpsSum + r.threat / r.duration; hp.min = min(hp.min, r.health.min)
-    for j = 1, #HP_FIELDS do local k = HP_FIELDS[j]; hp[k] = hp[k] + r.health[k] end
+    for j = 1, #HP_FIELDS do local k = HP_FIELDS[j]; hp[k] = hp[k] + (r.health[k] or 0) end
     exDmg = exDmg + r.exDmg; exTime = exTime + r.exTime; preDmg = preDmg + r.preDmg; preTime = preTime + r.preTime
     if r.petOomTime > 1e-9 then petOomFights = petOomFights + 1; petOomSec = petOomSec + r.petOomTime end
     for k, b in pairs(r.bySpell) do
@@ -2361,7 +2421,7 @@ function WL.simulate(build, raceKey, cfg, opt)
   local sd = math.sqrt(sq / max(1, n - 1))
   return {
     tps = tpsSum / n,
-    health = { max = stats.maxHealth, min = hp.min, tapAvg = hp.tap, selfAvg = hp.self, healedAvg = hp.healed, leechAvg = hp.leech, sacAvg = hp.sac, blockedSecAvg = hp.blocked },
+    health = { max = stats.maxHealth, min = hp.min, tapAvg = hp.tap, selfAvg = hp.self, healedAvg = hp.healed, leechAvg = hp.leech, sacAvg = hp.sac, blockedSecAvg = hp.blocked, regenAvg = hp.regen },
     mana = { max = stats.maxMana, sacAvg = sacMana / n, spiritRegenAvg = spiRegen / n, tapTimePct = tapPct / n, petOomFightsPct = 100 * petOomFights / n,
              petOomSecAvg = petOomFights > 0 and petOomSec / petOomFights or 0, idleSecAvg = idleSec / n, oomAvg = oom / n },
     build = build, race = raceKey, stats = stats, table = tbl, iterations = n,

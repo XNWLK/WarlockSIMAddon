@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.19.4'
+WL.VERSION = '0.19.5'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -207,6 +207,8 @@ function WL.characterBuildNow(ch, o, given, base)
   local stone = o.stone == 'sheet' and 'none' or o.stone
   local b, notes = WL.characterBuild({ talents = ch.talents, pet = pet, sacrifice = sac, oil = stone }, tpl)
   b.template = tpl.key
+  local rn = WL.characterRanks(b, ch.spellRanks, base or WL.cfg, ch.level)   -- no spell rank above the ones you know
+  for i = 1, #rn do notes[#notes + 1] = rn[i] end
   local _, _, same, other = WL.consumablesRead(ch, base or WL.cfg)
   if #same > 0 then notes[#notes + 1] = 'Already on you when you were read, so not added again: ' .. consumableNames(same) .. '.' end
   if #other > 0 then notes[#notes + 1] = 'Not added, because another one of its kind was on you when you were read: ' .. consumableNames(other) .. '.' end
@@ -615,7 +617,7 @@ function WL.dump()
   local ch = WL.char
   if ch then
     d.character = { name = ch.name, realm = ch.realm, level = ch.level, raceKey = ch.raceKey, pet = ch.pet, sacrifice = ch.sacrifice, sacrificeAura = ch.sacrificeAura, sheet = ch.sheet, gear = ch.gear,
-                    talents = ch.talents, buffsOnYou = ch.buffsOnYou, otherAuras = ch.otherAuras, cons = ch.cons, notes = ch.notes, weaponEffect = ch.weaponEffect, raw = ch.raw }
+                    talents = ch.talents, buffsOnYou = ch.buffsOnYou, otherAuras = ch.otherAuras, cons = ch.cons, notes = ch.notes, weaponEffect = ch.weaponEffect, spellRanks = ch.spellRanks, raw = ch.raw }
   end
   d.lastTiming, d.selfTest, d.lastError = WL.db.lastTiming, WL.db.selfTest, WL.lastError
   d.sheet = WL.sheetState and WL.sheetState() or nil      -- the numbers on the character sheet

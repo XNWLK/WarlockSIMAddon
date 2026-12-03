@@ -89,6 +89,9 @@ out.push('WL.WARLOCK_BASE_60 = ' + lua(WL.WARLOCK_BASE_60));
 out.push('WL.SPELLS = ' + lua(WL.SPELLS));
 out.push('WL.SPELL_ORDER = ' + order(WL.SPELLS));
 out.push('WL.BOOK_SPELLS = ' + lua(Object.keys(WL.BOOK_RANKS).reduce((o, k) => { o[k] = book[k]; return o; }, {})));
+// sim v238: every rank of a spell, lowest first (a build's own ranks, build.ranks), and the fields a rank may change
+if (WL.SPELL_RANKS) out.push('WL.SPELL_RANKS = ' + lua(WL.SPELL_RANKS));
+if (WL.RANK_FIELDS) out.push('WL.RANK_FIELDS = ' + lua(WL.RANK_FIELDS));
 out.push('WL.PANDEMIC_SPELLS = ' + lua(WL.PANDEMIC_SPELLS));
 out.push('WL.NIGHTFALL_SPELLS = ' + lua(WL.NIGHTFALL_SPELLS));
 out.push('WL.SOUL_SIPHON_EFFECTS = ' + lua(WL.SOUL_SIPHON_EFFECTS));
@@ -106,6 +109,8 @@ out.push('WL.TRINKET_FX = ' + byId(WL.TRINKET_FX));
 out.push('WL.ENCHANT_FX = ' + byId(WL.ENCHANT_FX));
 out.push('WL.SET_FX = ' + byId(WL.SET_FX));
 out.push('WL.ITEM_FX = ' + byId(WL.ITEM_FX || {}));   // other gear with an effect (sim v202: Blade of Eternal Darkness)
+if (WL.ITEM_HP5) out.push('WL.ITEM_HP5 = ' + byId(WL.ITEM_HP5));   // sim v238: items with "Restores N health per 5 sec." (health regeneration in combat)
+if (WL.AREA_CAST_S != null) out.push('WL.AREA_CAST_S = ' + num(WL.AREA_CAST_S));   // the cast time an area channel's cast is priced on (ppm procs)
 // item sets: the pieces and the plain stat bonuses (a set with a bonus of the fight too), for item sims that complete or
 // break a set; stat names as the addon's items have them (hit, crit, haste)
 const SET_STAT = { hitPct: 'hit', critPct: 'crit', hastePct: 'haste' }, itemSets = {};

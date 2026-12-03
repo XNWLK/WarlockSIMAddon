@@ -163,6 +163,16 @@ step("Headmaster's Charge at the end of the kill: the buff's Intellect counts on
   local on = int(WL.copy(e)); local o = WL.copy(e); o.snap.ch.state.prepull = nil; local old = int(o); local x = WL.copy(e); x.snap.ch.state.prepull = 'x'; local y = WL.copy(e); y.snap.ch.worn = 5
   assert(on and old and math.abs(old - on - 20) < 0.01 and int(x) == old, 'gear Intellect ' .. tostring(on) .. ' ' .. tostring(old)); assert(pcall(HI.view, y), 'rubbish worn')
   MOCK.equipped[16], MOCK.auras, MOCK.items[13937] = keepE, keepA, keepI; WL.doReadCharacter()`);
+step('sim v238: the spell ranks you knew go with the kill, and the sim of it casts no higher one; a kill kept before: the highest', `T.clear()
+  local cr = WL.highestRank('corruption', WL.cfg).rank
+  MOCK.knownSpells = {}; for k, l in pairs(WL.SPELL_RANKS) do for _, r in ipairs(l) do if k ~= 'corruption' or r.rank < cr then MOCK.knownSpells[r.id] = true end end end
+  T.kill('Ragnaros', 8, 9000); local e = HI.list()[1]; T.wait(35)
+  assert(e.snap and e.snap.ch.spellRanks and e.snap.ch.spellRanks.corruption == cr - 1, 'kept: ' .. WL.jsonEncode(e.snap and e.snap.ch.spellRanks or {}))
+  local function built(e) local cs, got = WL.computeStats, nil; WL.computeStats = function(b, r, cfg) if b.key == 'character' then got = got or b end; return cs(b, r, cfg) end; local ok, err = pcall(HI.view, e); WL.computeStats = cs; assert(ok, err); return got end
+  local b = built(WL.copy(e)); assert(b and b.ranks and b.ranks.corruption == cr - 1, 'simmed at the known rank: ' .. WL.jsonEncode(b and b.ranks or {}))
+  local o = WL.copy(e); o.snap.ch.spellRanks = nil; b = built(o); assert(b and b.ranks == nil, 'a kill kept before: the highest')
+  MOCK.knownSpells = nil; WL.doReadCharacter()
+  return 'Corruption Rank ' .. (cr - 1) .. ' (not ' .. cr .. ')'`);
 step('your character without the procs of the fight, then the sim: not before, again after a new pull, five minutes at most, after a reload the first reading', `T.clear(); local sp, h = GetSpellBonusDamage, UnitSpellHaste
   local function proc(on) GetSpellBonusDamage = on and function(s) return sp(s) + 170 end or sp; UnitSpellHaste = on and function() return h() + 10 end or h end
   local function sheet(e) return e.snap.ch.sheet.sp .. '/' .. e.snap.ch.sheet.haste end

@@ -218,7 +218,82 @@ function WL.characterBuild(char, template)
     if #b.timeline == 0 then b.timeline = nil end
   end
   b.params = WL.cleanParams(b.params, WL.expandGroups(b))
+  b.ranks = WL.cleanRanks and WL.cleanRanks(template.ranks) or nil   -- sim v238: the spell ranks of the build the list comes from
   return b, notes
+end
+
+-- ---------- spell ranks (sim v238: build.ranks; WL.SPELL_RANKS) ----------
+-- The spells of build b whose rank can be picked: those its priority, rules, groups and timeline can cast (and Life Tap,
+-- which every build casts), in the sim's order, each with more than one rank; plus 'nightfall' when the build has the
+-- Nightfall talent and casts Shadow Bolt. (custom-builds.js rankableSpells; kept if the engine has it already.)
+WL.ACTION_CASTS = WL.ACTION_CASTS or { bane = { 'baneOfDoom', 'baneOfAgony' }, shadowTrance = { 'shadowBolt' }, lifeTapPet = { 'lifeTap' }, lifeTapBelow = { 'lifeTap' },
+  lifeTapNeed = { 'lifeTap' }, wrackDots = { 'wrack' }, multiDot = { 'curseOfElements', 'corruption', 'baneOfAgony', 'immolate', 'siphonLife' }, shadowburnSnF = { 'shadowburn' },
+  conflagrateSnF = { 'conflagrate' }, conflagrateExpire = { 'conflagrate' }, shadowBoltSpread = { 'shadowBolt' }, isbUpkeep = { 'shadowBolt' }, deathCoilFinisher = { 'deathCoil' },
+  searingPainBrand = { 'searingPain' }, soulFireShards = { 'soulFire' }, searingPainExecute = { 'searingPain' }, searingPainDecimation = { 'searingPain' },
+  activateTrinket = {}, swapToImp = {}, swapToSuccubus = {} }
+if not WL.rankableSpells then
+  function WL.rankableSpells(b)
+    local used, t = { lifeTap = true }, (b and type(b.talents) == 'table') and b.talents or {}
+    local inUse = WL.expandGroups(b or {}, (b and b.rotation) or {})
+    for _, g in pairs((b and type(b.groups) == 'table') and b.groups or {}) do for i = 1, #g do inUse[#inUse + 1] = g[i] end end
+    for _, a in ipairs(inUse) do
+      local n = type(a) == 'string' and a:match('^rule:(%d+)$')
+      local r = n and type(b.rules) == 'table' and b.rules[tonumber(n) + 1]
+      if r then used[r.spell] = true
+      else
+        local list = WL.ACTION_CASTS[a] or (WL.SPELLS[a] and { a } or {})
+        for i = 1, #list do used[list[i]] = true end
+      end
+    end
+    for _, e in ipairs((b and type(b.timeline) == 'table') and b.timeline or {}) do if type(e) == 'table' and WL.SPELLS[e.k] then used[e.k] = true end end
+    local out = {}
+    for _, k in ipairs(WL.SPELL_ORDER) do
+      local s = WL.SPELLS[k]
+      if used[k] and WL.ranksOf and WL.ranksOf(k) and not (s.talent and not t[s.talent]) then out[#out + 1] = k end
+    end
+    if t.nightfall and used.shadowBolt and WL.ranksOf and WL.ranksOf('shadowBolt') then out[#out + 1] = 'nightfall' end
+    return out
+  end
+end
+-- A build's own spell ranks in words ("Shadow Bolt Rank 8, Shadow Bolt on Shadow Trance Rank 4"), in the sim's order; ''
+-- when it has none.
+function WL.ranksText(ranks)
+  local r = WL.cleanRanks and WL.cleanRanks(ranks)
+  if not r then return '' end
+  local out = {}
+  for _, k in ipairs(WL.SPELL_ORDER) do if r[k] then out[#out + 1] = WL.SPELLS[k].name .. ' Rank ' .. r[k] end end
+  if r.nightfall then out[#out + 1] = WL.SPELLS.shadowBolt.name .. ' on Shadow Trance Rank ' .. r.nightfall end
+  return table.concat(out, ', ')
+end
+-- Your character casts no rank you do not know (Xn has not decided this: my choice, sim v238). known = { spell key = the
+-- highest rank you know } (Reader.lua, from your spell book); a spell the build would cast at a higher rank ("Highest", or
+-- the rank its build code picked) is cast at the highest one you know, and so is Shadow Bolt under Shadow Trance. Only at
+-- level 60: below it the sim plays a level 60 Warlock with level 60 spells (as before). Changes b.ranks; returns the
+-- sentences for the notes (only the spells the build casts are named).
+function WL.characterRanks(b, known, cfg, level)
+  local notes = {}
+  if type(known) ~= 'table' or type(WL.SPELL_RANKS) ~= 'table' or not WL.highestRank or not WL.rankEntry then return notes end
+  if (tonumber(level) or 60) < 60 then return notes end
+  local casts = {}
+  for _, k in ipairs(WL.rankableSpells(b)) do casts[k] = true end
+  local lower = {}
+  local function cap(key, spell)
+    local kn = tonumber(known[spell])
+    local hi = WL.highestRank(spell, cfg)
+    if not (kn and hi and WL.rankEntry(spell, kn)) then return end
+    local want = (type(b.ranks) == 'table' and b.ranks[key] and WL.rankEntry(spell, b.ranks[key])) and b.ranks[key] or hi.rank
+    if want > kn then
+      b.ranks = type(b.ranks) == 'table' and b.ranks or {}
+      b.ranks[key] = kn
+      if key ~= 'nightfall' and casts[key] then lower[#lower + 1] = string.format('%s Rank %d (not Rank %d)', WL.SPELLS[spell].name, kn, want) end
+    end
+  end
+  for _, k in ipairs(WL.SPELL_ORDER) do if WL.SPELL_RANKS[k] then cap(k, k) end end
+  cap('nightfall', 'shadowBolt')
+  if #lower > 0 then
+    notes[1] = 'Cast at the highest rank you know (your spell book): ' .. table.concat(lower, ', ') .. '. Learn the higher rank and press Sim again to see it.'
+  end
+  return notes
 end
 
 -- ---------- the trinkets and main-hand enchant you wear, for the fight (WL.TRINKET_FX / WL.ENCHANT_FX) ----------
@@ -234,7 +309,8 @@ function WL.wornGearBuilder(worn)
   if worn.mainEnchant then gb.enchants.mainHand = { id = worn.mainEnchant } end
   if type(worn.items) == 'table' then for inv, id in pairs(worn.items) do if not WL.FX_SLOTS[inv] then gb.slots['inv' .. inv] = { id = id } end end end
   local c = { gearBuilder = gb }
-  if #WL.equippedTrinkets(c) == 0 and #WL.equippedEnchantFx(c) == 0 and #WL.equippedSetFx(c) == 0 and #WL.equippedItemFx(c) == 0 then return nil end
+  if #WL.equippedTrinkets(c) == 0 and #WL.equippedEnchantFx(c) == 0 and #WL.equippedSetFx(c) == 0 and #WL.equippedItemFx(c) == 0
+    and not (WL.gearHp5 and WL.gearHp5(c) > 0) then return nil end                -- sim v238: health per 5 sec. of worn items regenerates in the fight
   return gb
 end
 -- What you wear with the item in inventory slot `inv` changed to `id` (nil = the slot empty). The enchant stays on the
@@ -271,6 +347,23 @@ function WL.prepullTwice(ch, after)
   local pp = WL.prepullWorn(after)
   return pp and WL.prepullStats(pp.fx) or nil
 end
+-- What an item's effect (WL.TRINKET_FX / WL.ITEM_FX entry) counts as, in words for the item panel; nil for none. An effect
+-- that works against some bosses only (Scented Runewood Brooch: Furbolg) says so, and whether the fight's boss type
+-- (Raid setup, cfg) is one of them.
+function WL.fxCountedText(fx, cfg)
+  if type(fx) ~= 'table' then return nil end
+  if fx.prepull then return WL.prepullText(fx) end
+  if not (fx.proc or fx.use or fx.equip) then return nil end
+  local p = fx.proc or fx.use or fx.equip
+  local t = 'what it does is played in the fight'
+  if p.onlyVs and type(p.vs) == 'table' then
+    local names = {}
+    for _, bt in ipairs(WL.BOSS_TYPES or {}) do if bt.key ~= '' and p.vs[bt.key] then names[#names + 1] = bt.name end end
+    t = t .. ', only against ' .. table.concat(names, ' or ') .. ' (Boss type in Raid setup)'
+    if cfg and not WL.fxHolds(cfg, p) then t = t .. ': the boss type set now is not that, so it adds nothing' end
+  end
+  return t
+end
 -- The names of what counts in the fight beyond plain stats, e.g. { 'The Black Book', 'Revelation' }. inFight: without the
 -- items that are used before the pull only.
 function WL.wornEffectNames(worn, inFight)
@@ -296,7 +389,8 @@ function WL.fxKey(cfg)
   local sets = WL.equippedSetFx(cfg)
   local sk = ''
   for i = 1, #sets do sk = sk .. ',' .. sets[i].slot end
-  return lv .. '|fx:' .. id(s.trinket1) .. ',' .. id(s.trinket2) .. ',' .. id(s.mainHand) .. ',' .. id(gb.enchants and gb.enchants.mainHand) .. ',' .. id(s.offHand) .. sk
+  return lv .. '|fx:' .. id(s.trinket1) .. ',' .. id(s.trinket2) .. ',' .. id(s.mainHand) .. ',' .. id(gb.enchants and gb.enchants.mainHand) .. ',' .. id(s.offHand) .. sk ..
+    (WL.gearHp5 and ('|hp5:' .. WL.gearHp5(cfg)) or '')                       -- sim v238: health regeneration of worn items
 end
 
 -- Talent points per tree as "21/30/0", and their sum.

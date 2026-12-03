@@ -153,6 +153,8 @@ MOCK.units, MOCK.spellNames = {}, {}            -- the target and boss1..5: { na
 MOCK.auras = { { name = 'Arcane Intellect', spellId = 10157 }, { name = 'Demon Armor', spellId = 11735 }, { name = 'Burning Fel', spellId = 18791 }, { name = 'Greater Blessing of Kings', spellId = 25898 } }
 C_UnitAuras = { GetAuraDataByIndex = function(_, i) return MOCK.auras[i] end }
 C_Spell = { GetSpellName = function(id) return MOCK.spellNames[id] or ('Spell ' .. id) end, GetSpellTexture = function(id) return 136197 end }
+-- the spell book: MOCK.knownSpells = nil (every rank known) or { [spell id] = true }; MOCK.spellBookBroken: the game fails
+C_SpellBook = { IsSpellKnown = function(id) if MOCK.spellBookBroken then error('broken') end; return MOCK.knownSpells == nil or MOCK.knownSpells[id] == true end }
 C_Item = { GetItemInfoInstant = function(id) return id, 'Weapon', 'Staves', 'INVTYPE_2HWEAPON', 1, 2, 10 end, GetWeaponEnchantInfo = function() return true, 100000, 0, 2628 end }
 C_SpecializationInfo = { GetActiveSpecGroup = function() return 1 end, GetCombatConfigIDForSpecGroup = function() return 777 end }
 -- the talent tree: the talents of MOCK.talents (set by the test from a ready build), found by node id

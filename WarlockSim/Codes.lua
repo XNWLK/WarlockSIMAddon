@@ -271,6 +271,8 @@ function WL.applySettings(c, o)
     if o.fight.clipReaction == nil then c.fight.clipReaction = WL.DEFAULT_CONFIG.fight.clipReaction end
     -- sim v237: a code from before the length variation in seconds was made with the % one; it keeps that, whatever was set.
     if o.fight.durationVarMode == nil then c.fight.durationVarMode = 'pct' end
+    -- sim v238: a code from before the leech setting gets its default (1: the full heal, as before), not whatever was set.
+    if o.fight.leechFactor == nil and c.fight.leechFactor ~= nil then c.fight.leechFactor = WL.DEFAULT_CONFIG.fight.leechFactor end
   end
   local pairsOf = { { 'buffs', 'buffs' }, { 'debuffs', 'debuffs' }, { 'cons', 'consumables' } }
   for i = 1, 3 do
@@ -322,6 +324,19 @@ local function condJson(n)
   return o
 end
 local function hasKeys(t) return type(t) == 'table' and next(t) ~= nil end
+-- sim v238: a build's spell ranks (build.ranks = { <spell key> = <rank number>, nightfall = <the Shadow Bolt rank cast under
+-- Shadow Trance> }; a spell not named = "Highest") with only spells of the sim and whole rank numbers 1 to 99. nil when
+-- none is left. (custom-builds.js cleanRanks)
+function WL.cleanRanks(r)
+  if type(r) ~= 'table' then return nil end
+  local out, any = {}, false
+  for k, n in pairs(r) do
+    if type(k) == 'string' and (k == 'nightfall' or WL.SPELLS[k] ~= nil) and type(n) == 'number' and n >= 1 and n <= 99 and n == floor(n) then
+      out[k] = n; any = true
+    end
+  end
+  return any and out or nil
+end
 function WL.encodeBuild(b)
   local o = { v = 1, short = b.short, talents = b.talents, pet = b.pet or NULL, sacrifice = b.sacrifice or NULL, oil = b.oil, rotation = WL.jsonArray(copy(b.rotation)) }
   if b.timeline and #b.timeline > 0 then
@@ -344,6 +359,8 @@ function WL.encodeBuild(b)
     for k, w in pairs(b.actWhen) do o.aw[k] = condJson(w) end
   end
   if type(b.gearOf) == 'string' and b.gearOf ~= '' then o.g = b.gearOf end   -- sim v232: whose Pre-BiS gear list (kept for the website)
+  local rk = WL.cleanRanks(b.ranks)                           -- sim v238: spell ranks
+  if rk then o.rk = rk end
   return WL.BUILD_CODE_PREFIX .. WL.base64Encode(WL.jsonEncode(o))
 end
 function WL.decodeBuild(code)
@@ -401,5 +418,6 @@ function WL.decodeBuild(code)
       if type(v) == 'table' and (v.cond or type(v.num) == 'number') then b.vars[sub(tostring(k), 1, 30)] = v.cond and { cond = v.cond } or { num = v.num } end
     end
   end
+  b.ranks = WL.cleanRanks(o.rk)                                 -- sim v238: spell ranks (a code without them: every spell at "Highest")
   return b
 end

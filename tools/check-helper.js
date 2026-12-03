@@ -322,5 +322,19 @@ function ownRules(build, edit, test) {
   if (two.a !== 1 || two.c !== 3 || two.none !== 4) fail('own rules: two rules for one channel: ' + JSON.stringify(two));
   if (bad === before) console.log(`ok   own rules of an imported build: ${first.n} answers, a fight of ${r.length.toFixed(0)} s with ${r.presses} casts, ${r.dps.toFixed(0)} DPS, the Wrack channel at its rule`);
 }
+// sim v238: a build with spell ranks of its own: the helper's spells are at those ranks, the bar names a rank that is not
+// the highest (the Shadow Bolt on Shadow Trance at its own rank), and your casts of any rank are known by their spell id
+{
+  const r = ownRules('wrack_ds', `b.ranks = { shadowBolt = 4, nightfall = 2, corruption = 3 }`, `
+    local C = assert(H.context())
+    local c3, c1 = WLX.rankEntry('corruption', 3), WLX.rankEntry('corruption', 1)
+    return WLX.jsonEncode({ sb = C.SPELLS.shadowBolt.rank, cor = C.SPELLS.corruption.rank, tbl = C.tbl.corruption and C.tbl.corruption.spell and C.tbl.corruption.spell.rank or -1,
+      l = H.entryOf(C, 'shadowBolt').label, nf = H.entryOf(C, 'shadowBolt', true).label, cl = H.entryOf(C, 'corruption').label, im = H.entryOf(C, 'immolate').label,
+      k3 = (H.ctx == nil and (function() H.ctx = C; local k = H.keyOf(c3.id); local k1 = H.keyOf(c1.id); H.ctx = nil; return k .. ',' .. k1 end)()) or 'x' })`);
+  const want = { sb: 4, cor: 3, l: 'Shadow Bolt (Rank 4)', nf: 'Shadow Bolt (Rank 2)', cl: 'Corruption (Rank 3)', im: 'Immolate', k3: 'corruption,corruption' };
+  const got = Object.keys(want).filter(k => r[k] !== want[k]);
+  if (got.length) fail('spell ranks in the helper: ' + JSON.stringify(r));
+  else console.log('ok   spell ranks in the helper: ' + [r.l, r.nf, r.cl].join(', ') + '; lower ranks known by their spell id');
+}
 console.log(bad ? 'FAIL: ' + bad + ' problems' : 'OK: the helper played ' + builds.length * 2 + ' fights without a problem');
 process.exit(bad ? 1 : 0);

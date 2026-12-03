@@ -3,6 +3,18 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.5
+
+- From the website (its v238): spell ranks. A build code can name the rank of each spell, and the rank of the Shadow Bolt
+  cast with Shadow Trance. Your own character is never simmed with a rank you have not learned: a sentence under your
+  result says when a spell is cast at a lower rank.
+- Cerebral Cortex Compound now adds up with every other buff. It shares its slot with Gizzard Gum and Lung Juice Cocktail
+  (one of the three). New: the Rumsey Rums (one at a time); the Full buffs preset has Rumsey Rum Black Label.
+- Health comes back in the fight: from items with health per 5 sec. and, for Trolls, their Regeneration. Leech heals can be
+  made weaker under *More fight settings* ("Leech heals", 1 = full).
+- Scented Runewood Brooch: about 1.6 procs a minute, also on curses, only against Furbolg. Lord Sakrasis' Scepter counts.
+- The item panel says which effects of an item are played in the fight.
+
 ## v0.19.4
 
 - From the website (its v237), the patch of 1 December: Stamina gives 15 health per point above 20; your demons crit with

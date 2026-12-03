@@ -79,6 +79,9 @@ local OIL_BY_ENCHANT = { [2627] = 'wizardOil', [2628] = 'brilliantWizardOil', [2
 -- The buff of an item the game does not say the spell of (GetItemSpell is empty until the game has loaded the item).
 local CONSUMABLE_BUFF = { flaskSupremePower = 17628, greaterArcaneElixir = 17539, shadowPower = 11474, firePower = 7844, spiritOfZanza = 24382,
                           cerebralCortex = 10692, kreegsStout = 22790 }
+-- The same for buffs whose name is not the item's and whose spell id the sim does not list: their name (the classic names of
+-- the Blasted Lands buffs; not seen in Forever yet). The Rumsey Rums' buffs carry the item's name, which is looked for anyway.
+local CONSUMABLE_BUFF_NAME = { cerebralCortex = 'Infallible Mind', gizzardGum = 'Spiritual Domination', lungJuiceCocktail = 'Spirit of Boar' }
 -- Which of the sim's consumables are on you, ticked or not: a sorted list of their keys. auras = { { name, id }, ... } (id
 -- can be missing); oil = false: the weapon is not looked at. Foods cannot be told apart: all of them when you are fed.
 function WL.consumablesOnYou(auras, oil)
@@ -98,7 +101,8 @@ function WL.consumablesOnYou(auras, oil)
       local known = CONSUMABLE_BUFF[k]
       local knownName = known and spellName(known)
       if (c.group == 'food' and fed) or (sid and byId[sid]) or (type(name) == 'string' and byName[name]) or (c.name and byName[c.name])
-        or (known and byId[known]) or (knownName and noId[knownName]) or (c.oil and enchant and OIL_BY_ENCHANT[enchant] == k) then out[#out + 1] = k end
+        or (known and byId[known]) or (knownName and noId[knownName]) or (CONSUMABLE_BUFF_NAME[k] and byName[CONSUMABLE_BUFF_NAME[k]])
+        or (c.oil and enchant and OIL_BY_ENCHANT[enchant] == k) then out[#out + 1] = k end
     end
   end
   table.sort(out)
@@ -175,6 +179,26 @@ local function readTalents(raw)
   return talents, nil
 end
 
+-- The highest rank you know of each spell that has ranks in the sim (WL.SPELL_RANKS): { shadowBolt = 9, ... }, from your
+-- spell book (every rank's spell id asked). nil when the game says nothing about any of them (a missing function, or
+-- no rank known at all - then the sim keeps its "Highest"). A spell of which you know no rank is left out.
+local function readSpellRanks(raw)
+  local SB = C_SpellBook
+  if type(WL.SPELL_RANKS) ~= 'table' or type(SB) ~= 'table' or not (SB.IsSpellKnown or SB.IsSpellKnownOrInSpellBook) then return nil end
+  local out, any = {}, false
+  for k, list in pairs(WL.SPELL_RANKS) do
+    for i = 1, (type(list) == 'table' and #list or 0) do
+      local r = list[i]
+      local id, n = type(r) == 'table' and r.id, type(r) == 'table' and r.rank
+      if id and n and (try(SB.IsSpellKnown, id) == true or try(SB.IsSpellKnownOrInSpellBook, id) == true) then
+        if not out[k] or n > out[k] then out[k] = n; any = true end
+      end
+    end
+  end
+  raw.spellRanks = out
+  return any and out or nil
+end
+
 -- Returns the character (a table), or nil and a plain sentence why not.
 function WL.readCharacter()
   if InCombatLockdown and InCombatLockdown() then return nil, 'You are in combat. The game hides your numbers from addons then - read again after the fight.' end
@@ -231,6 +255,8 @@ function WL.readCharacter()
   local talents, talentNote = readTalents(raw)
   c.talents = talents
   if talentNote then notes[#notes + 1] = talentNote end
+  -- the spell ranks you know (WL.characterRanks: the sim casts no rank you do not have)
+  c.spellRanks = readSpellRanks(raw)
 
   -- demon
   if try(UnitExists, 'pet') then
@@ -308,7 +334,9 @@ function WL.readCharacter()
   c.worn = worn
 
   -- The consumables on you are in your numbers. They stay there (WL.characterConfig adds none a second time), except for the
-  -- elixirs that do not add up with a raid buff or with one another: those are taken off, and the sim adds them itself.
+  -- elixirs that do not add up with a raid buff or with one another: those are taken off, and the sim adds them itself
+  -- (Elixir of the Owl, Elixir of Sages). Since sim v238 Cerebral Cortex Compound adds up with everything, as the other
+  -- Blasted Lands items and the Rumsey Rums do: it stays in your numbers like a flask.
   c.cons = WL.consumablesOnYou(auras)
   local takenOff = {}
   for i = 1, #c.cons do

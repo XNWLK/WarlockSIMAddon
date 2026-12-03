@@ -1089,6 +1089,22 @@ end
 
 -- Raid setup: the website's presets, raid buffs, boss debuffs, consumables, the fight
 local COUNT_WHO = { innervate = 'Druids', powerInfusion = 'Priests' }
+-- The website's names for its consumable slots (one of each at a time; its app.js CON_GROUPS)
+local CON_GROUPS = { flask = 'Flask', spElixir = 'Spell power elixir', shadowElixir = 'Shadow elixir', fireElixir = 'Fire elixir',
+  intElixir = 'Intellect elixir', spiElixir = 'Spirit elixir', manaElixir = 'Mana regeneration elixir', zanza = 'Zanza', blastedLands = 'Blasted Lands',
+  food = 'Food (well fed)', drink = 'Drink', rum = 'Rumsey Rum', stone = 'Weapon stone (stacks with an oil)', weapon = 'Weapon oil',
+  potion = 'Potion (shared cooldown)', rune = 'Rune (own cooldown)', sapper = 'Engineering: Sapper', explosive = 'Engineering: explosive (shared cooldown)' }
+-- The line under a consumable's tip that names the others of its slot: only one of them can be ticked. '' when it is alone.
+function WL.consumableGroupText(key)
+  local C = WL.DEFAULT_CONFIG.consumables
+  local c = C[key]
+  if not (c and c.group) then return '' end
+  local others = {}
+  for _, k in ipairs(WL.CONSUMABLE_ORDER) do if k ~= key and C[k] and C[k].group == c.group then others[#others + 1] = C[k].name end end
+  if #others == 0 then return '' end
+  return '\n\n' .. (CON_GROUPS[c.group] or 'One of a kind') .. ': one at a time. Ticking it unticks ' .. table.concat(others, ', ', 1, #others - 1) ..
+    (#others > 1 and ' and ' or '') .. others[#others] .. '.'
+end
 local function buildRaidPage(p)
   local scroll = CreateFrame('ScrollFrame', 'WarlockSimBuffScroll', p, 'UIPanelScrollFrameTemplate')
   scroll:SetPoint('TOPLEFT', 0, 0); scroll:SetPoint('BOTTOMRIGHT', -24, 0)
@@ -1139,7 +1155,7 @@ local function buildRaidPage(p)
     local cb = Check(r, e.name, function() return WL.cfg[tbl][key] and WL.cfg[tbl][key].on end, function(v)
       WL.cfg[tbl][key].on = v
       if v then others(key) end
-    end, e.name .. '\n' .. (e.desc or ''))
+    end, e.name .. '\n' .. (e.desc or '') .. (tbl == 'consumables' and WL.consumableGroupText(key) or ''))
     cb:SetPoint('TOPLEFT', 8, 0)
     cb.label:SetPoint('RIGHT', r, 'RIGHT', e.count ~= nil and -100 or -4, 0)
     if cb.label.SetWordWrap then cb.label:SetWordWrap(false) end
@@ -1226,7 +1242,7 @@ local function buildRaidPage(p)
   r = row(24, 'fight')
   place(r, keep(Check(r, 'Keep Curse of the Elements up', function() return WL.cfg.options.useCurseOfElements end, function(v) WL.cfg.options.useCurseOfElements = v end,
     'Your Curse of the Elements on the boss. It comes first in every ready build, because the other casters of the raid need it at once, and it is cast again when 3 seconds or less are left.\n\nOff: you never cast it. If another Warlock keeps it up, tick it under "On the boss" instead.')), 6)
-  header('fightMore', 'More fight settings', 'Precast, movement, hits taken, latency, your reaction after a channel.')
+  header('fightMore', 'More fight settings', 'Precast, movement, hits taken, latency, your reaction after a channel, what your leech spells heal.')
   r = row(24, 'fightMore')
   label(r, 'Precast', 8)
   place(r, keep(Dropdown(r, 140, function()
@@ -1252,6 +1268,10 @@ local function buildRaidPage(p)
   r = row(24, 'fightMore')
   place(r, keep(Check(r, 'Reaction before cutting a channel short', function() return f().clipReaction ~= false end, function(v) f().clipReaction = v end,
     'On: a channel cut short for a spell higher in the priority is cut the channel end delay (and your latency) after the tick, not right on it. The channel runs on until then, and a tick that lands in that time still counts.\n\nOff: it is cut exactly on the tick.')), 6)
+  r = row(24, 'fightMore')
+  label(r, 'Leech heals (x damage)', 8)
+  place(r, keep(Edit(r, 50, function() return f().leechFactor or 1 end, function(v) f().leechFactor = math.max(0, math.min(2, v)) end,
+    'Drain Life, Siphon Life, Death Coil and Touch of the Grave heal you for their damage times this number (0 to 2). The target decides how much: fights in the game show 1.0 on a level 60 creature, about 0.73 on a level 61, mostly 0.5 to 1.0. A raid boss has not been measured, so the sim starts with 1 (the full heal).\n\nIt matters only when your health runs short (Life Tap waits for health).')), 160)
   r = row(34)
   p.reset = Button(r, 'Back to the sim\'s settings', 190, function()
     WL.cfg = WL.newConfig(); WL.saveSettings(); WL.refresh()
@@ -1302,7 +1322,8 @@ local function buildCodesPage(p)
       if not b then say(err, true); return end
       local errs = WL.validateBuild(b)
       opts().template = b.key
-      say('Build "' .. b.short .. '" ' .. (known and 'was loaded before' or 'loaded') .. ': it is your rotation now (My DPS) and in the ranking (Builds).' .. (b.migrated and (' ' .. table.concat(b.migrated, '. ') .. '.') or '') .. (#errs > 0 and (' Note: ' .. errs[1]) or ''), #errs > 0)
+      local rk = WL.ranksText(b.ranks)                          -- the ranks the build casts its spells at (else the highest)
+      say('Build "' .. b.short .. '" ' .. (known and 'was loaded before' or 'loaded') .. ': it is your rotation now (My DPS) and in the ranking (Builds).' .. (rk ~= '' and (' Spell ranks: ' .. rk .. '.') or '') .. (b.migrated and (' ' .. table.concat(b.migrated, '. ') .. '.') or '') .. (#errs > 0 and (' Note: ' .. errs[1]) or ''), #errs > 0)
     elseif code:sub(1, #WL.GEAR_CODE_PREFIX) == WL.GEAR_CODE_PREFIX then say('That is a gear code: it is for the website\'s gear builder. The addon reads your gear from the game itself.', true)
     elseif code:find('share=', 1, true) then say('That is a share link. The addon reads settings codes and build codes: on the website use "Make settings code" or "Make build code".', true)
     else say('That is neither a settings code (WFS1:) nor a build code (WFB1:).', true) end

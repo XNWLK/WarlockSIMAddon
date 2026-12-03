@@ -474,6 +474,77 @@ step('consumables on you when you are read count once', `assert(MOCK.loaded[1351
   W.char.cons = 'x'; W.characterConfig(); W.characterBuildNow(); W.char.cons = { {}, 'x', 3 }; W.char.state.consumables = 5; W.characterConfig(); W.characterBuildNow()
   MOCK.auras, GetSpellBonusDamage, UnitStat, GetSpellCritChance, C_Item.GetWeaponEnchantInfo, o.stone, MOCK.itemSpells = keep[1], keep[2], keep[3], keep[4], keep[5], keep[8], keep[9]; MOCK.spellNames[17628] = nil
   for k, x in pairs(keep[6]) do C[k].on = x.on end; for k, x in pairs(keep[7]) do W.cfg.buffs[k].on = x.on end; W.doReadCharacter(); W.refresh()`);
+step('sim v238: Blasted Lands items and Rumsey Rums on you are seen (by the buff of the item, by name), stay in your numbers, and keep the others of their slot out', `local W, C = WLX, WLX.cfg.consumables
+  local keepA, keepOn = MOCK.auras, W.copy(C)
+  local function read(auras) MOCK.auras = W.copy(keepA); for _, a in ipairs(auras) do table.insert(MOCK.auras, a) end; assert(W.doReadCharacter()); local b, notes = W.characterBuildNow(); return W.char, notes, W.characterConfig() end
+  local function has(list, k) for _, x in ipairs(list) do if x == k then return true end end return false end
+  for _, x in pairs(C) do x.on = false end
+  local ch = read({ { name = 'Spiritual Domination' }, { name = 'Rumsey Rum Black Label', spellId = 1400001 } })
+  assert(has(ch.cons, 'gizzardGum') and has(ch.cons, 'rumseyRumBlackLabel') and not has(ch.cons, 'cerebralCortex'), 'seen: ' .. table.concat(ch.cons, ','))
+  assert(next(ch.state.consumables) == nil, 'nothing taken off')
+  ch = read({ { name = 'Infallible Mind', spellId = 10692 }, { name = 'Spirit of Boar' } })
+  assert(has(ch.cons, 'cerebralCortex') and has(ch.cons, 'lungJuiceCocktail'), 'by id and name: ' .. table.concat(ch.cons, ','))
+  assert(not ch.state.consumables.cerebralCortex, 'the Cortex stays in your numbers (it adds up with everything since sim v238)')
+  C.gizzardGum.on = true; C.rumseyRumDark.on = true
+  local _, notes, cfg = read({ { name = 'Infallible Mind', spellId = 10692 } })
+  assert(not cfg.consumables.gizzardGum.on and cfg.consumables.rumseyRumDark.on, 'Gizzard Gum not added beside the Cortex on you; the rum is')
+  local said = false; for _, x in ipairs(notes) do if x:find('another one of its kind was on you', 1, true) and x:find('Gizzard Gum', 1, true) then said = true end end
+  assert(said, 'said why: ' .. table.concat(notes, ' | '))
+  MOCK.auras = keepA; for k, x in pairs(keepOn) do C[k].on = x.on end; W.doReadCharacter(); W.refresh()`);
+step('sim v238: the spell ranks you know - the sim casts no higher one (level 60), says so, and the code carries it', `local W = WLX
+  local b0 = W.characterBuildNow(); local list = W.rankableSpells(b0); local k
+  for _, x in ipairs(list) do if x ~= 'lifeTap' and x ~= 'nightfall' and not k then k = x end end
+  assert(k, 'a spell with ranks in ' .. tostring(b0.template))
+  local cfg = W.characterConfig(); local hi = W.highestRank(k, cfg).rank
+  assert(W.char.spellRanks and W.char.spellRanks[k] and W.char.spellRanks[k] >= hi and b0.ranks == nil, 'every rank known: nothing changes')
+  MOCK.knownSpells = {}
+  for key, l in pairs(W.SPELL_RANKS) do for _, r in ipairs(l) do if key ~= k or r.rank < hi then MOCK.knownSpells[r.id] = true end end end
+  assert(W.doReadCharacter()); assert(W.char.spellRanks[k] == hi - 1, 'read: ' .. tostring(W.char.spellRanks[k]))
+  local b, notes = W.characterBuildNow()
+  assert(b.ranks and b.ranks[k] == hi - 1, 'cast at the known rank: ' .. W.jsonEncode(b.ranks or {}))
+  local said; for _, x in ipairs(notes) do if x:find('highest rank you know', 1, true) then said = x end end
+  assert(said and said:find(W.SPELLS[k].name .. ' Rank ' .. (hi - 1), 1, true), 'said: ' .. table.concat(notes, ' | '))
+  assert(#W.validateBuild(b, true) == 0, 'legal')
+  local box; for _, f in ipairs(MOCK.frames) do if f.__kind == 'EditBox' and not f.template then box = f end end; assert(box, 'no code box')
+  MOCK.click('My build'); local d = W.decodeBuild(box:GetText())
+  assert(d and d.ranks and d.ranks[k] == hi - 1, 'the build code carries the rank')
+  -- kept over a reload, in the dump; below level 60 nothing changes; the spell book failing or empty: nothing changes
+  W.char = nil; MOCK.fire('PLAYER_LOGIN'); assert(W.char and W.char.restored and W.char.spellRanks[k] == hi - 1 and W.characterBuildNow().ranks[k] == hi - 1, 'after a reload')
+  assert(W.dump().character.spellRanks[k] == hi - 1, 'in the dump')
+  MOCK.level = 50; assert(W.doReadCharacter()); assert(W.characterBuildNow().ranks == nil, 'level 50: the level 60 spells'); MOCK.level = nil
+  MOCK.spellBookBroken = true; assert(W.doReadCharacter()); assert(W.char.spellRanks == nil and W.characterBuildNow().ranks == nil, 'the spell book fails'); MOCK.spellBookBroken = nil
+  MOCK.knownSpells = {}; assert(W.doReadCharacter()); assert(W.char.spellRanks == nil and W.characterBuildNow().ranks == nil, 'no rank known: the game said nothing')
+  MOCK.knownSpells = nil; assert(W.doReadCharacter()); assert(W.characterBuildNow().ranks == nil, 'back'); W.refresh()
+  -- a build code with ranks: loading it names them
+  local t = W.copy(W.BUILDS[1]); t.ranks = { shadowBolt = 3, nightfall = 2 }; t.short = 'Ranked'
+  W.selectPage('codes'); box:SetText(W.encodeBuild(t)); MOCK.click('Load the code')
+  assert(MOCK.findLike('FontString', 'Spell ranks: Shadow Bolt Rank 3, Shadow Bolt on Shadow Trance Rank 2%.'), 'the loaded ranks named')
+  local slot = W.imported[#W.imported].slot; W.removeImportedBuild(slot); W.db.options.template = nil; W.refresh()`);
+step('sim v238: Raid setup - a consumable names the others of its slot; the leech setting', `local W = WLX
+  local t = W.consumableGroupText('cerebralCortex')
+  assert(t:find('Blasted Lands: one at a time. Ticking it unticks Gizzard Gum and Lung Juice Cocktail.', 1, true), t)
+  assert(W.consumableGroupText('rumseyRum'):find('Rumsey Rum: one at a time. Ticking it unticks Rumsey Rum Black Label, Rumsey Rum Dark and Rumsey Rum Light.', 1, true), W.consumableGroupText('rumseyRum'))
+  assert(W.consumableGroupText('spiritOfZanza') == '' and W.consumableGroupText('nothing') == '', 'alone in its slot: nothing')
+  local function box(name) for _, f in ipairs(MOCK.frames) do if f.__kind == 'CheckButton' and f.label and f.label.text == name then return f end end; error('no check box ' .. name) end
+  local C = W.cfg.consumables; local keep = W.copy(C)
+  local cb = box(C.gizzardGum.name); cb.scripts.OnEnter(cb); assert(GameTooltip.text:find('Ticking it unticks Cerebral Cortex Compound and Lung Juice Cocktail', 1, true), GameTooltip.text); cb.scripts.OnLeave(cb)
+  C.cerebralCortex.on = true; cb:SetChecked(true); cb.scripts.OnClick(cb); assert(C.gizzardGum.on and not C.cerebralCortex.on, 'one of the Blasted Lands at a time')
+  local rum = box(C.rumseyRumLight.name); C.kreegsStout.on = true; C.rumseyRumBlackLabel.on = true; rum:SetChecked(true); rum.scripts.OnClick(rum)
+  assert(C.rumseyRumLight.on and not C.rumseyRumBlackLabel.on and C.kreegsStout.on, 'one rum, beside the stout')
+  for k, x in pairs(keep) do C[k].on = x.on end
+  -- the Max preset turns on Rumsey Rum Black Label and the Cortex
+  MOCK.click('Full buffs'); assert(C.rumseyRumBlackLabel.on and C.cerebralCortex.on and not C.gizzardGum.on, 'Full buffs: the best rum and the Cortex')
+  for k, x in pairs(keep) do C[k].on = x.on end
+  W.selectPage('raid'); W.db.options.fold.fightMore = false; W.refresh()
+  local lab = MOCK.find('FontString', 'Leech heals (x damage)'); local e
+  for _, f in ipairs(MOCK.frames) do if f.parent == lab.parent and f.__kind == 'EditBox' then e = f end end
+  assert(e and e.text == '1', 'shown: ' .. tostring(e and e.text))
+  e:SetText('0,6'); e.scripts.OnEnterPressed(e); assert(W.cfg.fight.leechFactor == 0.6, 'typed')
+  e:SetText('5'); e.scripts.OnEnterPressed(e); assert(W.cfg.fight.leechFactor == 2, 'at most 2')
+  e:SetText('-1'); e.scripts.OnEnterPressed(e); assert(W.cfg.fight.leechFactor == 0, 'at least 0')
+  e.scripts.OnEnter(e); assert(GameTooltip.text:find('Drain Life, Siphon Life, Death Coil and Touch of the Grave heal you', 1, true), GameTooltip.text); e.scripts.OnLeave(e)
+  local snap = W.settingsSnapshot(W.cfg); assert(snap.fight.leechFactor == 0, 'in the settings code')
+  e:SetText('1'); e.scripts.OnEnterPressed(e); assert(W.cfg.fight.leechFactor == 1)`);
 step('what if: +10 spell power gains, a typed change, nothing entered', `WLX.db.options.fights = 30; MOCK.click("+10 SP"); assert(WLX.jobRunning(), "no sim"); ${pump}
   local r = WLX.lastResult; assert(r.kind == "whatif" and r.diff > 0 and r.err >= 0, "kind / diff: " .. tostring(r.kind) .. " " .. tostring(r.diff))
   assert(MOCK.findLike("FontString", "What if %+10 spell power"), "what changed is shown"); assert(MOCK.findLike("FontString", "DPS for each 1 spell power"), "per point")
@@ -636,6 +707,29 @@ step('a worn trinket and main-hand enchant with an effect count in the fight, an
   ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}; MOCK.equipped[13] = nil; MOCK.items[1005].ench = nil; WLX.doReadCharacter(); ${pump}
   assert(WLX.characterConfig().gearBuilder == nil, 'gone again')
   return 'a second Talisman of Ephemeral Power in the empty trinket slot: +' .. dps .. ' DPS; as you are ' .. plainBase .. ', without Revelation ' .. noEnch`);
+step("sim v238: Lord Sakrasis' Scepter (off hand), Scented Runewood Brooch and an item with health per 5 sec. are counted, not reported as not counted", `local W = WLX
+  local hp5id = next(W.ITEM_HP5)
+  MOCK.items[5028] = { name = "Lord Sakrasis' Scepter", loc = 'INVTYPE_HOLDABLE', class = 4, sub = 0, api = { ITEM_MOD_INTELLECT_SHORT = 6 },
+    lines = { "Lord Sakrasis' Scepter", 'Held In Off-hand', '+6 Intellect', 'Chance on hit: Smite your target with the power of the holy spring, inflicting 56 Holy damage.' } }
+  MOCK.items[269741] = { name = 'Scented Runewood Brooch', loc = 'INVTYPE_TRINKET', class = 4, sub = 0, api = {},
+    lines = { 'Scented Runewood Brooch', 'Equip: Harmful spell casts and attacks against Furbolg have a chance to deal 84 to 126 Nature damage.' } }
+  MOCK.items[hp5id] = { name = 'Healthy Band', loc = 'INVTYPE_FINGER', class = 4, sub = 0, api = { ITEM_MOD_STAMINA_SHORT = 5 },
+    lines = { 'Healthy Band', '+5 Stamina', 'Equip: Restores 10 health per 5 sec.' } }
+  local function sim(id) MOCK.refItem = id; ItemRefTooltip.shown = true; ${frames}; MOCK.click('Sim this item'); ${pump}; ${frames}; return WarlockSimItemPanel.text.text end
+  local t = sim(5028)
+  assert(t:find("Counted on Lord Sakrasis' Scepter: what it does is played in the fight", 1, true) and not t:find('Not counted on Lord', 1, true), 'the Scepter: ' .. t)
+  assert(W.db.lastItem and t:find('Instead of', 1, true), 'simmed against the off hand: ' .. t)
+  t = sim(269741)
+  assert(t:find('Counted on Scented Runewood Brooch: what it does is played in the fight, only against Furbolg (Boss type in Raid setup): the boss type set now is not that, so it adds nothing', 1, true) and not t:find('Not counted on Scented', 1, true), 'the Brooch: ' .. t)
+  t = sim(hp5id)
+  assert(not t:find('Not counted on Healthy Band', 1, true), 'health per 5 sec.: ' .. t)
+  MOCK.items[1099] = { name = 'Unlisted Band', loc = 'INVTYPE_FINGER', class = 4, sub = 0, api = {}, lines = { 'Unlisted Band', 'Equip: Restores 10 health per 5 sec.' } }
+  t = sim(1099); assert(t:find('Not counted on Unlisted Band', 1, true), 'an item the sim does not list stays not counted: ' .. t)
+  -- worn: named on My DPS
+  MOCK.equipped[17] = 5028; W.doReadCharacter(); W.refresh(); local named = false
+  for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.height == 14 and f.scripts.OnEnter and not f.scripts.OnClick then f.scripts.OnEnter(f); if GameTooltip.text:find("What these do counts in the fight: Lord Sakrasis' Scepter", 1, true) then named = true end end end
+  assert(named, 'the worn Scepter named on My DPS')
+  ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}; MOCK.equipped[17] = 1006; W.doReadCharacter(); ${pump}`);
 step("Headmaster's Charge: its buff on you while you are read counts once, kept over a reload; an item sim with it in and out", `local keep16, keep17, keepA = MOCK.equipped[16], MOCK.equipped[17], WLX.copy(MOCK.auras)
   MOCK.items[13937] = { name = "Headmaster's Charge", loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, api = { ITEM_MOD_INTELLECT_SHORT = 20 }, lines = { "Headmaster's Charge", 'Use: Gives 20 additional intellect to party members within 30 yards. (10 Min Cooldown)' } }
   MOCK.items[1011] = { name = 'Bare Staff', loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, api = { ITEM_MOD_INTELLECT_SHORT = 20 }, lines = { 'Bare Staff' } }

@@ -78,6 +78,8 @@ local function readItem(link)
     end
   elseif id and WL.ITEM_FX and WL.ITEM_FX[id] then               -- other gear whose effect the fight plays (Blade of Eternal Darkness)
     item.unknown, item.fx = {}, WL.ITEM_FX[id]
+  elseif id and WL.ITEM_HP5 and WL.ITEM_HP5[id] then             -- its health per 5 sec. regenerates in the fight (sim v238)
+    for i = #item.unknown, 1, -1 do if item.unknown[i]:lower():find('health per 5', 1, true) then table.remove(item.unknown, i) end end
   end
   item.raw = { api = type(api) == 'table' and api or nil, lines = lines }
   return item
@@ -437,9 +439,11 @@ local function resultText(res)
     if #first > 60 then first = first:sub(1, 57) .. '...' end
     lines[#lines + 1] = '|cffffb060Not counted on ' .. name .. ': ' .. first .. (#unknown > 1 and (' (and ' .. (#unknown - 1) .. ' more)') or '') .. '|r'
   end
-  -- a use before the pull that lasts the whole fight (Headmaster's Charge) is no item stat: said here that it counts
+  -- an effect the fight plays is no item stat: said here that it counts (a use before the pull that lasts the whole fight,
+  -- Headmaster's Charge, in what it gives; a proc or use effect, Lord Sakrasis' Scepter or a trinket, as played in the fight)
   local function counted(name, fx)
-    if fx and fx.prepull then lines[#lines + 1] = '|cffaaaaaaCounted on ' .. name .. ': ' .. WL.prepullText(fx) .. '|r' end
+    local t = WL.fxCountedText(fx, WL.cfg)
+    if t then lines[#lines + 1] = '|cffaaaaaaCounted on ' .. name .. ': ' .. t .. '|r' end
   end
   counted(res.item.name, res.item.fx)
   notCounted(res.item.name, res.item.unknown)

@@ -71,16 +71,100 @@ WL.NIGHTFALL_SET = NIGHTFALL
 WL.SOUL_SIPHON_SET = setOf(WL.SOUL_SIPHON_EFFECTS)
 WL.WRACK_SPEED_SET = setOf(WL.SPELLS.wrack.dotSpeedSpells or {})   -- the DoTs that tick faster while you channel Wrack
 
-function WL.spellsFor(cfg)
-  if not (cfg and cfg.options and cfg.options.bookRanks) then return WL.SPELLS end
-  if not WL._bookSpells then
-    local s = {}
-    for k, v in pairs(WL.SPELLS) do s[k] = v end
-    for k, v in pairs(WL.BOOK_SPELLS) do s[k] = v end
-    WL._bookSpells = s
-  end
-  return WL._bookSpells
+-- Sim v238 (data/spells.js): spell ranks per build. WL.SPELL_RANKS (Data.lua) = every rank of a spell, lowest first; a
+-- build picks them in build.ranks = { <spell key> = <rank number>, nightfall = <Shadow Bolt rank under Shadow Trance> };
+-- a spell it does not name casts "Highest" (the highest trainer rank, or the AQ20 book rank with options.bookRanks).
+-- The ranks of a spell that can be picked (nil: none, or only one).
+function WL.ranksOf(k)
+  local l = WL.SPELL_RANKS and WL.SPELL_RANKS[k]
+  return (l and #l > 1) and l or nil
 end
+-- The rank entry of spell k with this rank number, or nil.
+function WL.rankEntry(k, n)
+  local l = (WL.SPELL_RANKS and WL.SPELL_RANKS[k]) or {}
+  for i = 1, #l do if l[i].rank == n then return l[i] end end
+  return nil
+end
+-- The rank "Highest" stands for: the highest trainer rank (not a book), or with the book option the highest book rank.
+function WL.highestRank(k, cfg)
+  local l = (WL.SPELL_RANKS and WL.SPELL_RANKS[k]) or {}
+  local book, best, bestBook = (cfg and cfg.options and cfg.options.bookRanks) and true or false, nil, nil
+  for i = 1, #l do
+    local r = l[i]
+    if r.book then if not bestBook or r.rank > bestBook.rank then bestBook = r end
+    elseif not best or r.rank > best.rank then best = r end
+  end
+  return (book and bestBook) or best or bestBook
+end
+-- WL.SPELLS[k] with rank r's fields (a new table). The per-level value lvl of the max rank is dropped for another rank.
+function WL.spellAtRank(k, r)
+  local a, o = WL.SPELLS[k], {}
+  for f, v in pairs(a) do o[f] = v end
+  if r.id ~= a.id then o.lvl = nil end
+  local F = WL.RANK_FIELDS
+  for i = 1, #F do if r[F[i]] ~= nil then o[F[i]] = r[F[i]] end end
+  if r.book then o.book = r.book else o.book = nil end
+  return o
+end
+-- The ranks of build b that change something under cfg: { key = rank entry } (a spell at its "Highest" rank is left out)
+-- and nf = the Nightfall rank entry when it is another rank than the Shadow Bolt the build casts otherwise. nil = none.
+function WL.pickedRanks(cfg, b)
+  local R, out = b and b.ranks, nil
+  if type(R) ~= 'table' then return nil end
+  for k, n in pairs(R) do
+    if k ~= 'nightfall' and WL.SPELLS[k] and WL.ranksOf(k) then
+      local r, hi = WL.rankEntry(k, n), WL.highestRank(k, cfg)
+      if r and hi and r.id ~= hi.id then out = out or {}; out[k] = r end
+    end
+  end
+  local nf = R.nightfall ~= nil and WL.rankEntry('shadowBolt', R.nightfall) or nil
+  if WL.ranksOf('shadowBolt') then
+    local sbHi = WL.highestRank('shadowBolt', cfg)
+    local nfR, sbR = nf or sbHi, (out and out.shadowBolt) or sbHi
+    if nfR and sbR and nfR.id ~= sbR.id then out = out or {}; out.nf = nfR end   -- "Highest" Nightfall under a lower filler rank too
+  end
+  return out
+end
+-- The spell table a fight uses: WL.SPELLS, or WL.SPELLS with the book ranks merged in, and (sim v238) the ranks build b
+-- picked (cached per set of ranks; never changes WL.SPELLS). A spell cast at a rank other than "Highest" has rankPicked;
+-- with another Nightfall rank, shadowBolt.nf is the Shadow Bolt cast under Shadow Trance. Without b or b.ranks: as before.
+function WL.spellsFor(cfg, b)
+  local book = (cfg and cfg.options and cfg.options.bookRanks) and true or false
+  local base
+  if not book then base = WL.SPELLS
+  else
+    if not WL._bookSpells then
+      local s = {}
+      for k, v in pairs(WL.SPELLS) do s[k] = v end
+      for k, v in pairs(WL.BOOK_SPELLS) do s[k] = v end
+      WL._bookSpells = s
+    end
+    base = WL._bookSpells
+  end
+  local P = (b and b.ranks) and WL.pickedRanks(cfg, b) or nil
+  if not P then return base end
+  local keys = {}
+  for k in pairs(P) do keys[#keys + 1] = k end
+  table.sort(keys)
+  for i = 1, #keys do keys[i] = keys[i] .. ':' .. P[keys[i]].id end
+  local id = (book and 'B' or 'T') .. table.concat(keys, ',')
+  local C = WL._rankSpells
+  if not C then C = {}; WL._rankSpells = C end
+  if C[id] then return C[id] end
+  local t = {}
+  for k, v in pairs(base) do t[k] = v end
+  for k, r in pairs(P) do if k ~= 'nf' then t[k] = WL.spellAtRank(k, r); t[k].rankPicked = true end end
+  if P.nf then
+    local sb, nf, hi = {}, WL.spellAtRank('shadowBolt', P.nf), WL.highestRank('shadowBolt', cfg)
+    for f, v in pairs(t.shadowBolt) do sb[f] = v end
+    if not hi or nf.id ~= hi.id then nf.rankPicked = true end
+    sb.nf = nf; t.shadowBolt = sb
+  end
+  C[id] = t
+  return t
+end
+-- "Rank N" of the spell a fight casts, when it is not the "Highest" one: '' otherwise.
+function WL.rankTag(s) return (s and s.rankPicked and s.rank ~= nil) and (' (Rank ' .. s.rank .. ')') or '' end
 function WL.isShadowBolt(k) return k == 'shadowBolt' end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -212,9 +296,10 @@ function WL.computeStats(build, raceKey, cfg)
     for i = 1, #all do if all[i].group ~= 'weapon' and all[i].group ~= 'stone' then cons[#cons + 1] = all[i] end end
   end
   -- Elixir stats (sim v213, public in-game checks, Forever 2026-11-23): of the active elixirs marked elixirStats only the
-  -- largest amount of each stat counts (Elixir of the Owl + Cerebral Cortex Compound = +25 Intellect), and a raid buff with
-  -- overwritesElixir (Arcane Intellect, Divine Spirit, Power Word: Fortitude) replaces that stat of the elixirs while it is
-  -- up. Spirit of Zanza and food are not marked and still add up.
+  -- largest amount of each stat counts (Elixir of the Owl, Elixir of Sages), and a raid buff with overwritesElixir (Arcane
+  -- Intellect, Divine Spirit, Power Word: Fortitude) replaces that stat of the elixirs while it is up. Spirit of Zanza and
+  -- food are not marked and still add up. Sim v238: Cerebral Cortex Compound (and the other Blasted Lands items, group
+  -- 'blastedLands') is not marked any more and always adds (data only: its elixirStats flag is gone in Data.lua).
   local function elixirsOf(s)
     local out = {}
     for i = 1, #cons do local c = cons[i]; if c.elixirStats and c[s] and c[s] > 0 then out[#out + 1] = c end end
@@ -415,11 +500,8 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 function WL.buildSpellTable(build, stats, cfg)
   local function tv(k, f) return WL.talentValue(build, k, f) end
-  local tbl, SPELLS = {}, WL.spellsFor(cfg)
-  for i = 1, #WL.SPELL_ORDER do
-    local key = WL.SPELL_ORDER[i]
-    local s = SPELLS[key]
-    if not (s.talent and (build.talents[s.talent] or 0) == 0) then
+  local tbl, SPELLS = {}, WL.spellsFor(cfg, build)          -- sim v238: with the build's own spell ranks
+  local function entryOf(key, s)
       local e = { key = key, spell = s }
 
       local cast = s.cast or 0
@@ -469,7 +551,14 @@ function WL.buildSpellTable(build, stats, cfg)
         e.ticks = round(s.duration / s.tickEvery)
         e.tickDmg = (s.tickBase + s.tickCoef * e.sp) * e.periodicMult
       end
-      tbl[key] = e
+      return e
+  end
+  for i = 1, #WL.SPELL_ORDER do
+    local key = WL.SPELL_ORDER[i]
+    local s = SPELLS[key]
+    if not (s.talent and (build.talents[s.talent] or 0) == 0) then
+      tbl[key] = entryOf(key, s)
+      if s.nf then tbl[key].nf = entryOf(key, s.nf) end       -- sim v238: the Shadow Bolt rank cast under Shadow Trance (Nightfall)
     end
   end
   return tbl
@@ -624,7 +713,7 @@ local function dotWorthOr(S, key, ti, oldRule)
   return w
 end
 local function dotNeeded(S, key, minTicks)
-  local s = WL.SPELLS[key]
+  local s = (S.spells or WL.SPELLS)[key]                 -- sim v238: at the build's rank
   if not S.has(key) then return false end
   if S.dotLeft(key) > S.castTime(key) then return false end
   return dotWorthOr(S, key, 0, S.remaining - S.castTime(key) >= s.tickEvery * (minTicks or 2))
@@ -697,7 +786,7 @@ local PICK = {
           if S.cfg.options.useCurseOfElements and S.xDebLeft(ti, 'coe') <= WL.COE_REFRESH_S and S.remaining > 10 then S.nextTarget = ti; return k end
         elseif not (not S.has(k) or (k == 'baneOfAgony' and ti == S.havocTarget)) then
           if not (S.xDotLeft(ti, k) > S.castTime(k)) then
-            if dotWorthOr(S, k, ti, S.remaining - S.castTime(k) >= WL.SPELLS[k].tickEvery * 2) then S.nextTarget = ti; return k end
+            if dotWorthOr(S, k, ti, S.remaining - S.castTime(k) >= (S.spells or WL.SPELLS)[k].tickEvery * 2) then S.nextTarget = ti; return k end
           end
         end
       end
@@ -730,7 +819,7 @@ local PICK = {
       if A and (A.filler or A.preFiller) then f = A.pick(S) end
       i = i + 1
     end
-    local sf = f and WL.SPELLS[f]
+    local sf = f and (S.spells or WL.SPELLS)[f]
     local need
     if not f then need = S.gcd() elseif sf.kind == 'channel' then need = sf.tickEvery else need = max(S.castTime(f), 0.001) end
     local travel = max(0, (S.cfg.fight.travelMs or 0) / 1000)
@@ -830,11 +919,12 @@ function WL.revelationChancePct(cb, critPct)
 end
 -- A set proc's chance in % on a landing of spell s (a WL.SPELLS entry; nil = unknown) whose cast took castT s (sim v209):
 -- chancePct, or ppm x max(minCast, castT) / 60 x 100; a single-target channel's cast prices as an instant, an area
--- channel's cast rolls aoeCastPct. nil when the effect has no chance (it never procs).
+-- channel's cast rolls aoeCastPct (sim v238: without aoeCastPct - Scented Runewood Brooch - priced on WL.AREA_CAST_S, as
+-- for ppmCast items). nil when the effect has no chance (it never procs).
 function WL.procChancePct(p, s, castT)
   if not p.ppm or p.ppm == 0 then return p.chancePct end
   if s and s.kind == 'channel' then
-    if s.aoe then return p.aoeCastPct or 0 end
+    if s.aoe then if p.aoeCastPct ~= nil then return p.aoeCastPct end; return p.ppm * WL.AREA_CAST_S / 60 * 100 end
     return p.ppm * p.minCast / 60 * 100
   end
   return p.ppm * max(p.minCast, castT or 0) / 60 * 100
@@ -884,6 +974,20 @@ function WL.equippedItemFx(cfg)
     if wid ~= nil and tonumber(wid) == id and not (fx.slot == 'offHand' and ohBlocked) then out[#out + 1] = { slot = fx.slot, id = id, fx = fx } end
   end
   return out
+end
+-- Sim v238 (data/trinkets.js WL.gearHp5): the HP5 of the worn items (WL.ITEM_HP5, "Equip: Restores +N health per 5 sec."),
+-- for health regeneration in combat. Only worn items count (gearBuilder on); an off hand only while the main hand is not
+-- a two-hander.
+function WL.gearHp5(cfg)
+  local gb = cfg and cfg.gearBuilder
+  if type(gb) ~= 'table' or not gb.on or type(gb.slots) ~= 'table' then return 0 end
+  local ohBlocked, n, H = WL.gearOffHandBlocked(gb), 0, WL.ITEM_HP5 or {}
+  for k, e in pairs(gb.slots) do
+    local id = type(e) == 'table' and (e.id ~= nil and e.id or (type(e.custom) == 'table' and e.custom.id)) or nil
+    local v = id ~= nil and H[tonumber(id)] or nil
+    if v and not (k == 'offHand' and ohBlocked) then n = n + v end
+  end
+  return n
 end
 -- The pre-pull buffs of the worn items (sim v234, WL.ITEM_FX prepull: Headmaster's Charge): { { name, int, spi, sta } }, only
 -- while the worn items count (gearBuilder.on). WL.computeStats adds them with your buffs.
@@ -1041,7 +1145,7 @@ function WL.ruleCond(n, S, build, depth)
   if t == 'paysOff' then
     if not WL.SPELLS[n.spell] or not S.has(n.spell) then return false end
     local k = n.spell
-    return dotWorthOr(S, k, 0, k == 'baneOfAgony' and S.remaining >= 12 or k ~= 'baneOfAgony' and S.remaining - S.castTime(k) >= WL.SPELLS[k].tickEvery * 2) and true or false
+    return dotWorthOr(S, k, 0, k == 'baneOfAgony' and S.remaining >= 12 or k ~= 'baneOfAgony' and S.remaining - S.castTime(k) >= (S.spells or WL.SPELLS)[k].tickEvery * 2) and true or false
   end
   if t == 'manaNeed' then return (S.manaNeedLeft and S.mana < S.manaNeedLeft()) and true or false end
   if t == 'freeMana' then return (S.freeManaLevel and S.mana >= S.freeManaLevel() and S.freeManaLevel() > 0) and true or false end
@@ -1327,6 +1431,18 @@ function WL.validateBuild(b, loose)
   if b.sacrifice and b.pet and (t.demonicPact or 0) == 0 then err('Keeping a pet out after a sacrifice needs Demonic Pact') end
   if b.sacrifice and b.pet and b.pet == b.sacrifice then err('Demonic Pact: the sacrificed demon cannot be the one you keep out') end
   if not WL.OILS[b.oil] then err('Unknown weapon stone "' .. tostring(b.oil) .. '"') end
+  if type(b.ranks) == 'table' then                            -- sim v238: spell ranks of the build's own
+    local keys = {}
+    for k in pairs(b.ranks) do keys[#keys + 1] = tostring(k) end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+      local sk = k == 'nightfall' and 'shadowBolt' or k
+      local s = WL.SPELLS[sk]
+      local what = k == 'nightfall' and 'Nightfall (Shadow Trance) Shadow Bolt' or (s and s.name or k)
+      if not s then err('A rank for an unknown spell "' .. k .. '"')
+      elseif not WL.rankEntry(sk, b.ranks[k]) then err(what .. ': there is no Rank ' .. tostring(b.ranks[k]) .. ' in the sim') end
+    end
+  end
   -- Rules ('rule:N'), groups ('group:Name', put in place) and variables of the build's own.
   local rot0 = b.rotation or {}
   for i = 1, #rot0 do

@@ -128,7 +128,7 @@ const esc = s => s.replace(/[$]/g, '\\$&');
 // Sim.lua keeps the sim's trinket functions in a table: trSp -> TR.sp
 const ALIAS = { setLowMana: 'TR.lowMana', useManaTrinkets: 'TR.useMana', useTrinketsApl: 'TR.useApl' };
 function luaPlaces(name) {                                  // { def: ['Sim.lua:12'], use: [...] }
-  const r = placesOf(name), tr = ALIAS[name] || (/^tr[A-Z]/.test(name) ? 'TR.' + name[2].toLowerCase() + name.slice(3) : null);
+  const r = placesOf(name), tr = (Object.prototype.hasOwnProperty.call(ALIAS, name) && ALIAS[name]) || (/^tr[A-Z]/.test(name) ? 'TR.' + name[2].toLowerCase() + name.slice(3) : null);
   return !tr || r.def.length ? r : placesOf(tr);
 }
 function placesOf(name) {

@@ -485,6 +485,89 @@ do
   for _, c in ipairs({ {}, { flaskSupremePower = 'yes' }, 'rubbish', 5 }) do
     same(WL.gearFromSheet(flask, { raceKey = 'human', talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = {}, consumables = c }).sp, gears[2].sp + 150, 'the flask stays in the numbers')
   end
+  -- sim v238: Cerebral Cortex Compound adds up with everything: with Arcane Intellect up it still gives its +25 Intellect,
+  -- and on you while read it stays in your numbers (Reader.lua takes off only the elixirs with a stacking rule)
+  local C = WL.DEFAULT_CONFIG.consumables
+  local AI = { arcaneIntellect = true }
+  local gain = stats({}, { cerebralCortex = true }).int - stats({}, {}).int
+  same(gain, 25, 'the Cortex alone')
+  same(stats(AI, { cerebralCortex = true }).int - stats(AI, {}).int, gain, 'the Cortex under Arcane Intellect')
+  same(stats({}, { cerebralCortex = true, elixirOwl = true }).int - stats({}, { elixirOwl = true }).int, gain, 'the Cortex with the Owl')
+  n = n + 1; if C.cerebralCortex.elixirStats or C.cerebralCortex.critGroup or C.cerebralCortex.group ~= 'blastedLands' then bad[#bad + 1] = 'the Cortex is no elixir with a stacking rule any more' end
+  for _, k in ipairs({ 'gizzardGum', 'lungJuiceCocktail', 'rumseyRumBlackLabel', 'rumseyRumDark', 'rumseyRum', 'rumseyRumLight' }) do
+    n = n + 1; if not C[k] or C[k].elixirStats or C[k].critGroup then bad[#bad + 1] = k .. ': not in the data or with a stacking rule' end
+  end
+end
+-- sim v238: spell ranks. The build of a character takes the ranks of the build its list comes from (cleaned); a character
+-- at level 60 casts no rank above the highest one it knows (WL.characterRanks), Shadow Bolt on Shadow Trance too; below 60
+-- nothing changes; rubbish is ignored; the notes name only spells the build casts
+do
+  local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = 'spell ranks: ' .. what end end
+  local cfg = WL.copy(WL.DEFAULT_CONFIG)
+  local sb
+  for i = 1, #WL.BUILDS do
+    local l = WL.rankableSpells(WL.BUILDS[i])
+    if not sb and WL.indexOf(l, 'shadowBolt') and not WL.indexOf(l, 'hellfire') then sb = WL.BUILDS[i] end
+  end
+  check(sb ~= nil, 'a ready build that casts Shadow Bolt')
+  local hi = WL.highestRank('shadowBolt', cfg).rank
+  check(hi > 2 and WL.ranksOf('shadowBolt') ~= nil, 'Shadow Bolt has ranks: ' .. tostring(hi))
+  local function cb(tplRanks) local t = WL.copy(sb); t.ranks = tplRanks; return (WL.characterBuild({ talents = sb.talents, pet = sb.pet, sacrifice = sb.sacrifice, oil = sb.oil }, t)) end
+  check(cb(nil).ranks == nil, 'no ranks: none')
+  local b = cb({ shadowBolt = 3, foo = 2, immolate = 1.5 })
+  check(b.ranks and b.ranks.shadowBolt == 3 and b.ranks.foo == nil and b.ranks.immolate == nil, 'the template ranks, cleaned')
+  -- level 60, one rank below the highest known: cast at it, under Shadow Trance too, and said once
+  b = cb(nil)
+  local notes = WL.characterRanks(b, { shadowBolt = hi - 1, hellfire = 1 }, cfg, 60)
+  check(b.ranks and b.ranks.shadowBolt == hi - 1 and b.ranks.nightfall == hi - 1, 'capped at the known rank: ' .. WL.jsonEncode(b.ranks or {}))
+  check(b.ranks and b.ranks.hellfire == 1, 'a spell the build does not cast is capped too')
+  check(#notes == 1 and notes[1]:find('Shadow Bolt Rank ' .. (hi - 1) .. ' (not Rank ' .. hi .. ')', 1, true) ~= nil and not notes[1]:find('Hellfire', 1, true), 'the note: ' .. tostring(notes[1]))
+  check(#WL.validateBuild(b, true) == 0, 'legal with the ranks: ' .. table.concat(WL.validateBuild(b, true), ' '))
+  check(WL.spellsFor(cfg, b).shadowBolt.rank == hi - 1, 'the fight casts that rank')
+  -- the highest known, level below 60, nothing read, rubbish: nothing changes
+  for _, c in ipairs({ { { shadowBolt = hi }, 60 }, { { shadowBolt = 1 }, 30 }, { nil, 60 }, { 'x', 60 }, { { shadowBolt = 'y' }, 60 }, { { shadowBolt = 77 }, 60 } }) do
+    local x = cb(nil)
+    local ok, nt = pcall(WL.characterRanks, x, c[1], cfg, c[2])
+    check(ok and x.ranks == nil and #nt == 0, 'no change with ' .. tostring(c[1]) .. ' at level ' .. tostring(c[2]) .. ': ' .. tostring(ok and WL.jsonEncode(x.ranks or {}) or nt))
+  end
+  -- a rank of the build's own: kept when known, else the highest known
+  local low = cb({ shadowBolt = 2, nightfall = hi }); WL.characterRanks(low, { shadowBolt = 4 }, cfg, 60)
+  check(low.ranks.shadowBolt == 2 and low.ranks.nightfall == 4, 'own ranks: ' .. WL.jsonEncode(low.ranks))
+  -- with the AQ20 book ranks on, "Highest" is the book rank: known the trainer's highest only, that one is cast
+  local bc = WL.copy(cfg); bc.options.bookRanks = true
+  local bk = WL.highestRank('shadowBolt', bc).rank
+  check(bk > hi, 'a book rank of Shadow Bolt: ' .. bk)
+  local x = cb(nil); local nt = WL.characterRanks(x, { shadowBolt = hi }, bc, 60)
+  check(x.ranks and x.ranks.shadowBolt == hi and nt[1] and nt[1]:find('(not Rank ' .. bk .. ')', 1, true) ~= nil, 'book ranks: ' .. WL.jsonEncode(x.ranks or {}))
+  -- Rank 1 Shadow Bolt deals less
+  local r1 = cb(nil); WL.characterRanks(r1, { shadowBolt = 1 }, cfg, 60)
+  local d0 = WL.simulate(cb(nil), 'orc', cfg, { iterations = 20 }).dps
+  local d1 = WL.simulate(r1, 'orc', cfg, { iterations = 20 }).dps
+  check(d1 < d0 - 1, 'Rank 1 Shadow Bolt: ' .. d1 .. ' against ' .. d0)
+  -- in words
+  check(WL.ranksText({ shadowBolt = 8, nightfall = 4, foo = 1 }) == 'Shadow Bolt Rank 8, Shadow Bolt on Shadow Trance Rank 4', WL.ranksText({ shadowBolt = 8, nightfall = 4 }))
+  check(WL.ranksText(nil) == '' and WL.ranksText({ foo = 2 }) == '' and WL.ranksText('x') == '', 'no ranks in words')
+end
+-- sim v238: Lord Sakrasis' Scepter (an off hand with a proc) and Scented Runewood Brooch (a trinket, only against Furbolg)
+-- are effects of the fight: named among what you wear, and in the item panel's words; health per 5 sec. of worn items counts
+do
+  local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = 'v238 items: ' .. what end end
+  local worn = { mainHand = 1, offHand = 5028, trinket1 = 269741, items = { [16] = 1, [17] = 5028, [13] = 269741 } }
+  local names = table.concat(WL.wornEffectNames(worn), ', ')
+  check(names:find("Lord Sakrasis' Scepter", 1, true) and names:find('Scented Runewood Brooch', 1, true), 'named: ' .. names)
+  check(WL.wornGearBuilder({ offHand = 5028, items = { [17] = 5028 } }) ~= nil, 'the Scepter alone has an effect')
+  check(#WL.equippedItemFx({ gearBuilder = WL.wornGearBuilder({ offHand = 5028 }) }) == 1, 'the Scepter in the fight')
+  local c = WL.copy(WL.DEFAULT_CONFIG)
+  check(WL.fxCountedText(WL.ITEM_FX[5028], c) == 'what it does is played in the fight', 'the Scepter in words: ' .. tostring(WL.fxCountedText(WL.ITEM_FX[5028], c)))
+  local t = WL.fxCountedText(WL.TRINKET_FX[269741], c)
+  check(t and t:find('only against Furbolg', 1, true) and t:find('adds nothing', 1, true), 'the Brooch, boss type not set: ' .. tostring(t))
+  c.fight.bossType = 'furbolg'; t = WL.fxCountedText(WL.TRINKET_FX[269741], c)
+  check(t and t:find('only against Furbolg', 1, true) and not t:find('adds nothing', 1, true), 'the Brooch against a Furbolg: ' .. tostring(t))
+  check(WL.fxCountedText(nil, c) == nil and WL.fxCountedText({ name = 'x' }, c) == nil, 'nothing to say')
+  local hp5id, hp5 = next(WL.ITEM_HP5)
+  local gb = WL.wornGearBuilder({ items = { [1] = hp5id } })
+  check(gb ~= nil and WL.gearHp5({ gearBuilder = gb }) == hp5, 'an item with health per 5 sec. counts: ' .. tostring(hp5id))
+  check(WL.fxKey({ gearBuilder = gb }) ~= WL.fxKey({ gearBuilder = WL.wornGearBuilder(worn) }) and WL.fxKey({ gearBuilder = gb }):find('hp5:' .. hp5, 1, true), 'its health per 5 sec. in the cache key')
 end
 return n .. '|' .. table.concat(bad, '\\n')
 `);

@@ -35,7 +35,7 @@ function CHK.fight(race, i)
     rows[#rows + 1] = string.format('%q:[%s,%s,%s,%s,%s]', k, num(x.casts), num(x.dmg), num(x.misses), num(x.crits + x.tickCrits), num(x.castTime))
   end
   return '{"seed":' .. num(seed) .. ',"duration":' .. num(dur) .. ',"total":' .. num(r.total) .. ',"endMana":' .. num(r.endMana) .. ',"minMana":' .. num(r.minMana)
-    .. ',"healthMin":' .. num(r.health.min) .. ',"healthEnd":' .. num(r.health.finish) .. ',"lifeTaps":' .. num(r.lifeTaps) .. ',"threat":' .. num(r.threat)
+    .. ',"healthMin":' .. num(r.health.min) .. ',"healthEnd":' .. num(r.health.finish) .. ',"healthRegen":' .. num(r.health.regen) .. ',"healthLeech":' .. num(r.health.leech) .. ',"healthHealed":' .. num(r.health.healed) .. ',"lifeTaps":' .. num(r.lifeTaps) .. ',"threat":' .. num(r.threat)
     .. ',"idle":' .. num(r.idle) .. ',"clipped":' .. num(r.clipped) .. ',"exDmg":' .. num(r.exDmg) .. ',"pushbacks":' .. num(r.pushbacks) .. ',"chanEnds":' .. num(r.chanEnds) .. ',"chanDelay":' .. num(r.chanDelay) .. ',"chanPushEnds":' .. num(r.chanPushEnds) .. ',"chanRecasts":' .. num(r.chanRecasts) .. ',"petRegen":' .. num(r.petRegen)
     .. ',"rows":{' .. table.concat(rows, ',') .. '}}'
 end

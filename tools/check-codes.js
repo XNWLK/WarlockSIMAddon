@@ -136,6 +136,58 @@ variants.forEach((v, i) => {
   n++;
 }
 
+// sim v238: the leech factor. A code without it (made before) gets the default 1 (the full heal), whatever is set now, on
+// both sides; a code with it keeps its value both ways; no fight part at all: what is set now stays
+{
+  const oldSnap = norm(WL.settingsSnapshot(norm(WL.DEFAULT_CONFIG))); delete oldSnap.fight.leechFactor;
+  assert.strictEqual(WL.DEFAULT_CONFIG.fight.leechFactor, 1, 'the default leech factor is 1');
+  const cases = [[oldSnap, 1]];
+  [0, 0.5, 0.75, 1, 2].forEach(v => { const s = norm(oldSnap); s.fight.leechFactor = v; cases.push([s, v]); });
+  const noFight = norm(oldSnap); delete noFight.fight; cases.push([noFight, 0.4]);
+  cases.forEach(([s, want]) => {
+    const code = 'WFS1:' + b64(JSON.stringify(s));
+    const back = host.eval('local o = WLX.decodeSettings(' + q(code) + '); local c = WLX.copy(WLX.DEFAULT_CONFIG); c.fight.leechFactor = 0.4; local u = WLX.applySettings(c, o); ' +
+      'return #u .. "|" .. c.fight.leechFactor .. "|" .. WLX.encodeSettings(c)').split('|');
+    assert.strictEqual(back[0], '0', 'unknown settings with a leech factor');
+    assert.strictEqual(+back[1], want, 'leech factor out of ' + JSON.stringify(s.fight || null));
+    const c2 = norm(WL.DEFAULT_CONFIG); c2.fight.leechFactor = 0.4; WL.applySettings(c2, WL.decodeSettings(code));
+    assert.strictEqual(c2.fight.leechFactor, want, 'the page does the same');
+    const c3 = norm(WL.DEFAULT_CONFIG); assert.strictEqual(WL.applySettings(c3, WL.decodeSettings(back[2])).length, 0);
+    assert.strictEqual(c3.fight.leechFactor, want, 'the page reads the addon\'s code');
+    n++;
+  });
+}
+
+// sim v238: a build's spell ranks (build.ranks, "rk" in the code): page -> addon -> page, the same cleaning on both sides,
+// a code without them has none, and the addon's own code with ranks reads on the page
+{
+  const base = () => norm(WL.BUILDS.filter(b => b.key === 'wrack_ds')[0] || WL.BUILDS[0]);
+  const rankSets = [{ shadowBolt: 5, nightfall: 3, immolate: 2, lifeTap: 4 }, { corruption: 1 }, { nightfall: 9 },
+    { shadowBolt: 2.5, foo: 3, immolate: 0, corruption: '3', nightfall: 100, lifeTap: 2, siphonLife: -1 },   // only lifeTap is whole and known
+    { shadowBolt: 42 },                                                                                      // whole, but no such rank: kept, the check says so
+    { foo: 1 }, {}, null];
+  rankSets.forEach(rs => {
+    const b = base(); if (rs) b.ranks = rs; else delete b.ranks;
+    const code = WL.encodeBuild(b), want0 = WL.cleanRanks(rs), want = want0 === undefined ? undefined : norm(want0);
+    const back = host.eval('local b, err = WLX.decodeBuild(' + q(code) + '); if not b then return "ERR " .. err end; return WLX.encodeBuild(b) .. "|" .. WLX.jsonEncode(b.ranks or WLX.JSON_NULL) .. "|" .. WLX.jsonEncode(WLX.cleanRanks(WLX.jsonDecode(' + q(JSON.stringify(rs)) + ')) or WLX.JSON_NULL)').split('|');
+    assert(back[0].indexOf('ERR') !== 0, back[0]);
+    assert.deepStrictEqual(JSON.parse(back[1]), want === undefined ? null : want, 'the addon reads the ranks of ' + JSON.stringify(rs));
+    assert.deepStrictEqual(JSON.parse(back[2]), want === undefined ? null : want, 'the addon cleans ' + JSON.stringify(rs) + ' as the page does');
+    const page = WL.decodeBuild(back[0]);
+    assert.deepStrictEqual(page.ranks === undefined ? undefined : norm(page.ranks), want, 'the page reads the addon\'s code with ranks ' + JSON.stringify(rs));
+    assert.strictEqual('rk' in JSON.parse(unb64(back[0].slice(5))), want !== undefined, 'rk only when there are ranks');
+    n++;
+  });
+  // the problems found in a build with ranks: the same number on both sides (the engine's check of the ranks)
+  [{ shadowBolt: 5, nightfall: 3 }, { shadowBolt: 42 }, { incinerate: 7, nightfall: 50 }].forEach(rs => {
+    const b = base(); b.ranks = rs;
+    const e1 = WL.validateBuild(WL.decodeBuild(WL.encodeBuild(b))).length;
+    const e2 = host.eval('local b = WLX.decodeBuild(' + q(WL.encodeBuild(b)) + '); return #WLX.validateBuild(b)');
+    assert.strictEqual(e2, e1, 'the same number of problems with ranks ' + JSON.stringify(rs));
+    n++;
+  });
+}
+
 // builds: page -> addon -> page
 const builds =WL.BUILDS.concat(WL.RETIRED_BUILDS || []);
 builds.push(Object.assign(norm(WL.BUILDS[0]), { short: 'Tïmeline "test" \ build', timeline: [{ t: 0, k: 'curseOfElements' }, { t: 12.345, k: 'soulFire' }], rotation: ['shadowBoltR2LowMana', 'bane', 'isbUpkeepR2', 'shadowBoltR2'] }));

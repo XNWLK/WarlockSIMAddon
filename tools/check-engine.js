@@ -30,7 +30,8 @@ if (missing) { console.log('FAIL: priority actions of the sim that Engine.lua do
 // have happened in some fight of the scene, or the scene tests nothing - a count of the result (chanEnds ...), 'early:Name'
 // (a racial, trinket, potion or Power Infusion used more than 10 s before the Bane of Doom that did explode first exploded),
 // 'use:Name' (used at all), 'prepull' (a worn item's pre-pull buff), 'unlike' (opt.unlike changes the build: the sim's total
-// must differ from that build's in some fight); hasNot: must not have happened; stats: compare the stats and spell table too
+// must differ from that build's in some fight), 'row:key' (a damage row with damage, e.g. 'row:trinket:5028'), 'regen' / 'leech'
+// (health from regeneration ticks / leeching, sim v238), the log keys below (noteRules); hasNot: must not have happened; stats: compare the stats and spell table too
 // (statsOnly: no fights); problems: how many problems WL.validateBuild must find, in both engines (true = some)
 const S = (name, patch, opt) => Object.assign({ name, patch: patch || [] }, opt || {});
 const RACES_ALL = WL.RACE_KEYS.concat(['none']);
@@ -403,6 +404,65 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
   S('v237: fight length +-30 s of a 20 s fight', [['fight.duration', 20], ['fight.durationVarSec', 30]], { builds: ['demo_pact_fire', 'wrack_ds'], races: ['orc', 'undead'], fights: 12, has: ['durClamp'] }),
   // demons: their own crit + your gear's crit, the rule before the patch of 2026-12-01 (petCrit.fromOwner false; the default is true now)
   S('demons: own crit + gear crit (before the patch of 2026-12-01)', [['petCrit.fromOwner', false], ['gear.critPct', 12]], { builds: ['demo_pact_succ_sb', 'destro_incin_imp', 'wrack_succubus', 'demo_pact_fire'] }),
+  // sim v238: spell ranks per build (build.ranks; the Shadow Trance cast at the Nightfall rank), validated
+  S('v238 ranks: Shadow Bolt, DoTs, Life Tap, Drain Life, Nightfall rank', [['fight.duration', 240]],
+    { builds: ['ds_ruin_classic', 'sm_ruin_classic', 'wrack_succubus', 'aff_pact_succ_drain', 'wrack_ds'], problems: 0, has: ['rank', 'tranceRank', 'unlike'], unlike: b => { delete b.ranks; return b; },
+      mod: b => { b.ranks = { shadowBolt: 6, corruption: 3, lifeTap: 5, nightfall: 7, immolate: 5, drainLife: 4, siphonLife: 3, baneOfAgony: 5 }; } }),
+  S('v238 ranks: Rank 2 filler, "Highest" Nightfall, book ranks', [['options.bookRanks', true]],
+    { builds: ['ds_ruin_classic', 'sm_ruin_classic', 'demo_pact_succ_sb', 'aff_pact_succ_sb'], problems: 0, has: ['rank', 'unlike'], unlike: b => { delete b.ranks; return b; },
+      mod: b => { b.ranks = { shadowBolt: 2 }; } }),
+  S('v238 ranks: Nightfall rank only, travel, pushback, 2 targets', [['fight.travelMs', 400], ['fight.hitEvery', 2], ['fight.targets', 2], ['fight.multiDot', true]],
+    { builds: ['ds_ruin_classic', 'sm_ruin_classic', 'wrack_succubus'], has: ['tranceRank', 'unlike'], unlike: b => { delete b.ranks; return b; },
+      mod: b => { b.ranks = { nightfall: 4 }; b.rotation = b.rotation.filter(k => k !== 'shadowBoltSpread').slice(0, -1).concat(['shadowBoltSpread', b.rotation[b.rotation.length - 1]]); } }),
+  S('v238 ranks: fire spells, Death Coil, Hellfire on 3 targets', [['fight.targets', 3]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire', 'aff_pact_fire'], has: ['rank', 'unlike'], unlike: b => { delete b.ranks; return b; },
+      mod: b => { b.ranks = { searingPain: 4, soulFire: 1, deathCoil: 2, immolate: 3, conflagrate: 4, shadowburn: 5, incinerate: 2, hellfire: 2, corruption: 6, lifeTap: 4 }; } }),
+  S('v238 ranks: Rain of Fire filler rank 2 on 2 targets', [['fight.targets', 2]],
+    { builds: ['destro_incin_imp'], has: ['rank', 'unlike'], unlike: b => { delete b.ranks; return b; }, rotation: r => r.slice(0, -1).concat(['rainOfFire']),
+      mod: b => { b.ranks = { rainOfFire: 2 }; } }),
+  // the DoT worth check near the end (dotValue): the Nightfall bolt at its rank, the filler bolt it replaces at the filler's
+  S('v238 ranks: Rank 1 filler under "Highest" Nightfall, short fights', [['fight.duration', 40]],
+    { builds: ['ds_ruin_classic', 'sm_ruin_classic', 'wrack_succubus'], fights: 10, has: ['unlike'], unlike: b => { delete b.ranks; return b; }, mod: b => { b.ranks = { shadowBolt: 1 }; } }),
+  S('v238 ranks: unknown spell and ranks that do not exist', [],
+    { builds: ['ds_ruin_classic', 'destro_incin_imp'], problems: 3, mod: b => { b.ranks = { shadowBolt: 12, foo: 2, nightfall: 0 }; } }),
+  // sim v238: Cerebral Cortex Compound no elixir any more (adds to Elixir of the Owl and Arcane Intellect); Gizzard Gum, Lung
+  // Juice Cocktail (one of the three: group 'blastedLands'); the Rumsey Rums (group 'rum')
+  S('v238 Blasted Lands and Rumsey Rum: Cortex with Owl and Arcane Intellect', [['consumables.elixirOwl.on', true], ['consumables.cerebralCortex.on', true], ['consumables.rumseyRumBlackLabel.on', true],
+    ['consumables.rumseyRumLight.on', true]], { stats: true, builds: ['demo_pact_succ_sb', 'wrack_ds'] }),
+  S('v238 Blasted Lands and Rumsey Rum: Gizzard Gum, Lung Juice, Zanza, no buffs', [['buffs.*.on', false], ['consumables.gizzardGum.on', true], ['consumables.lungJuiceCocktail.on', true],
+    ['consumables.spiritOfZanza.on', true], ['consumables.rumseyRumDark.on', true]], { stats: true, builds: ['demo_pact_succ_sb', 'wrack_ds'] }),
+  S('v238 Blasted Lands: Lung Juice Cocktail alone', [['consumables.lungJuiceCocktail.on', true], ['consumables.rumseyRum.on', true]], { stats: true, statsOnly: true }),
+  // sim v238: Scented Runewood Brooch at 1.6 a minute on the cast time (1.5 s at least), on curses too, once per enemy
+  S('v238 Scented Runewood Brooch vs furbolg: curses, Havoc, 3 targets multi-DoT', [['gearBuilder', { on: true, slots: { trinket1: { id: 269741 } } }], ['fight.bossType', 'furbolg'],
+    ['options.useCurseOfElements', true], ['fight.targets', 3], ['fight.multiDot', true], ['fight.duration', 300]],
+    { builds: ['destro_incin_ds', 'sm_ruin_classic', 'wrack_ds'], fights: 12, has: ['curseHit', 'curseHitX', 'havocHit', 'row:trinket:269741'] }),
+  S('v238 Scented Runewood Brooch vs furbolg: Bane of Havoc on 2 targets', [['gearBuilder', { on: true, slots: { trinket1: { id: 269741 } } }], ['fight.bossType', 'furbolg'],
+    ['fight.targets', 2], ['fight.duration', 300]], { builds: ['destro_incin_ds', 'destro_incin_succ', 'destro_incin_imp'], fights: 8, has: ['havocHit'] }),
+  S('v238 Scented Runewood Brooch vs furbolg: Rain of Fire on 3 targets, travel', [['gearBuilder', { on: true, slots: { trinket1: { id: 269741 }, trinket2: { id: 22268 } } }], ['fight.bossType', 'furbolg'],
+    ['fight.targets', 3], ['fight.travelMs', 300]], { builds: ['destro_incin_imp', 'demo_pact_fire'], rotation: r => r.slice(0, -1).concat(['rainOfFire']), has: ['row:trinket:269741'] }),
+  // sim v238: Lord Sakrasis' Scepter (off hand): 56 Holy at 2 a minute on the cast time, no spell power, no Curse of the Elements
+  S("v238 Lord Sakrasis' Scepter", [['gearBuilder', { on: true, slots: { offHand: { id: 5028 } } }], ['fight.duration', 300]], { has: ['row:trinket:5028'] }),
+  S("v238 Lord Sakrasis' Scepter: 3 targets multi-DoT, Curse of the Elements, Rain of Fire", [['gearBuilder', { on: true, slots: { mainHand: { id: 17780 }, offHand: { id: 5028 } } }],
+    ['fight.targets', 3], ['fight.multiDot', true], ['options.useCurseOfElements', true], ['fight.travelMs', 300]],
+    { builds: ['destro_incin_imp', 'sm_ruin_classic', 'wrack_ds'], has: ['row:trinket:5028'] }),
+  S("v238 Lord Sakrasis' Scepter under a two-hander does not play", [['gearBuilder', { on: true, slots: { mainHand: { custom: { id: 11750, name: 'Kindling Stave', slot: 'twoHand', stats: {} } }, offHand: { id: 5028 } } }]],
+    { builds: ['destro_incin_imp', 'wrack_ds'], noRow: 'trinket:5028' }),
+  // sim v238: the leech factor (Drain Life, Siphon Life, Death Coil, Touch of the Grave heal damage x fight.leechFactor)
+  S('v238 leech factor 0.5', [['fight.leechFactor', 0.5], ['fight.healAmount', 0], ['gear.spi', 0], ['gear.int', 20], ['fight.duration', 300]],
+    { builds: ['aff_pact_succ_drain', 'wrack_ds', 'wrack_succubus', 'aff_succ_sb'], races: ['undead', 'human'], has: ['leech'] }),
+  S('v238 leech factor 0', [['fight.leechFactor', 0], ['fight.healAmount', 0], ['gear.spi', 0], ['gear.int', 20], ['fight.duration', 300]],
+    { builds: ['aff_pact_succ_drain', 'wrack_ds'], races: ['undead', 'gnome'] }),
+  // sim v238: health regeneration in combat - HP5 of worn items every 2.02 s, a Troll's share; with Hellfire's health check
+  S('v238 health regeneration: HP5 items, Troll, little healing', [['gearBuilder', { on: true, slots: { neck: { id: 18353 }, finger1: { id: 279853 }, waist: { id: 284162 } } }],
+    ['fight.healAmount', 300], ['fight.healEvery', 15], ['gear.spi', 30], ['gear.int', 20], ['fight.duration', 300]],
+    { builds: ['demo_pact_succ_sb', 'wrack_ds', 'destro_incin_imp'], races: ['troll', 'human', 'undead'], has: ['regen'] }),
+  S('v238 health regeneration: Troll alone, Hellfire filler on 3 targets', [['fight.targets', 3], ['fight.healAmount', 0], ['gear.spi', 120], ['gear.sta', 40]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire'], races: ['troll', 'orc'], rotation: r => r.slice(0, -1).concat(['hellfire']), has: ['regen'] }),
+  S('v238 health regeneration: little health, HP5 items, Hellfire filler', [['gearBuilder', { on: true, slots: { neck: { id: 18353 }, finger1: { id: 279853 }, waist: { id: 284162 } } }],
+    ['fight.targets', 3], ['fight.healAmount', 0], ['gear.sta', -40], ['gear.spi', 0], ['gear.int', 20], ['fight.duration', 240]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire', 'destro_incin_ds'], races: ['troll', 'human', 'gnome'], fights: 6, rotation: r => r.slice(0, -1).concat(['hellfire']), has: ['regen'] }),
+  S('v238 health regeneration: an HP5 off hand under a two-hander does not count', [['gearBuilder', { on: true, slots: { mainHand: { custom: { id: 11750, name: 'Kindling Stave', slot: 'twoHand', stats: {} } },
+    offHand: { id: 287028 }, head: { id: 6461 } } }], ['fight.healAmount', 0], ['gear.spi', 0], ['gear.int', 20]], { builds: ['wrack_ds', 'demo_pact_succ_sb'], races: ['human'], has: ['regen'] }),
 ];
 
 const builds = WL.BUILDS.slice();
@@ -469,9 +529,18 @@ function noteRules(seen, log) {
       if (coeAt[tk] !== undefined && e.t < coeAt[tk] + COE_DUR - 1e-6) add(tk === 'boss' ? 'coeRefresh' : 'coeRefreshX');
     }
     if (e.type === 'debuff' && /(^|:)curseOfElements$/.test(e.spell)) coeAt[isX(e.spell) ? e.spell.slice(0, 2) : 'boss'] = e.t;
+    // sim v238: a cast at a picked rank ('rank'), a Shadow Trance cast at the build's Nightfall rank ('tranceRank'); a worn
+    // item's hit rolled by a curse - Curse of the Elements on the boss / an extra target ('curseHit' / 'curseHitX'), Bane of
+    // Havoc's cast ('havocHit')
+    if (e.type === 'cast' && e.rank !== undefined) { add('rank'); if (e.trance) add('tranceRank'); }
+    if ((e.type === 'hit' || e.type === 'miss') && /^trinket:/.test(e.spell) && i > 0) {
+      const pv = log[i - 1];
+      if (pv.type === 'debuff' && /(^|:)curseOfElements$/.test(pv.spell)) add(isX(pv.spell) ? 'curseHitX' : 'curseHit');
+      if (pv.type === 'cast' && pv.spell === 'baneOfHavoc') add('havocHit');
+    }
   });
 }
-const LOG_KEYS = /^(early|use|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(brandFury|coeRefresh|coeRefreshX)$/;
+const LOG_KEYS = /^(early|use|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(brandFury|coeRefresh|coeRefreshX|rank|tranceRank|curseHit|curseHitX|havocHit)$/;
 // How many values of a character's stats and spell table differ (sim / addon).
 const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
 function tableDiffs(who, stats, table, o) {
@@ -534,6 +603,10 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
         cmp('seed', fp.seed, o.seed); cmp('duration', fp.duration, o.duration);
         cmp('total', r.total, o.total); cmp('endMana', r.endMana, o.endMana); cmp('minMana', r.minMana, o.minMana);
         cmp('health.min', r.health.min, o.healthMin); cmp('health.end', r.health.end, o.healthEnd);
+        // sim v238: health regeneration ticks, leeched health (x fight.leechFactor), the healing setting
+        cmp('health.regen', r.health.regen, o.healthRegen); cmp('health.leech', r.health.leech, o.healthLeech); cmp('health.healed', r.health.healed, o.healthHealed);
+        ['regen', 'leech'].forEach(k => { if (r.health[k] > 0) seen[k] = (seen[k] || 0) + 1; });
+        Object.keys(r.bySpell).forEach(k => { if (r.bySpell[k].dmg > 0) seen['row:' + k] = (seen['row:' + k] || 0) + 1; });
         cmp('lifeTaps', r.lifeTaps, o.lifeTaps); cmp('threat', r.threat, o.threat); cmp('idle', r.idle, o.idle); cmp('clipped', r.clipped, o.clipped);
         cmp('exDmg', r.exDmg, o.exDmg); cmp('pushbacks', r.pushbacks, o.pushbacks);
         ['chanEnds', 'chanDelay', 'chanPushEnds', 'chanRecasts'].forEach(k => { cmp(k, r[k], o[k]); seen[k] = (seen[k] || 0) + (r[k] || 0); });

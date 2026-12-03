@@ -76,7 +76,7 @@ function H.context()
   local race = WL.raceKey()
   local stats = WL.computeStats(build, race, cfg)
   local tbl = WL.buildSpellTable(build, stats, cfg)
-  local C = { build = build, tpl = tpl, cfg = cfg, race = race, stats = stats, tbl = tbl, SPELLS = WL.spellsFor(cfg),
+  local C = { build = build, tpl = tpl, cfg = cfg, race = race, stats = stats, tbl = tbl, SPELLS = WL.spellsFor(cfg, build),   -- at the build's spell ranks
               title = tpl.short or tpl.key, haste = 1 + stats.hastePct / 100, byId = {}, byName = {}, items = {} }
   C.rot = WL.effectiveRotation(build, cfg)
   C.acts = {}
@@ -91,6 +91,9 @@ function H.context()
     for k, s in pairs(list) do
       if s.id then C.byId[s.id] = k; local n = spellName(s.id) or s.name; if n then C.byName[n] = k end end
     end
+  end
+  for k, list in pairs(WL.SPELL_RANKS or {}) do                -- every rank's own spell id (a build can cast lower ranks)
+    for i = 1, #list do if list[i].id and not C.byId[list[i].id] then C.byId[list[i].id] = k end end
   end
   if C.racial then C.byId[C.racial.id] = 'racial' end
   -- items the sim uses in the fight: mana potion / rune, Spellblasting potion, trinkets with a use effect
@@ -774,10 +777,15 @@ local function icon(e)
   if e.item then return call(C_Item and C_Item.GetItemIconByID, e.item) end
   return call(C_Spell and C_Spell.GetSpellTexture, e.spell)
 end
-local function entryOf(C, k)
+-- trance: Shadow Trance is up, so a Shadow Bolt is cast at the build's Nightfall rank. The label names the rank when the
+-- build casts another one than the highest (sim v238), so you know which one to press.
+local function entryOf(C, k, trance)
   local s = C and C.SPELLS[k]
-  return { spell = s and s.id, label = s and s.name or k }
+  if s and trance and s.nf then s = s.nf end
+  local rank = (s and s.rankPicked and s.rank) and (' (Rank ' .. s.rank .. ')') or ''
+  return { spell = s and s.id, label = s and (s.name .. rank) or k }
 end
+H.entryOf = entryOf
 local function makeIcon(parent, size)
   local f = CreateFrame('Frame', nil, parent)
   f:SetSize(size, size)
@@ -849,12 +857,14 @@ function H.render(v)
     f.name:SetText(v.msg or ''); f.ttk:SetText(''); f.ttkLabel:SetText(''); f.build:SetText('Helper')
     f:Show(); return
   end
-  setIcon(f.main, v.keys[1] and entryOf(C, v.keys[1]))
+  local F = H.F
+  local trance = not v.pre and type(F) == 'table' and type(F.buffs) == 'table' and (F.buffs.shadowTrance or -1) > (F.t or 0) or false
+  setIcon(f.main, v.keys[1] and entryOf(C, v.keys[1], trance))
   f.main:SetAlpha(((v.wait or 0) > 0.2 and not v.clip) and 0.55 or 1)   -- dim while your cast or channel still runs
   setIcon(f.next1, v.keys[2] and entryOf(C, v.keys[2]))
   setIcon(f.next2, v.keys[3] and entryOf(C, v.keys[3]))
   setIcon(f.extra1, v.extras[1]); setIcon(f.extra2, v.extras[2])
-  local first = v.keys[1] and entryOf(C, v.keys[1])
+  local first = v.keys[1] and entryOf(C, v.keys[1], trance)
   local label = first and first.label or ''
   if v.pre then label = (C.precast and 'Precast: ' or 'Open with ') .. label
   elseif v.clip then label = 'Stop the channel: ' .. label end

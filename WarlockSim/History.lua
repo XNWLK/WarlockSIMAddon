@@ -66,7 +66,8 @@ local function keepCharacter(ch)
   if type(ch) ~= 'table' or type(ch.sheet) ~= 'table' or type(ch.state) ~= 'table' or type(ch.talents) ~= 'table' then return nil end
   local state = {}
   for k, v in pairs(ch.state) do if k ~= 'talents' then state[k] = v end end
-  return copy({ talents = ch.talents, pet = ch.pet, sacrifice = ch.sacrifice, sheet = ch.sheet, state = state, worn = ch.worn, level = ch.level, raceKey = ch.raceKey, cons = ch.cons })
+  return copy({ talents = ch.talents, pet = ch.pet, sacrifice = ch.sacrifice, sheet = ch.sheet, state = state, worn = ch.worn, level = ch.level, raceKey = ch.raceKey, cons = ch.cons,
+               spellRanks = ch.spellRanks })                      -- sim v238: the spell ranks you knew
 end
 
 -- Everything that decides the sim of a kill, as it is right now. fight = { pet = the demon seen in the fight, died }.
@@ -115,7 +116,7 @@ local function buildContext(snap)
   cfg.fight.targets, cfg.fight.multiDot, cfg.fight.durationVarPct, cfg.fight.durationVarSec = 1, false, 0, 0   -- one fight as long as the kill: no variation (in % or in seconds)
   local race = ch.raceKey or o.race or 'human'
   local stats = WL.computeStats(build, race, cfg)
-  return { build = build, notes = notes, cfg = cfg, race = race, stats = stats, tbl = WL.buildSpellTable(build, stats, cfg), SPELLS = WL.spellsFor(cfg),
+  return { build = build, notes = notes, cfg = cfg, race = race, stats = stats, tbl = WL.buildSpellTable(build, stats, cfg), SPELLS = WL.spellsFor(cfg, build),   -- at the build's ranks
            title = tpl and (tpl.short or tpl.name or tpl.key) or 'My character' }
 end
 local function contextOf(e)
@@ -138,6 +139,9 @@ local function keyOf(id, name)
         if s.id then index.id[s.id] = k; local n = spellName(s.id); if n then index.name[n] = k end end
         if s.name then index.name[s.name] = k end
       end
+    end
+    for k, list in pairs(WL.SPELL_RANKS or {}) do                -- every rank of a spell (sim v238: a build can cast lower ranks)
+      for i = 1, #list do if list[i].id and not index.id[list[i].id] then index.id[list[i].id] = k end end
     end
     index.id[1260201] = 'touchOfTheGrave'; index.name['Touch of the Grave'] = 'touchOfTheGrave'
     index.name['Demonic Brand'] = 'pet:brand'
