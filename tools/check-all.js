@@ -17,7 +17,7 @@ const cores = Math.max(1, (os.cpus() || []).length);
 // inherited by the checks it starts), so a game on the same PC keeps its speed (Xn, 2026-11-22: "dont drain my performance").
 try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch (e) { /* not allowed: run as is */ }
 const workers = oneByOne ? 1 : Math.max(1, Math.min(cores - 1, parseInt(process.env.CHECK_WORKERS, 10) || cores - 1));
-const pieces = oneByOne ? 1 : Math.max(1, Math.min(16, workers - 7));   // the engine check's pieces, beside the 8 other checks
+const pieces = oneByOne ? 1 : Math.max(1, Math.min(16, workers));   // the engine check's pieces (the longest part), queued with the 8 other checks
 const fightsPerScene = kind === 'LuaJIT' ? (full ? '12' : '4') : (full ? '4' : '1');
 
 // The files as git would commit them now (its tree hash), through an index of our own: the real one is not touched.
