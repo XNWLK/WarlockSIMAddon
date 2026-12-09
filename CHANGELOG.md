@@ -3,6 +3,11 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.7
+
+- My DPS: a line under your numbers says what your talents add (for example "Talents: +5% hit, +5% Shadow crit") and
+  your chance to hit a boss. Hover it for the talents by name and how the sim counts them.
+
 ## v0.19.6
 
 - Fixed: your hit from Suppression was counted twice. The game's spell hit already has the talent in it, and the sim added

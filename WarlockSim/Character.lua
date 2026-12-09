@@ -296,6 +296,46 @@ function WL.characterRanks(b, known, cfg, level)
   return notes
 end
 
+-- ---------- the hit and crit your talents add (My DPS page, Xn 2026-12-09: "ye build it") ----------
+-- The sim adds these itself: Suppression's hit (the game's sheet hit has it already: As gear has it taken out), and the crit
+-- talents for the spells they work on (not in the sheet's crit, which is the lowest spell school's). Returns the short line,
+-- the tooltip, and the chance to hit a level 63 boss with your gear and these talents.
+WL.TALENT_HIT_CRIT = {
+  { key = 'suppression', field = 'hitPct', short = '%s hit', long = '%s hit with all your spells' },
+  { key = 'malevolence', field = 'shadowCritPct', short = '%s Shadow crit', long = '%s crit with your Shadow spells' },
+  { key = 'agonizingFlames', field = 'spCritPct', short = '%s Searing Pain crit', long = '%s crit with Searing Pain' },
+  { key = 'fireAndBrimstone', field = 'conflagCritPct', short = '%s Conflagrate crit', long = '%s crit with Conflagrate' },
+}
+function WL.talentHitCrit(talents, gearHitPct, cfg)
+  local b = { talents = type(talents) == 'table' and talents or {} }
+  local cb = ((cfg and cfg.combat) and cfg or WL.DEFAULT_CONFIG).combat
+  local function pct(x) return '+' .. ((x == math.floor(x)) and string.format('%d', x) or string.format('%.1f', x)) .. '%' end
+  local short, long, supp = {}, {}, 0
+  for _, e in ipairs(WL.TALENT_HIT_CRIT) do
+    local t = WL.TALENT_BY_KEY[e.key]
+    local pts = tonumber(b.talents[e.key]) or 0
+    if t and t.v and t.v[e.field] and pts > 0 then
+      local v = WL.talentValue(b, e.key, e.field) or 0
+      if v ~= 0 then
+        if e.key == 'suppression' then supp = v end
+        short[#short + 1] = string.format(e.short, pct(v))
+        long[#long + 1] = string.format('%s %d/%d: %s', t.name, pts, t.ranks or pts, string.format(e.long, pct(v)))
+      end
+    end
+  end
+  local raw = cb.baseHitPct + (tonumber(gearHitPct) or 0) + supp
+  local chance = math.min(cb.maxHitPct, raw)
+  local over = raw - cb.maxHitPct
+  local line = (#short > 0 and ('Talents: ' .. table.concat(short, ', ')) or 'Talents: no hit or crit')
+    .. string.format('   Boss hit chance: %s%%', (chance == math.floor(chance)) and string.format('%d', chance) or string.format('%.1f', chance))
+    .. (over > 0.05 and string.format(' (%.1f%% over the cap)', over) or '')
+  local tipText = (#long > 0 and (table.concat(long, '\n') .. '\n\n') or 'None of your talents adds hit or crit.\n\n')
+    .. 'Hit: the hit on your character sheet already has Suppression in it. "As gear" shows it without, and the sim adds the hit of the talents it plays.\n\n'
+    .. 'Crit: the crit on your character sheet is that of your lowest spell school, without these talents. The sim adds them for the spells they work on.\n\n'
+    .. string.format('Boss hit chance: %d%% against a level 63 boss, plus your hit (gear and talents), at most %d%%.', cb.baseHitPct, cb.maxHitPct)
+  return line, tipText, chance
+end
+
 -- ---------- the trinkets and main-hand enchant you wear, for the fight (WL.TRINKET_FX / WL.ENCHANT_FX) ----------
 -- worn = { trinket1 = item id, trinket2 = item id, mainHand = item id, offHand = item id, mainEnchant = enchant id,
 --          items = { [inventory slot] = item id } (every worn item: the pieces of sets with a bonus the fight plays) } (Reader.lua).

@@ -569,6 +569,20 @@ do
   check(gb ~= nil and WL.gearHp5({ gearBuilder = gb }) == hp5, 'an item with health per 5 sec. counts: ' .. tostring(hp5id))
   check(WL.fxKey({ gearBuilder = gb }) ~= WL.fxKey({ gearBuilder = WL.wornGearBuilder(worn) }) and WL.fxKey({ gearBuilder = gb }):find('hp5:' .. hp5, 1, true), 'its health per 5 sec. in the cache key')
 end
+-- the hit and crit your talents add, in words (My DPS page)
+do
+  local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = 'talent hit / crit: ' .. what end end
+  local line, t, ch = WL.talentHitCrit({ suppression = 5, malevolence = 5 }, 3.8)
+  check(line:find('+5% hit', 1, true) and line:find('+5% Shadow crit', 1, true) and line:find('91.8%', 1, true), line)
+  check(t:find('Suppression 5/5', 1, true) and t:find('Malevolence 5/5', 1, true), t)
+  check(math.abs(ch - 91.8) < 1e-9, 'hit chance ' .. tostring(ch))
+  line = WL.talentHitCrit({ agonizingFlames = 3, fireAndBrimstone = 3 }, 0)
+  check(line:find('+10% Searing Pain crit', 1, true) and line:find('+25% Conflagrate crit', 1, true) and line:find('83%', 1, true), line)
+  line, t, ch = WL.talentHitCrit({}, 20)
+  check(line:find('no hit or crit', 1, true) and ch == WL.DEFAULT_CONFIG.combat.maxHitPct and line:find('over the cap', 1, true), line)
+  line = WL.talentHitCrit(nil, nil)
+  check(line:find('no hit or crit', 1, true), 'no talents read: ' .. line)
+end
 return n .. '|' .. table.concat(bad, '\\n')
 `);
 const [n, bad] = out.split('|');
