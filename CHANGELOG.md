@@ -3,6 +3,12 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.6
+
+- Fixed: your hit from Suppression was counted twice. The game's spell hit already has the talent in it, and the sim added
+  it once more, so with Suppression your own character was simmed with up to 5% too much hit (and too much DPS when below
+  the hit cap). Item sims, the History page and the helper bar use the right hit now too.
+
 ## v0.19.5
 
 - From the website (its v238): spell ranks. A build code can name the rank of each spell, and the rank of the Shadow Bolt

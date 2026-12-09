@@ -344,6 +344,8 @@ function WL.readCharacter()
     if x.elixirStats or x.critGroup then takenOff[c.cons[i]] = true end
   end
 
-  c.state = { raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, prepull = prepull, hitHasSuppression = false }
+  c.state = { raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, prepull = prepull, hitHasSuppression = true }
+  -- hitHasSuppression: seen in the game (Xn's dump 2026-12-03, Suppression 5/5): GetSpellHitModifier() = 5 is the talent,
+  -- GetCombatRatingBonus(CR_HIT_SPELL) = 3.8 the items (1.8 + 1 + 1). Before v0.19.6 the sim added Suppression a second time.
   return c
 end
