@@ -73,6 +73,7 @@ function H.context()
   if not H.match(WL.char.talents, tpl) then return nil, 'Your talents fit none of the sim\'s builds.' end
   local cfg = WL.characterConfig()
   cfg.fight.targets = 1; cfg.fight.multiDot = false            -- one boss
+  cfg.fight.distance = 0                                        -- sim v249: the game does not tell how far you stand; every spell reaches (the game refuses one that does not)
   local race = WL.raceKey()
   local stats = WL.computeStats(build, race, cfg)
   local tbl = WL.buildSpellTable(build, stats, cfg)

@@ -61,7 +61,7 @@ function CHK.table(race)
   end
   for k, e in pairs(tbl) do
     local f = {}
-    for _, n in ipairs({ 'cast', 'cd', 'range', 'cost', 'sp', 'critPct', 'critMult', 'directMult', 'periodicMult', 'ticks' }) do
+    for _, n in ipairs({ 'cast', 'cd', 'range', 'reach', 'cost', 'sp', 'critPct', 'critMult', 'directMult', 'periodicMult', 'ticks' }) do
       if e[n] ~= nil then f[#f + 1] = string.format('%q:%s', n, num(e[n])) end
     end
     t[#t + 1] = string.format('%q:{%s}', k, table.concat(f, ','))

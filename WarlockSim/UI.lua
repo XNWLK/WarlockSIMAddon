@@ -1283,7 +1283,7 @@ local function buildRaidPage(p)
   r = row(24, 'fight')
   place(r, keep(Check(r, 'Keep Curse of the Elements up', function() return WL.cfg.options.useCurseOfElements end, function(v) WL.cfg.options.useCurseOfElements = v end,
     'Your Curse of the Elements on the boss. It comes first in every ready build, because the other casters of the raid need it at once, and it is cast again when 3 seconds or less are left.\n\nOff: you never cast it. If another Warlock keeps it up, tick it under "On the boss" instead.')), 6)
-  header('fightMore', 'More fight settings', 'Precast, movement, hits taken, the Imp\'s Fire Shield on the tank, adds for Soul Harvesting, latency, your reaction after a channel, what your leech spells heal, your Demon Armor.')
+  header('fightMore', 'More fight settings', 'Precast, your distance to the boss, movement, hits taken, the Imp\'s Fire Shield on the tank, adds for Soul Harvesting, latency, your reaction after a channel, what your leech spells heal, your Demon Armor.')
   r = row(24, 'fightMore')
   label(r, 'Precast', 8)
   place(r, keep(Dropdown(r, 140, function()
@@ -1291,6 +1291,11 @@ local function buildRaidPage(p)
     for i = 1, #WL.PRECAST_SPELLS do items[#items + 1] = { value = WL.PRECAST_SPELLS[i], label = WL.SPELLS[WL.PRECAST_SPELLS[i]].name } end
     return items
   end, function() return f().precast or '' end, function(v) f().precast = v end, 'A spell you start before the pull so that it finishes as the fight starts.')), 100)
+  -- your distance to the boss (sim v249; the website's Encounter, right before "Move every")
+  r = row(24, 'fightMore')
+  label(r, 'Distance to the boss (yd)', 8)
+  place(r, keep(Edit(r, 36, function() return f().distance or 0 end, function(v) f().distance = math.max(0, v) end,
+    'How far you stand from the boss, in yards. 0 = right at it: every spell reaches (the sim\'s setting).\n\nEvery enemy of the fight stands there, the extra targets and adds too. Your demon goes to the boss, so its attacks always reach.\n\nA spell that does not reach that far is never cast: the priority skips it and goes on to the next one, and if nothing can be cast you wait.\n\nRanges: most spells 30 yd (Grim Reach adds 10 / 20% to Affliction spells, Destructive Reach to Destruction spells; Shadow Bolt is a Destruction spell), Drain Life 20 yd, Health Funnel 20 yd (to your demon at the boss), Hellfire 10 yd around you, Rain of Fire 30 yd to its centre plus 8 yd around it. Explosives: Goblin Sapper Charge 10 yd around you, Dense Dynamite 30 + 5 yd, Thorium Grenade 45 + 3 yd. The Everlook Pathcarver: 8 yd.')), 170)
   r = row(24, 'fightMore')
   label(r, 'Move every', 8)
   place(r, keep(Edit(r, 36, function() return f().moveEvery end, function(v) f().moveEvery = math.max(0, v) end, 'Every this many seconds you have to move (0 = never). Only instants can be cast while moving.')), 100)

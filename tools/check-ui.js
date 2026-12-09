@@ -576,6 +576,28 @@ step('sim v248: Raid setup - Fire Shield on the tank, adds for Soul Harvesting, 
   for _, c in ipairs(checks) do assert(F()[c[2]] == c[3], c[2] .. ' back') end
   fold.scripts.OnClick(fold); assert(not demonRow.shown and W.db.options.fold.fightPet == true, 'folded again')
   return 'rows up to ' .. widest .. ' wide'`);
+step('sim v249: Raid setup - your distance to the boss (after Precast, before Move every)', `local W = WLX
+  local F = function() return W.cfg.fight end
+  W.selectPage('raid'); W.db.options.fold.fightMore = false; W.refresh()
+  local l = MOCK.find('FontString', 'Distance to the boss (yd)'); local e
+  for _, f in ipairs(MOCK.frames) do if f.parent == l.parent and f.__kind == 'EditBox' then e = f end end
+  assert(e and e.text == '0', 'shows the sim\\'s 0: ' .. tostring(e and e.text))
+  local x = function(o) return o.points[1][4] end
+  assert(x(l) + #l.text * 6 <= x(e) - 5, 'the box over its label')
+  local function rowOf(text) return MOCK.find('FontString', text).parent end
+  local function y(o) return o.points[1][5] end
+  assert(y(rowOf('Precast')) > y(l.parent) and y(l.parent) > y(rowOf('Move every')), 'between Precast and Move every: ' .. tostring(y(rowOf('Precast'))) .. ' ' .. tostring(y(l.parent)) .. ' ' .. tostring(y(rowOf('Move every'))))
+  e:SetText('33'); e.scripts.OnEnterPressed(e); assert(F().distance == 33, 'typed: ' .. tostring(F().distance))
+  e:SetText('-5'); e.scripts.OnEnterPressed(e); assert(F().distance == 0, 'at least 0')
+  e:SetText('20'); e.scripts.OnEnterPressed(e)
+  e.scripts.OnEnter(e); local tip = GameTooltip.text; e.scripts.OnLeave(e)
+  assert(tip:find('A spell that does not reach that far is never cast', 1, true) and tip:find('Grim Reach', 1, true) and tip:find('Destructive Reach', 1, true), tip)
+  assert(not tip:find('%[A%d') and not tip:find('round %d') and not tip:find('%.js') and not tip:find('%.lua'), 'nothing internal: ' .. tip)
+  assert(W.characterConfig().fight.distance == 20, 'your character is simmed with it')
+  assert(W.settingsSnapshot(W.cfg).fight.distance == 20, 'in the settings code')
+  W.saveSettings(); MOCK.fire('ADDON_LOADED', 'WarlockSim'); assert(F().distance == 20, 'kept over a reload')
+  MOCK.click("Back to the sim's settings"); assert(F().distance == 0, 'back to 0')
+  return 'distance row ok'`);
 step('what if: +10 spell power gains, a typed change, nothing entered', `WLX.db.options.fights = 30; MOCK.click("+10 SP"); assert(WLX.jobRunning(), "no sim"); ${pump}
   local r = WLX.lastResult; assert(r.kind == "whatif" and r.diff > 0 and r.err >= 0, "kind / diff: " .. tostring(r.kind) .. " " .. tostring(r.diff))
   assert(MOCK.findLike("FontString", "What if %+10 spell power"), "what changed is shown"); assert(MOCK.findLike("FontString", "DPS for each 1 spell power"), "per point")

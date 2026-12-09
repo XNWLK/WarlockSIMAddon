@@ -281,6 +281,8 @@ function WL.applySettings(c, o)
     if o.fight.fireShield == nil then c.fight.fireShield = DF.fireShield end
     if o.fight.tankHitEvery == nil then c.fight.tankHitEvery = DF.tankHitEvery end
     if o.fight.soulHarvestEvery == nil then c.fight.soulHarvestEvery = DF.soulHarvestEvery end
+    -- sim v249: a code from before your distance to the boss gets its default (0: right at the boss, every spell reaches).
+    if o.fight.distance == nil then c.fight.distance = DF.distance end
     if o.fight.petDmgTaken == nil then
       local ks = { 'petDmgTaken', 'petResummon', 'petTaunt', 'petSacrificeBelow', 'petTaintedBlood', 'petSpellLock', 'petDevourPerMin', 'petSoothingKiss' }
       for j = 1, #ks do c.fight[ks[j]] = DF[ks[j]] end

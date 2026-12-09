@@ -498,6 +498,27 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- spelltable.js: per-spell static values for one build + race
 -- ---------------------------------------------------------------------------------------------------------------------
+-- Sim v249: how far away (yards) a target may stand for a spell or item to hit it.
+--   range > 0 with a radius   aimed at a spot up to `range` away, hits everything within `radius` of it (Rain of Fire, Dense
+--                             Dynamite, Thorium Grenade): range + radius
+--   range 0 with a radius     around you (Hellfire, Goblin Sapper Charge): radius
+--   range > 0 without one     on the target: range;  range 0 without one: on yourself (Life Tap): any distance (huge)
+function WL.reachOf(range, radius)
+  range, radius = range or 0, radius or 0
+  if range > 0 then return range + (radius > 0 and radius or 0) end
+  return radius > 0 and radius or huge
+end
+-- Your distance to the boss (fight.distance, yards; 0 = right at it). Every enemy of the fight stands there.
+function WL.fightDistance(cfg)
+  local d = tonumber(cfg and cfg.fight and cfg.fight.distance)
+  return (d and d == d and d < huge and d > 0) and d or 0
+end
+-- true = something with this reach hits a target at the fight's distance
+function WL.inReach(cfg, reach)
+  local d = WL.fightDistance(cfg)
+  return d == 0 or reach >= d - 1e-9
+end
+
 function WL.buildSpellTable(build, stats, cfg)
   local function tv(k, f) return WL.talentValue(build, k, f) end
   local tbl, SPELLS = {}, WL.spellsFor(cfg, build)          -- sim v238: with the build's own spell ranks
@@ -517,6 +538,7 @@ function WL.buildSpellTable(build, stats, cfg)
       local reach = s.tree == 'destruction' and tv('destructiveReach', 'rangePct') or s.tree == 'affliction' and tv('grimReach', 'rangePct') or 0
       e.range = (s.range and s.range ~= 0) and roundTo(s.range * (1 + reach / 100), 100) or 0
       if s.radius then e.radius = s.radius end
+      e.reach = WL.reachOf(e.range, e.radius)               -- sim v249: with fight.distance set, a spell that does not reach is not cast
 
       e.cost = s.cost or 0
       if s.tree == 'destruction' and tv('cataclysm') ~= 0 then e.cost = e.cost * (1 - tv('cataclysm', 'costRedPct') / 100) end
@@ -1356,6 +1378,8 @@ end
 function WL.precastOf(build, cfg, tbl)
   local k = cfg and cfg.fight and cfg.fight.precast
   if not k or k == '' or not indexOf(WL.PRECAST_SPELLS, k) or not tbl or not tbl[k] or not (tbl[k].cast > 0) then return nil end
+  local e = tbl[k]                                         -- sim v249: not when it does not reach the boss at your distance
+  if not WL.inReach(cfg, e.reach ~= nil and e.reach or WL.reachOf(e.range, e.radius)) then return nil end
   return k
 end
 

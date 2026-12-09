@@ -3,6 +3,15 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.9
+
+- From the website (its v249): your distance to the boss. Raid setup, More fight settings, "Distance to the boss (yd)":
+  0 (the default) = everything reaches. Further away, spells out of range are skipped and the next one in the priority is
+  cast; Grim Reach makes Affliction spells reach further, Destructive Reach Destruction spells (Shadow Bolt included).
+  Hellfire and the Goblin Sapper Charge only hit within 10 yards of you; Rain of Fire and the grenades and dynamite reach
+  by their range plus their radius; Health Funnel needs your demon in range; the Everlook Pathcarver 8 yards. When nothing
+  reaches, you wait. The helper bar ignores the setting (the game itself refuses a spell out of range).
+
 ## v0.19.8
 
 - From the website (its v247), the patch of 8 December: Touch of the Grave (Undead) hits for 4% of your maximum health

@@ -158,6 +158,28 @@ variants.forEach((v, i) => {
   });
 }
 
+// sim v249: your distance to the boss. A code without it (made before) gets the default 0 (every spell reaches), whatever is
+// set now, on both sides; a code with it keeps its value both ways; no fight part at all: what is set now stays
+{
+  const oldSnap = norm(WL.settingsSnapshot(norm(WL.DEFAULT_CONFIG))); delete oldSnap.fight.distance;
+  assert.strictEqual(WL.DEFAULT_CONFIG.fight.distance, 0, 'the default distance is 0');
+  const cases = [[oldSnap, 0]];
+  [0, 8, 20, 33.5, 50].forEach(v => { const s = norm(oldSnap); s.fight.distance = v; cases.push([s, v]); });
+  const noFight = norm(oldSnap); delete noFight.fight; cases.push([noFight, 25]);
+  cases.forEach(([s, want]) => {
+    const code = 'WFS1:' + b64(JSON.stringify(s));
+    const back = host.eval('local o = WLX.decodeSettings(' + q(code) + '); local c = WLX.copy(WLX.DEFAULT_CONFIG); c.fight.distance = 25; local u = WLX.applySettings(c, o); ' +
+      'return #u .. "|" .. c.fight.distance .. "|" .. WLX.encodeSettings(c)').split('|');
+    assert.strictEqual(back[0], '0', 'unknown settings with a distance');
+    assert.strictEqual(+back[1], want, 'distance out of ' + JSON.stringify(s.fight || null));
+    const c2 = norm(WL.DEFAULT_CONFIG); c2.fight.distance = 25; WL.applySettings(c2, WL.decodeSettings(code));
+    assert.strictEqual(c2.fight.distance, want, 'the page does the same');
+    const c3 = norm(WL.DEFAULT_CONFIG); assert.strictEqual(WL.applySettings(c3, WL.decodeSettings(back[2])).length, 0);
+    assert.strictEqual(c3.fight.distance, want, 'the page reads the addon\'s code');
+    n++;
+  });
+}
+
 // sim v238: a build's spell ranks (build.ranks, "rk" in the code): page -> addon -> page, the same cleaning on both sides,
 // a code without them has none, and the addon's own code with ranks reads on the page
 {

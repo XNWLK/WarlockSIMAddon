@@ -336,5 +336,23 @@ function ownRules(build, edit, test) {
   if (got.length) fail('spell ranks in the helper: ' + JSON.stringify(r));
   else console.log('ok   spell ranks in the helper: ' + [r.l, r.nf, r.cl].join(', ') + '; lower ranks known by their spell id');
 }
+// sim v249: the game does not tell how far you stand from the boss, so the helper plays at distance 0 (every spell reaches)
+// whatever Raid setup's "Distance to the boss" says: its decision and its precast are those of distance 0
+{
+  const r = ownRules('wrack_ds', ``, `
+    local function plan(d)
+      WLX.cfg.fight.distance = d; WLX.cfg.fight.precast = 'shadowBolt'
+      local C = assert(H.context())
+      local P = { t = 0, now = 0, rNow = 120, hpNow = 100, slope = -100 / 120, mana = C.stats.maxMana, tapMana = 0, manaStart = C.stats.maxMana,
+                  dots = {}, cds = {}, buffs = {}, brandCharges = 0, shards = math.huge, lastSpend = -math.huge }
+      return C.cfg.fight.distance, H.decide(C, P, H.newS(C, P)), C.precast
+    end
+    local d0, k0, p0 = plan(0)
+    local d50, k50, p50 = plan(50)
+    WLX.cfg.fight.distance = 0; WLX.cfg.fight.precast = ''
+    return WLX.jsonEncode({ d50 = d50, same = k0 == k50 and k50 ~= nil, k = k50 or 'none', p0 = p0 or 'none', p50 = p50 or 'none', saved = 50 })`);
+  if (r.d50 !== 0 || !r.same || r.p50 !== r.p0 || r.p50 === 'none') fail('distance in the helper: ' + JSON.stringify(r));
+  else console.log('ok   distance in the helper: a Raid setup distance of 50 yd still shows ' + r.k + ', precast ' + r.p50 + ' (the helper plays at distance 0)');
+}
 console.log(bad ? 'FAIL: ' + bad + ' problems' : 'OK: the helper played ' + builds.length * 2 + ' fights without a problem');
 process.exit(bad ? 1 : 0);

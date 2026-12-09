@@ -240,6 +240,17 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Sim v248: what came with "every talent simulated" in one table (the fight function's local limit): Soul Harvesting
   -- (DM.SH), the Imp's Fire Shield (DM.FS), curses / stuns / dazes (DM.CC_*), demon health and abilities (DM.ph, DM.P*).
   local DM = {}
+  -- ---------- your distance to the boss (sim v249) ----------
+  -- fight.distance (yards; every enemy of the fight stands there, your demon goes to the boss). A spell is cast only when its
+  -- reach (spell table e.reach: range with Grim Reach / Destructive Reach, Hellfire's radius, Rain of Fire's range + radius) is
+  -- at least that: DM.inRange in canCastNow, so the priority falls through to the next action as it does for movement. 0 = off.
+  DM.DIST = WL.fightDistance(cfg)
+  DM.inRange = function(k)
+    if DM.DIST == 0 then return true end
+    local e = tbl[k]
+    if not e then return true end                          -- not a spell (pet swap, trinket action)
+    return (e.reach ~= nil and e.reach or WL.reachOf(e.range, e.radius)) >= DM.DIST - EPS
+  end
   -- ---------- Soul Harvesting (sim v248) ----------
   -- With the talent and fight.soulHarvestEvery = N s (0 = off), an add dies under your Drain Soul every N s (N, 2N, ...; no
   -- dice). When one is due you put Drain Soul on it at your next decision (decide -> DM.harvestCast): one global cooldown and
@@ -464,7 +475,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local c = conList[i]
     if not spPot and c.spPotion and WL.consumableHolds(cfg, c) then spPot = c end   -- Elemental Purging only vs Elementals (sim v203)
     if c.manaRestore then manaItems[#manaItems + 1] = c end
-    if c.explosive then explosives[#explosives + 1] = c end
+    -- sim v249: only explosives that reach the boss at your distance: the Sapper within its radius around you, Dense Dynamite /
+    -- Thorium Grenade within their range to the aimed spot + radius
+    if c.explosive and WL.inReach(cfg, WL.reachOf(c.explosive.range or 0, c.explosive.radius or 0)) then explosives[#explosives + 1] = c end
   end
   local function potSp() return (spPot and buff('spPotion')) and spPot.spPotion.sp or 0 end
 
@@ -1203,6 +1216,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function trUse(x)
     local u, st = x.fx.use, trs[x.slot]
     if not u or not ready('tr:' .. x.slot) or S.t >= dur - EPS or not WL.fxOn(cfg, u) then return false end   -- an onlyVs effect is not used where it does nothing
+    if u.range and not WL.inReach(cfg, u.range) then return false end   -- sim v249: the Everlook Pathcarver's 8 yd at your distance
     cds['tr:' .. x.slot] = S.t + u.cd
     if u.duration then st.upTo = S.t + u.duration * (u.durZones and trMult({ zones = u.durZones }) or 1); st.n = 0 end   -- Golden Banana: longer in Forest areas
     local r = row('trinket:' .. x.id)
@@ -1252,6 +1266,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function trAplOk(x)
     local u = x.fx.use
     return u ~= nil and u.kind ~= 'mana' and (TRU[x.slot] or 'cds') ~= 'never' and ready('tr:' .. x.slot) and S.t < dur - EPS and WL.fxOn(cfg, u)
+      and (u.range == nil or WL.inReach(cfg, u.range))             -- sim v249: out of its range at your distance: never used
   end
   S.trinketReady = function()
     for i = 1, NTRK do if trAplOk(TRK[i]) then return true end end
@@ -1322,6 +1337,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     return k >= 1 and t + EPS - k * MV.every < MV.dur
   end
   local function canCastNow(k)
+    if DM.DIST ~= 0 and not DM.inRange(k) then return false end   -- sim v249: out of range: never
     if not MV then return true end
     local s = SPELLS[k]
     local len = (s and s.kind == 'channel') and s.duration or castTime(k)
@@ -2470,6 +2486,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if k == 'lifeTap' then TL.i = TL.i + 1; lifeTap(); return true end
       if not tbl[k] or not has(k) or (SPELLS[k].talent and tv(SPELLS[k].talent) == 0) or not tlUsable(k) then
         TL.i = TL.i + 1
+      elseif not DM.inRange(k) then TL.i = TL.i + 1                 -- sim v249: out of range: skipped
       elseif not ready(k) then TL.wake = cds[k]; return false
       elseif not canCastNow(k) then TL.wake = S.t + 0.1; return false
       elseif S.mana < effectiveCost(k) then
@@ -2488,7 +2505,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 
   local function decide()
     if S.t >= dur - EPS then return end
-    if HAV ~= 0 and not buff('havoc') then                 -- 2 targets: Bane of Havoc on the second one
+    if HAV ~= 0 and not buff('havoc') and DM.inRange('baneOfHavoc') then   -- 2 targets: Bane of Havoc on the second one (sim v249: in range)
       -- Patch of 2026-11-10: it takes a global cooldown (before: off the GCD, the in-game bug the patch fixed).
       local hg = gcd()
       S.mana = S.mana - tbl.baneOfHavoc.cost; buffs.havoc = S.t + SPELLS.baneOfHavoc.duration
@@ -2502,7 +2519,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     manaBuffCheck()
     useManaItems()
     if NTRK > 0 then TR.useMana(); TR.lowMana() end            -- and a set bonus below some mana
-    if DM.SH and S.t >= DM.SH.next - EPS and not isMoving(S.t) and DM.harvestCast() then return end   -- sim v248: Drain Soul on a dying add (Soul Harvesting)
+    if DM.SH and S.t >= DM.SH.next - EPS and not isMoving(S.t) and DM.inRange('drainSoul') and DM.harvestCast() then return end   -- sim v248: Drain Soul on a dying add (Soul Harvesting)
     if #explosives > 0 and useExplosive() then return end
     if TL and not TL.turn and timelineStep() then return end
     if DM.PDOWN and DM.resummonStep() then return end      -- sim v248: summon a dead demon again

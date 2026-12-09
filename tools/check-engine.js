@@ -511,6 +511,45 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
   S('v248 Succubus: Soothing Kiss', [['fight.petSoothingKiss', true], ['fight.petDmgTaken', 15]], { builds: ['demo_pact_succ_sb', 'wrack_succubus'], races: ['human'], has: ['petUtil'] }),
   S('v248 Goblin Sapper off the GCD, Dense Dynamite, 300 s', [['professions.engineering', true], ['consumables.goblinSapper.on', true], ['consumables.denseDynamite.on', true], ['fight.duration', 300]],
     { builds: ['demo_pact_succ_sb', 'destro_incin_imp', 'wrack_ds'], races: ['orc', 'gnome'], has: ['row:item:goblinSapper', 'row:item:denseDynamite'] }),
+  // sim v249 (fight.distance, your distance to the boss): a spell or item that does not reach that far is never used, the
+  // priority goes on (nothing castable: you wait). Reach = range (x 1.1 / 1.2 with Grim Reach on Affliction spells,
+  // Destructive Reach on Destruction spells, Shadow Bolt one of them), Hellfire / Goblin Sapper 10 yd around you, Rain of Fire
+  // 30 + 8, Dense Dynamite 30 + 5, Thorium Grenade 45 + 3, Health Funnel 20, Everlook Pathcarver 8; the demon is never checked.
+  // vs: the same fights in the sim with these changes too - 'vsSame' / 'vsDiff' (its total equal / not); 'noSpell': a fight
+  // without one spell cast but Life Tap.
+  S('v249 distance 0: everything reaches, as before the setting', [['fight.distance', 0], ['fight.targets', 3], ['professions.engineering', true], ['consumables.goblinSapper.on', true], ['consumables.denseDynamite.on', true],
+    ['gearBuilder', { on: true, slots: { trinket1: { id: 274759 } } }], ['options.trinketUse', { trinket1: 'ready' }]],
+    { builds: ['destro_incin_imp', 'wrack_ds'], races: ['orc', 'gnome'], rotation: r => r.slice(0, -1).concat(['hellfire', r[r.length - 1]]), vs: [['fight.distance', undefined]],
+      has: ['vsSame', 'row:hellfire', 'row:item:goblinSapper', 'row:item:denseDynamite', 'row:trinket:274759'], hasNot: ['vsDiff'] }),
+  S('v249 distance 8: Everlook Pathcarver in reach (at 9 it is not)', [['fight.distance', 8], ['gearBuilder', { on: true, slots: { trinket1: { id: 274759 } } }], ['options.trinketUse', { trinket1: 'ready' }]],
+    { builds: ['demo_pact_succ_sb', 'destro_incin_ds'], races: ['human'], vs: [['fight.distance', 9]], has: ['row:trinket:274759', 'vsDiff'] }),
+  S('v249 distance 20: Hellfire, Goblin Sapper, Pathcarver out of reach; Dense Dynamite in', [['fight.distance', 20], ['fight.targets', 3], ['professions.engineering', true], ['consumables.goblinSapper.on', true], ['consumables.denseDynamite.on', true],
+    ['gearBuilder', { on: true, slots: { trinket1: { id: 274759 } } }], ['options.trinketUse', { trinket1: 'ready' }]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire'], races: ['orc', 'undead'], rotation: r => r.slice(0, -1).concat(['hellfire', r[r.length - 1]]), vs: [['fight.distance', 0]],
+      has: ['vsDiff', 'row:item:denseDynamite'], hasNot: ['row:hellfire', 'row:item:goblinSapper', 'row:trinket:274759'] }),
+  S('v249 distance 33: Grim Reach 1/2 (Affliction spells 33 yd; Shadow Bolt is not one)', [['fight.distance', 33]],
+    { builds: ['wrack_ds', 'aff_succ_sb'], races: ['human', 'undead'], mod: b => { b.talents.grimReach = 1; }, unlike: b => { delete b.talents.grimReach; return b; },
+      has: ['unlike', 'row:corruption'], hasNot: ['row:shadowBolt'] }),
+  S('v249 distance 33: Destructive Reach 1/2 (Destruction spells 33 yd, Shadow Bolt too; Corruption not)', [['fight.distance', 33]],
+    { builds: ['destro_incin_succ', 'demo_pact_succ_sb'], races: ['orc', 'gnome'], mod: b => { b.talents.destructiveReach = 1; }, unlike: b => { delete b.talents.destructiveReach; return b; },
+      has: ['unlike', 'row:incinerate', 'row:shadowBolt'], hasNot: ['row:corruption'] }),
+  S('v249 distance 33 without the talents: no spell reaches, you wait', [['fight.distance', 33]],
+    { builds: ['demo_pact_succ_sb', 'wrack_ds'], races: ['troll'], vs: [['fight.distance', 30]], has: ['noSpell', 'vsDiff'] }),
+  S('v249 distance 36: a timeline with Grim Reach 2/2 (Corruption cast, Shadow Bolt / Immolate skipped)', [['fight.distance', 36]],
+    { builds: ['wrack_ds', 'sm_ruin_classic'], races: ['gnome'], timeline: [{ t: 0, k: 'corruption' }, { t: 2, k: 'shadowBolt' }, { t: 5, k: 'immolate' }, { t: 8, k: 'curseOfElements' }, { t: 40, k: 'corruption' }],
+      mod: b => { b.talents.grimReach = 2; }, unlike: b => { delete b.talents.grimReach; return b; }, has: ['unlike', 'row:corruption'], hasNot: ['row:shadowBolt', 'row:immolate'] }),
+  S('v249 distance 37: Rain of Fire (30 + 8) and Thorium Grenade (45 + 3) reach, on 3 targets', [['fight.distance', 37], ['fight.targets', 3], ['professions.engineering', true], ['consumables.thoriumGrenade.on', true]],
+    { builds: ['destro_incin_imp', 'destro_incin_succ'], races: ['human', 'orc'], rotation: r => r.slice(0, -1).concat(['rainOfFire']), vs: [['fight.distance', 39]],
+      has: ['row:rainOfFire', 'row:item:thoriumGrenade', 'vsDiff'], hasNot: ['row:incinerate', 'row:immolate'] }),
+  S('v249 distance 35: Dense Dynamite just reaches (30 + 5; at 36 not)', [['fight.distance', 35], ['fight.targets', 2], ['professions.engineering', true], ['consumables.denseDynamite.on', true]],
+    { builds: ['destro_incin_imp'], races: ['undead'], rotation: r => r.slice(0, -1).concat(['rainOfFire']), vs: [['fight.distance', 36]], has: ['row:item:denseDynamite', 'row:rainOfFire', 'vsDiff'] }),
+  S('v249 Health Funnel: out of reach at 21 yd (at 20 it heals)', [['fight.distance', 21], ['fight.petDmgTaken', 160]],
+    { builds: ['demo_pact_imp_sb', 'demo_pact_succ_sb'], races: ['human', 'troll'], mod: b => { b.rotation = ['healthFunnel'].concat(b.rotation); b.params = Object.assign({}, b.params, { healthFunnel: { pct: 60 } }); },
+      vs: [['fight.distance', 20]], has: ['vsDiff', 'row:shadowBolt'], hasNot: ['funnel'] }),
+  S('v249 distance 50: nothing reaches (no Bane of Havoc, Soul Harvest, precast, explosives); you wait', [['fight.distance', 50], ['fight.targets', 2], ['fight.soulHarvestEvery', 10], ['fight.precast', 'shadowBolt'],
+    ['professions.engineering', true], ['consumables.goblinSapper.on', true], ['consumables.thoriumGrenade.on', true]],
+    { builds: ['wrack_ds', 'destro_incin_ds'], races: ['orc'], mod: b => { b.talents.soulHarvesting = 2; b.talents.grimReach = 2; b.talents.destructiveReach = 2; }, vs: [['fight.distance', 0]],
+      has: ['noSpell', 'vsDiff'], hasNot: ['havocHit', 'harvest', 'row:item:goblinSapper', 'row:item:thoriumGrenade', 'manaCast:precast'] }),
 ];
 
 const builds = WL.BUILDS.slice();
@@ -614,7 +653,7 @@ function tableDiffs(who, stats, table, o) {
   let n = 0;
   const note = s => { n++; if (!firstBad) firstBad = s; };
   STAT_KEYS.forEach(k => { if (!near(stats[k], o.stats[k])) note('stats ' + who + ' ' + k + ': sim ' + stats[k] + ' addon ' + o.stats[k]); });
-  Object.keys(table).forEach(k => ['cast', 'cd', 'range', 'cost', 'sp', 'critPct', 'critMult', 'directMult', 'periodicMult', 'ticks'].forEach(f => {
+  Object.keys(table).forEach(k => ['cast', 'cd', 'range', 'reach', 'cost', 'sp', 'critPct', 'critMult', 'directMult', 'periodicMult', 'ticks'].forEach(f => {
     const a = table[k][f], bb = o.table[k] && o.table[k][f];
     if (a !== undefined && !near(a, bb)) note('spell table ' + who + ' ' + k + '.' + f + ': sim ' + a + ' addon ' + bb);
   }));
@@ -626,6 +665,9 @@ let fights = 0, bad = 0, firstBad = null, t0 = Date.now(), luaMs = 0, jsMs = 0;
 scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] === SHARD[0]).forEach(sc => {
   const cfg = JSON.parse(JSON.stringify(WL.DEFAULT_CONFIG));
   sc.patch.forEach(p => setPath(cfg, p[0], p[1]));
+  // sim v249: opt.vs - the same fights in the sim with these changes on top (vsSame / vsDiff)
+  const cfgVs = sc.vs ? JSON.parse(JSON.stringify(cfg)) : null;
+  if (sc.vs) sc.vs.forEach(p => setPath(cfgVs, p[0], p[1]));
   host.run('CHK.setScene(' + toLua(sc.patch) + ')');
   let sceneFights = 0, sceneBad = 0;
   const seen = {};                                        // what the sim's fights of this scene had (sc.has: it must have had some)
@@ -682,6 +724,8 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
         // sim v248: demon health, Health Funnel, Soul Harvesting, dazes / stuns, Fire Shield (V248 names, check-engine.lua CHK.v248)
         v248Of(r).forEach((x, j) => cmp(V248[j], x, o.v248[j] == null ? null : o.v248[j]));
         noteV248(seen, r);
+        if (cfgVs) { const rv = WL.simulateOnce(b, race, cfgVs, { seed: fp.seed, duration: fp.duration, log: false }); const kv = rv.total === r.total ? 'vsSame' : 'vsDiff'; seen[kv] = (seen[kv] || 0) + 1; }
+        if (!Object.keys(r.bySpell).some(k => WL.SPELLS[k] && k !== 'lifeTap' && r.bySpell[k].casts > 0)) seen.noSpell = (seen.noSpell || 0) + 1;   // sim v249
         const keys = Object.keys(r.bySpell).filter(k => { const x = r.bySpell[k]; return x.casts || x.dmg || x.misses; });
         const okeys = Object.keys(o.rows).filter(k => { const x = o.rows[k]; return x[0] || x[1] || x[2]; });
         if (sc.noRow && ((r.bySpell[sc.noRow] && (r.bySpell[sc.noRow].casts || r.bySpell[sc.noRow].dmg)) || (o.rows[sc.noRow] && (o.rows[sc.noRow][0] || o.rows[sc.noRow][1])))) diffs.push(sc.noRow + ' plays: it must not');
