@@ -763,7 +763,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       end
       local th = (amount + copied) * (THREAT[bk] or threatMult(bk))
       r.threat = r.threat + th; res.threat = res.threat + th
-      local lz = bk == 'touchOfTheGrave' and 1 or ((SPELLS[bk] and SPELLS[bk].leech) or 0)
+      -- sim v247 (patch 2026-12-08): Touch of the Grave heals its hit x healMult (1.25) x the leech factor
+      local lz = bk == 'touchOfTheGrave' and ((racialProc and racialProc.healMult) or 1) or ((SPELLS[bk] and SPELLS[bk].leech) or 0)
       if lz ~= 0 then gainHealth(amount * lz * HL.leechF, 'leech') end   -- sim v238: x the target's leech factor (Touch of the Grave too)
     end
   end
@@ -1503,7 +1504,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     S.mana = min(stats.maxMana, S.mana + JOW.mana)
     res.manaFromJow = (res.manaFromJow or 0) + (S.mana - before)
   end
-  -- Touch of the Grave (Undead): rolls once per landed cast of a spell with a damage component. 5% of your maximum
+  -- Touch of the Grave (Undead): rolls once per landed cast of a spell with a damage component. 4% of your maximum (5% before the patch of 8 December; it heals that x 1.25)
   -- health; nothing multiplies it. 30% chance, then an internal cooldown (race data: 15 s since 2026-10-27; no roll while it runs).
   -- key (sim v209): the landing spell - Rain of Fire's cast never procs it (castNoTog); the per-target set procs
   -- (Necropile, Violet Sorcerer's) also roll on an extra target.

@@ -3,6 +3,11 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.8
+
+- From the website (its v247), the patch of 8 December: Touch of the Grave (Undead) hits for 4% of your maximum health
+  (was 5%) and heals for 25% more. Undead lose about 2 to 3 DPS.
+
 ## v0.19.7
 
 - My DPS: a line under your numbers says what your talents add (for example "Talents: +5% hit, +5% Shadow crit") and
