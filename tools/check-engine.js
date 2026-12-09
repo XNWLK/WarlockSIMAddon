@@ -463,6 +463,54 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['destro_incin_imp', 'demo_pact_fire', 'destro_incin_ds'], races: ['troll', 'human', 'gnome'], fights: 6, rotation: r => r.slice(0, -1).concat(['hellfire']), has: ['regen'] }),
   S('v238 health regeneration: an HP5 off hand under a two-hander does not count', [['gearBuilder', { on: true, slots: { mainHand: { custom: { id: 11750, name: 'Kindling Stave', slot: 'twoHand', stats: {} } },
     offHand: { id: 287028 }, head: { id: 6461 } } }], ['fight.healAmount', 0], ['gear.spi', 0], ['gear.int', 20]], { builds: ['wrack_ds', 'demo_pact_succ_sb'], races: ['human'], has: ['regen'] }),
+  // sim v248 ("every talent simulated"): Demon Armor (on by default), the Imp's Fire Shield, Soul Harvesting, Curse of
+  // Exhaustion, Pyroclasm / Aftermath, demon health (damage taken, Soul Link, death, resummon, Health Funnel, utility spells),
+  // the Goblin Sapper off the GCD
+  S('v248 Demon Armor off, no healing', [['fight.demonArmor', false], ['fight.healAmount', 0]], { builds: ['wrack_ds', 'destro_incin_imp'], races: ['human', 'troll'] }),
+  S('v248 Demon Armor with Demonic Aegis, Hellfire on 3 targets, no healing', [['fight.targets', 3], ['fight.healAmount', 0]],
+    { builds: ['destro_incin_ds', 'wrack_ds'], races: ['gnome', 'orc'], rotation: r => r.slice(0, -1).concat(['hellfire']), has: ['regen'] }),
+  S('v248 Fire Shield: Imp builds, a hit every 2 s, fire resistance, 400 s', [['fight.fireShield', true], ['fight.tankHitEvery', 2], ['combat.targetResist.fire', 60], ['fight.duration', 400]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire', 'demo_pact_imp_sb'], races: ['orc', 'undead'], has: ['row:pet:fireShield', 'fireShieldCast'] }),
+  S('v248 Fire Shield: the Imp short of mana, 400 s', [['fight.fireShield', true], ['fight.tankHitEvery', 3.5], ['gear.int', 0], ['fight.duration', 400]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire'], races: ['human'], has: ['row:pet:fireShield'] }),
+  S('v248 Fire Shield: a pet swap to the Imp', [['fight.fireShield', true]], { builds: ['demo_pact_succ_sb'], races: ['orc', 'gnome'], rotation: r => ['swapToImp'].concat(r), mod: b => { b.talents.felDomination = 1; b.talents.masterSummoner = 2; }, has: ['row:pet:fireShield', 'fireShieldCast'] }),
+  S('v248 Soul Harvesting: an add every 15 s', [['fight.soulHarvestEvery', 15], ['gear.spi', 120]],
+    { builds: ['aff_succ_sb', 'aff_pact_fire', 'wrack_ds'], races: ['human', 'undead'], mod: b => { b.talents.soulHarvesting = 2; }, has: ['harvest'] }),
+  S('v248 Soul Harvesting: every 7 s, movement, little mana, Innervate', [['fight.soulHarvestEvery', 7], ['fight.moveEvery', 20], ['fight.moveDuration', 4], ['gear.int', 20], ['gear.mp5', 0], ['buffs.innervate.on', true], ['fight.duration', 240]],
+    { builds: ['aff_succ_sb', 'aff_pact_fire'], races: ['gnome', 'troll'], has: ['harvest'] }),
+  S('v248 Soul Harvesting: Violet Sorcerer set, pushback', [['fight.soulHarvestEvery', 10], ['fight.hitEvery', 2], ['gearBuilder', { on: true, slots: { head: { id: 16693 }, chest: { id: 16690 }, legs: { id: 16694 }, hands: { id: 16692 }, feet: { id: 16691 } } }]],
+    { builds: ['aff_succ_sb'], races: ['human', 'orc'], has: ['harvest'] }),
+  S('v248 Curse of Exhaustion instead of the Elements', [['options.useCurseOfElements', false]],
+    { builds: ['sm_ruin_classic', 'wrack_succubus', 'destro_incin_succ'], races: ['human', 'orc'], mod: b => { b.talents.curseOfExhaustion = 1; b.talents.amplifyCurse = 1; b.rotation = ['curseOfExhaustion'].concat(b.rotation); }, has: ['coex'] }),
+  S("v248 Curse of Exhaustion and the Elements, another Warlock's curse", [['debuffs.coeOther.on', true]],
+    { builds: ['sm_ruin_classic', 'destro_incin_succ'], races: ['undead'], mod: b => { b.talents.curseOfExhaustion = 1; b.talents.amplifyCurse = 1; b.rotation = ['curseOfExhaustion'].concat(b.rotation); }, has: ['coex'] }),
+  S('v248 Curse of Exhaustion and the Elements in a timeline, 3 targets multi-DoT', [['fight.targets', 3], ['fight.multiDot', true]],
+    { builds: ['sm_ruin_classic', 'wrack_succubus'], races: ['gnome'], timeline: [{ t: 5, k: 'curseOfExhaustion' }, { t: 20, k: 'curseOfElements' }, { t: 40, k: 'curseOfExhaustion' }, { t: 41, k: 'baneOfAgony' }],
+      mod: b => { b.talents.curseOfExhaustion = 1; b.talents.amplifyCurse = 1; b.rotation = b.rotation.slice(0, -1).concat(['curseOfExhaustion', b.rotation[b.rotation.length - 1]]); }, has: ['coex'] }),
+  S('v248 Pyroclasm and Aftermath: Soul Fire, Conflagrate, Rain of Fire on 3 targets', [['fight.targets', 3]],
+    { builds: ['destro_incin_succ', 'destro_incin_imp'], races: ['human', 'orc'], mod: b => { b.talents.pyroclasm = 2; b.talents.intensity = 3; b.talents.aftermath = 5; b.rotation = b.rotation.slice(0, -1).concat(['soulFireShards', 'rainOfFire']); },
+      has: ['daze', 'stun', 'stunImmune'] }),
+  S('v248 Pyroclasm: Hellfire on 2 targets', [['fight.targets', 2]],
+    { builds: ['destro_incin_imp'], races: ['undead', 'troll'], mod: b => { b.talents.pyroclasm = 1; b.talents.intensity = 3; b.rotation = b.rotation.slice(0, -1).concat(['hellfire']); }, has: ['stun', 'stunImmune'] }),
+  S('v248 demon health: damage taken, death and resummon, 300 s', [['fight.petDmgTaken', 60], ['fight.duration', 300]],
+    { builds: ['demo_pact_succ_sb', 'demo_pact_fire', 'aff_pact_fire', 'destro_incin_imp'], races: ['human', 'orc'], has: ['petDeath', 'resummon', 'energies'] }),
+  S('v248 demon health: Fel Domination, movement, low mana', [['fight.petDmgTaken', 90], ['fight.moveEvery', 15], ['fight.moveDuration', 3], ['gear.int', 20], ['gear.spi', 0]],
+    { builds: ['demo_pact_succ_sb', 'demo_pact_fire'], races: ['gnome'], mod: b => { b.talents.felDomination = 1; b.talents.masterSummoner = 2; }, has: ['petDeath', 'resummon'] }),
+  S('v248 demon health: no resummon, Soul Link with Hellfire, rune and Sapper', [['fight.petDmgTaken', 250], ['fight.petResummon', false], ['fight.targets', 3],
+    ['professions.engineering', true], ['consumables.goblinSapper.on', true], ['consumables.demonicRune.on', true], ['gear.int', 20]],
+    { builds: ['demo_pact_fire', 'demo_pact_succ_sb'], races: ['orc', 'undead'], rotation: r => r.slice(0, -1).concat(['hellfire']), has: ['link', 'petDeath'], hasNot: ['resummon'] }),
+  S('v248 Health Funnel below 60%, pushback', [['fight.petDmgTaken', 160], ['fight.hitEvery', 2.5]],
+    { builds: ['demo_pact_imp_sb', 'demo_pact_succ_sb'], races: ['human', 'troll'], mod: b => { b.rotation = ['healthFunnel'].concat(b.rotation); b.params = Object.assign({}, b.params, { healthFunnel: { pct: 60 } }); }, has: ['funnel'] }),
+  S('v248 Health Funnel: a rule on the demon health, Improved Health Funnel', [['fight.petDmgTaken', 140], ['fight.healAmount', 300]],
+    { builds: ['demo_pact_fire', 'aff_pact_fire'], races: ['orc'], mod: b => { b.talents.improvedHealthFunnel = 2; b.rules = (b.rules || []).concat([{ spell: 'healthFunnel', when: { t: 'petHp', op: '<', v: 80 } }]); b.rotation = ['rule:' + (b.rules.length - 1)].concat(b.rotation); }, has: ['funnel'] }),
+  S('v248 Voidwalker: Torment, Suffering, Sacrifice, Hellfire on 2 targets', [['fight.petDmgTaken', 80], ['fight.petTaunt', true], ['fight.petSacrificeBelow', 40], ['fight.hitEvery', 2], ['fight.targets', 2], ['fight.duration', 240]],
+    { builds: ['demo_pact_succ_sb', 'demo_pact_fire'], races: ['human', 'undead'], mod: b => { b.pet = 'voidwalker'; b.talents.improvedVoidwalker = 3; b.rotation = b.rotation.slice(0, -1).concat(['hellfire']); },
+      has: ['sacrifice', 'absorbed', 'pushShielded', 'petUtil', 'petThreat'] }),
+  S('v248 Felhunter: Tainted Blood, Spell Lock, Devour Magic', [['fight.petTaintedBlood', true], ['fight.petSpellLock', true], ['fight.petDevourPerMin', 6], ['fight.petDmgTaken', 20]],
+    { builds: ['demo_pact_succ_sb', 'aff_pact_fire'], races: ['orc', 'gnome'], mod: b => { b.pet = 'felhunter'; b.talents.improvedFelhunter = 3; }, has: ['petUtil', 'devour'] }),
+  S('v248 Succubus: Soothing Kiss', [['fight.petSoothingKiss', true], ['fight.petDmgTaken', 15]], { builds: ['demo_pact_succ_sb', 'wrack_succubus'], races: ['human'], has: ['petUtil'] }),
+  S('v248 Goblin Sapper off the GCD, Dense Dynamite, 300 s', [['professions.engineering', true], ['consumables.goblinSapper.on', true], ['consumables.denseDynamite.on', true], ['fight.duration', 300]],
+    { builds: ['demo_pact_succ_sb', 'destro_incin_imp', 'wrack_ds'], races: ['orc', 'gnome'], has: ['row:item:goblinSapper', 'row:item:denseDynamite'] }),
 ];
 
 const builds = WL.BUILDS.slice();
@@ -540,6 +588,25 @@ function noteRules(seen, log) {
     }
   });
 }
+// sim v248: the new result fields compared fight by fight, and what happened (has / hasNot keys): 'petDeath', 'resummon',
+// 'sacrifice', 'absorbed', 'pushShielded', 'link' (Soul Link's share), 'energies', 'funnel' (Health Funnel healed), 'devour',
+// 'petThreat', 'harvest' (a Soul Harvest), 'daze', 'stun', 'stunImmune', 'fireShieldCast' (cast in the fight), 'coex' (Curse of
+// Exhaustion cast), 'petUtil' (a utility autocast row)
+const PH_KEYS = ['max', 'min', 'end', 'taken', 'link', 'energies', 'funnel', 'devour', 'deaths', 'sacrifices', 'resummons', 'deadTime', 'absorbed', 'pushShielded', 'threat'];
+const V248 = PH_KEYS.map(k => 'petHealth.' + k).concat(['petHealth.firstDeath', 'health.funnel', 'harvestCasts', 'harvests', 'manaFromHarvest', 'manaFromSpirit', 'cc.dazes', 'cc.stuns', 'cc.stunImmune', 'fireShieldCasts', 'petOomTime']);
+function v248Of(r) {
+  const p = r.petHealth || {}, cc = r.cc || {};
+  return PH_KEYS.map(k => p[k]).concat([p.firstDeath, r.health.funnel, r.harvestCasts, r.harvests, r.manaFromHarvest, r.manaFromSpirit, cc.dazes, cc.stuns, cc.stunImmune, r.fireShieldCasts, r.petOomTime])
+    .map(x => x == null ? null : x);
+}
+function noteV248(seen, r) {
+  const add = (k, n) => { if (n > 0) seen[k] = (seen[k] || 0) + 1; }, p = r.petHealth || {}, cc = r.cc || {}, b = r.bySpell;
+  add('petDeath', p.deaths); add('resummon', p.resummons); add('sacrifice', p.sacrifices); add('absorbed', p.absorbed); add('pushShielded', p.pushShielded);
+  add('link', p.link); add('energies', p.energies); add('funnel', p.funnel); add('devour', p.devour); add('petThreat', p.threat); add('harvest', r.harvests);
+  add('daze', cc.dazes); add('stun', cc.stuns); add('stunImmune', cc.stunImmune); add('fireShieldCast', r.fireShieldCasts);
+  add('coex', b.curseOfExhaustion && b.curseOfExhaustion.casts);
+  add('petUtil', ['torment', 'suffering', 'taintedBlood', 'devourMagic', 'spellLock', 'soothingKiss'].reduce((n, k) => n + ((b['pet:' + k] || {}).casts || 0), 0));
+}
 const LOG_KEYS = /^(early|use|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(brandFury|coeRefresh|coeRefreshX|rank|tranceRank|curseHit|curseHitX|havocHit)$/;
 // How many values of a character's stats and spell table differ (sim / addon).
 const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
@@ -612,6 +679,9 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
         ['chanEnds', 'chanDelay', 'chanPushEnds', 'chanRecasts'].forEach(k => { cmp(k, r[k], o[k]); seen[k] = (seen[k] || 0) + (r[k] || 0); });
         seen.clipped = (seen.clipped || 0) + r.clipped;
         cmp('petRegen', r.petRegen == null ? null : r.petRegen, o.petRegen);
+        // sim v248: demon health, Health Funnel, Soul Harvesting, dazes / stuns, Fire Shield (V248 names, check-engine.lua CHK.v248)
+        v248Of(r).forEach((x, j) => cmp(V248[j], x, o.v248[j] == null ? null : o.v248[j]));
+        noteV248(seen, r);
         const keys = Object.keys(r.bySpell).filter(k => { const x = r.bySpell[k]; return x.casts || x.dmg || x.misses; });
         const okeys = Object.keys(o.rows).filter(k => { const x = o.rows[k]; return x[0] || x[1] || x[2]; });
         if (sc.noRow && ((r.bySpell[sc.noRow] && (r.bySpell[sc.noRow].casts || r.bySpell[sc.noRow].dmg)) || (o.rows[sc.noRow] && (o.rows[sc.noRow][0] || o.rows[sc.noRow][1])))) diffs.push(sc.noRow + ' plays: it must not');

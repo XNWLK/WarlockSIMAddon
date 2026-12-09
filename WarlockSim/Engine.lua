@@ -741,6 +741,11 @@ local SPREAD_DOTS = { 'corruption', 'siphonLife', 'baneOfAgony', 'immolate' }
 local PICK = {
   -- sim v237: also with WL.COE_REFRESH_S (3 s) or less left (before: once it had fallen off)
   curseOfElements = function(S) return (S.cfg.options.useCurseOfElements and (S.buff('coe') and S.buffs.coe - S.t or 0) <= WL.COE_REFRESH_S and S.remaining > 10) and 'curseOfElements' or nil end,
+  -- sim v248: Curse of Exhaustion (talent) on the boss - missing, or WL.COE_REFRESH_S (3 s) or less left; never over your own
+  -- Curse of the Elements (one curse of yours per target; another Warlock's does not count). No end-of-fight cut-off.
+  curseOfExhaustion = function(S)
+    return (S.has('curseOfExhaustion') and (S.buff('coex') and S.buffs.coex - S.t or 0) <= WL.COE_REFRESH_S and not (S.ownCoe and S.ownCoe())) and 'curseOfExhaustion' or nil
+  end,
   -- every on-use trinket you wear (not the mana ones) that is ready, off the global cooldown: the priority goes on to the
   -- next action at once. With it in the priority, the trinkets' own "Use" settings are not read (except "never").
   activateTrinket = function(S) return (S.trinketReady and S.trinketReady()) and 'trinket:use' or nil end,
@@ -845,6 +850,14 @@ local PICK = {
     if (S.build.talents.demonicEnergies or 0) == 0 or not S.build.pet then return nil end
     if S.petMana() >= 2 * S.petSpellCost() then return nil end
     return S.maxMana - S.mana >= S.tapGain() and 'lifeTap' or nil
+  end,
+  -- sim v248: Health Funnel when the demon is below _% of its maximum health (build.params.healthFunnel.pct, default 50).
+  -- Sim.lua also needs a demon that can be healed and your health for the whole channel (funnelOk).
+  healthFunnel = function(S)
+    if not S.build.pet or not S.petHpPct then return nil end
+    local p = S.build.params and S.build.params.healthFunnel
+    local pct = (p and p.pct ~= nil) and p.pct or 50
+    return S.petHpPct() < pct and 'healthFunnel' or nil
   end,
   lifeTapBelow = function(S)
     local p = S.build.params and S.build.params.lifeTapBelow
@@ -989,6 +1002,17 @@ function WL.gearHp5(cfg)
   end
   return n
 end
+-- Sim v248 (data/trinkets.js WL.demonArmorOf): your Demon Armor with this build's Demonic Aegis - { mult, aegis (rank),
+-- hp5, armor, shadowRes } - or nil when fight.demonArmor is off. Kept up all fight; only its HP5 does something (health
+-- regeneration in combat, WL.healthRegenTick).
+function WL.demonArmorOf(cfg, build)
+  if cfg and cfg.fight and cfg.fight.demonArmor == false then return nil end
+  local D = WL.DEMON_ARMOR
+  if not D then return nil end
+  local rk = (build and build.talents and build.talents.demonicAegis) or 0
+  local mult = 1 + (rk ~= 0 and WL.talentValue(build, 'demonicAegis', 'effectPct') or 0) / 100
+  return { mult = mult, aegis = rk, hp5 = D.hp5 * mult, armor = D.armor * mult, shadowRes = D.shadowRes * mult }
+end
 -- The pre-pull buffs of the worn items (sim v234, WL.ITEM_FX prepull: Headmaster's Charge): { { name, int, spi, sta } }, only
 -- while the worn items count (gearBuilder.on). WL.computeStats adds them with your buffs.
 function WL.prepullFx(cfg)
@@ -1085,7 +1109,7 @@ end
 --                always); the spell must be talented and off cooldown. N counts from 0, as on the website.
 --   'group:Name' build.groups[Name] = { action keys }: the group's actions are put in its place (one level).
 -- Conditions: { t = 'all' | 'any', c = { ... } }, { t = 'not', c = node }, { t = 'dot', spell, op, v }, { t = 'aura', aura, op, v },
--- { t = 'cd', spell, op, v }, { t = 'fight', what = 'remaining' | 'elapsed' | 'bossHp', op, v }, { t = 'mana' | 'shards' | 'brand', op, v },
+-- { t = 'cd', spell, op, v }, { t = 'fight', what = 'remaining' | 'elapsed' | 'bossHp', op, v }, { t = 'mana' | 'shards' | 'brand' | 'petHp', op, v },
 -- { t = 'var', name } (a named condition of build.vars). v = a number, or { var = name } (a named number: build.vars[name] = { num }).
 -- The built-in actions' own checks as conditions (sim v154): { t = 'refresh', spell } (the DoT needs a recast), { t = 'paysOff', spell }
 -- (it still pays off before the end), { t = 'known', spell }, { t = 'talent', talent, op, v }, { t = 'pet' }, { t = 'setting', key = 'coe' },
@@ -1096,11 +1120,12 @@ WL.RULE_SPELLS = {}
 for i = 1, #WL.SPELL_ORDER do local k = WL.SPELL_ORDER[i]; if k ~= 'drainSoul' and k ~= 'baneOfHavoc' then WL.RULE_SPELLS[#WL.RULE_SPELLS + 1] = k end end
 WL.RULE_DOTS = { 'corruption', 'immolate', 'siphonLife', 'baneOfAgony', 'baneOfDoom' }
 WL.RULE_AURAS = { { 'shadowTrance', 'Shadow Trance (Nightfall)' }, { 'decimation', 'Decimation' }, { 'isb', 'Improved Shadow Bolt on the boss' },
-  { 'coe', 'Curse of the Elements on the boss' }, { 'brand', 'Demonic Brand on the boss' }, { 'snfFire', 'Shadow and Flame (Fire)' }, { 'snfShadow', 'Shadow and Flame (Shadow)' },
+  { 'coe', 'Curse of the Elements on the boss' }, { 'coex', 'Curse of Exhaustion on the boss' }, { 'brand', 'Demonic Brand on the boss' }, { 'snfFire', 'Shadow and Flame (Fire)' }, { 'snfShadow', 'Shadow and Flame (Shadow)' },
   { 'bloodFury', 'Blood Fury' }, { 'berserking', 'Berserking' }, { 'eureka', 'Eureka!' }, { 'powerInfusion', 'Power Infusion' }, { 'spPotion', 'Spellblasting potion' } }
 WL.RULE_OPS = { '<', '<=', '>', '>=', '=' }
 WL.APL_CHECKS = { deathCoilFinisher = 'the filler would not land before the boss dies', searingPainDecimation = 'the next Soul Fire needs Decimation',
-  lifeTapPet = 'the pet is nearly out of mana and a whole Life Tap fits' }
+  lifeTapPet = 'the pet is nearly out of mana and a whole Life Tap fits',
+  curseOfExhaustion = 'Curse of Exhaustion is missing or has 3 s or less left, and your Curse of the Elements is not on the boss' }   -- sim v248
 WL.APL_SETTINGS = { coe = '"Keep Curse of the Elements up" is on' }
 local function auraName(k) for i = 1, #WL.RULE_AURAS do if WL.RULE_AURAS[i][1] == k then return WL.RULE_AURAS[i][2] end end end
 -- exact, like the built-in actions (sim v154); '=' keeps a tolerance
@@ -1136,6 +1161,7 @@ function WL.ruleCond(n, S, build, depth)
   if t == 'mana' then return ruleCmp(S.mana, n.op, S.maxMana * v / 100) end   -- the same sum as the Life Tap actions
   if t == 'shards' then return ruleCmp(S.shards, n.op, v) end
   if t == 'brand' then return ruleCmp(S.buff('brand') and (S.brandCharges or 0) or 0, n.op, v) end
+  if t == 'petHp' then return ruleCmp(S.petHpPct and S.petHpPct() or 0, n.op, v) end   -- sim v248: your demon's health % (0 without one)
   -- the built-in actions' own checks (each exactly as the action makes it)
   if t == 'known' then return S.has(n.spell) and true or false end
   if t == 'talent' then return ruleCmp(((b and type(b.talents) == 'table') and b.talents[n.talent] or 0) or 0, n.op, v) end
@@ -1218,6 +1244,7 @@ function WL.condText(n, build)
   if t == 'mana' then return 'mana % ' .. op .. ' ' .. v() end
   if t == 'shards' then return 'Soul Shards ' .. op .. ' ' .. v() end
   if t == 'brand' then return 'Demonic Brand charges ' .. op .. ' ' .. v() end
+  if t == 'petHp' then return 'demon health % ' .. op .. ' ' .. v() end
   if t == 'var' then return tostring(n.name) end
   if t == 'known' then return 'you know ' .. sn(n.spell) end
   if t == 'talent' then return ((WL.TALENT_BY_KEY[n.talent] or {}).name or tostring(n.talent)) .. ' points ' .. op .. ' ' .. v() end
@@ -1272,7 +1299,7 @@ function WL.condErrors(n, build, where, depth, out)
   elseif t == 'aura' then if not auraName(n.aura) then out[#out + 1] = where .. ': unknown buff "' .. tostring(n.aura) .. '"' end; num()
   elseif t == 'cd' then if not WL.SPELLS[n.spell] then out[#out + 1] = where .. ': unknown spell "' .. tostring(n.spell) .. '"' end; num()
   elseif t == 'fight' then if n.what ~= 'remaining' and n.what ~= 'elapsed' and n.what ~= 'bossHp' then out[#out + 1] = where .. ': unknown fight value' end; num()
-  elseif t == 'mana' or t == 'shards' or t == 'brand' then num()
+  elseif t == 'mana' or t == 'shards' or t == 'brand' or t == 'petHp' then num()
   elseif t == 'var' then local x = vars(b)[n.name]; if type(x) ~= 'table' or x.cond == nil then out[#out + 1] = where .. ': no condition named "' .. tostring(n.name) .. '"' end
   elseif t == 'known' then if not WL.SPELLS[n.spell] then out[#out + 1] = where .. ': unknown spell "' .. tostring(n.spell) .. '"' end
   elseif t == 'refresh' or t == 'paysOff' then if not indexOf(WL.RULE_DOTS, n.spell) then out[#out + 1] = where .. ': "' .. tostring(n.spell) .. '" is not a DoT' end
@@ -1402,7 +1429,8 @@ function WL.migrateTalents(t)
 end
 
 local GATED = { conflagrate = 'conflagrate', conflagrateExpire = 'conflagrate', shadowburn = 'shadowburn', incinerate = 'incinerate', wrack = 'wrack', wrackDots = 'wrack', siphonLife = 'siphonLife',
-  searingPainBrand = 'demonicBrand', searingPainDecimation = 'decimation', lifeTapPet = 'demonicEnergies', shadowburnSnF = 'shadowAndFlame', conflagrateSnF = 'shadowAndFlame', shadowBoltSpread = 'improvedShadowBolt', isbUpkeep = 'improvedShadowBolt' }
+  searingPainBrand = 'demonicBrand', searingPainDecimation = 'decimation', lifeTapPet = 'demonicEnergies', shadowburnSnF = 'shadowAndFlame', conflagrateSnF = 'shadowAndFlame', shadowBoltSpread = 'improvedShadowBolt', isbUpkeep = 'improvedShadowBolt',
+  curseOfExhaustion = 'curseOfExhaustion' }   -- sim v248
 WL.GATED_ACTIONS = GATED
 
 -- Returns a list of problems (empty = legal and simulatable). `loose` = a character read from the game: its talent
@@ -1521,6 +1549,7 @@ function WL.validateBuild(b, loose)
     end
   end
   if (indexOf(rot, 'searingPainBrand') or indexOf(rot, 'lifeTapPet')) and not b.pet then err('Demonic Brand upkeep / Life Tap for the pet need a pet out') end
+  if indexOf(rot, 'healthFunnel') and not b.pet then err('"' .. WL.ACTIONS.healthFunnel.label:gsub('_', '\226\128\166') .. '" needs a demon out') end   -- sim v248
   local swaps = { { 'swapToImp', 'imp' }, { 'swapToSuccubus', 'succubus' } }
   for i = 1, 2 do
     local s = swaps[i]

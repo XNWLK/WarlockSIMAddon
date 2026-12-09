@@ -110,6 +110,7 @@ out.push('WL.ENCHANT_FX = ' + byId(WL.ENCHANT_FX));
 out.push('WL.SET_FX = ' + byId(WL.SET_FX));
 out.push('WL.ITEM_FX = ' + byId(WL.ITEM_FX || {}));   // other gear with an effect (sim v202: Blade of Eternal Darkness)
 if (WL.ITEM_HP5) out.push('WL.ITEM_HP5 = ' + byId(WL.ITEM_HP5));   // sim v238: items with "Restores N health per 5 sec." (health regeneration in combat)
+if (WL.DEMON_ARMOR) out.push('WL.DEMON_ARMOR = ' + lua(WL.DEMON_ARMOR));   // sim v248: your Demon Armor (its HP5 regenerates in combat; WL.demonArmorOf in Engine.lua)
 if (WL.AREA_CAST_S != null) out.push('WL.AREA_CAST_S = ' + num(WL.AREA_CAST_S));   // the cast time an area channel's cast is priced on (ppm procs)
 // item sets: the pieces and the plain stat bonuses (a set with a bonus of the fight too), for item sims that complete or
 // break a set; stat names as the addon's items have them (hit, crit, haste)

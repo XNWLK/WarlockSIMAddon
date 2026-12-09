@@ -37,7 +37,17 @@ function CHK.fight(race, i)
   return '{"seed":' .. num(seed) .. ',"duration":' .. num(dur) .. ',"total":' .. num(r.total) .. ',"endMana":' .. num(r.endMana) .. ',"minMana":' .. num(r.minMana)
     .. ',"healthMin":' .. num(r.health.min) .. ',"healthEnd":' .. num(r.health.finish) .. ',"healthRegen":' .. num(r.health.regen) .. ',"healthLeech":' .. num(r.health.leech) .. ',"healthHealed":' .. num(r.health.healed) .. ',"lifeTaps":' .. num(r.lifeTaps) .. ',"threat":' .. num(r.threat)
     .. ',"idle":' .. num(r.idle) .. ',"clipped":' .. num(r.clipped) .. ',"exDmg":' .. num(r.exDmg) .. ',"pushbacks":' .. num(r.pushbacks) .. ',"chanEnds":' .. num(r.chanEnds) .. ',"chanDelay":' .. num(r.chanDelay) .. ',"chanPushEnds":' .. num(r.chanPushEnds) .. ',"chanRecasts":' .. num(r.chanRecasts) .. ',"petRegen":' .. num(r.petRegen)
-    .. ',"rows":{' .. table.concat(rows, ',') .. '}}'
+    .. ',"v248":' .. CHK.v248(r) .. ',"rows":{' .. table.concat(rows, ',') .. '}}'
+end
+-- sim v248: demon health, Health Funnel, Soul Harvesting, dazes / stuns, Fire Shield casts (the order of tools/check-engine.js V248)
+local PH_KEYS = { 'max', 'min', 'finish', 'taken', 'link', 'energies', 'funnel', 'devour', 'deaths', 'sacrifices', 'resummons', 'deadTime', 'absorbed', 'pushShielded', 'threat' }
+function CHK.v248(r)
+  local p, cc, v = r.petHealth or {}, r.cc or {}, {}
+  for i = 1, #PH_KEYS do v[#v + 1] = num(p[PH_KEYS[i]]) end
+  v[#v + 1] = num(p.firstDeath)
+  v[#v + 1] = num(r.health.funnel); v[#v + 1] = num(r.harvestCasts); v[#v + 1] = num(r.harvests); v[#v + 1] = num(r.manaFromHarvest); v[#v + 1] = num(r.manaFromSpirit)
+  v[#v + 1] = num(cc.dazes); v[#v + 1] = num(cc.stuns); v[#v + 1] = num(cc.stunImmune); v[#v + 1] = num(r.fireShieldCasts); v[#v + 1] = num(r.petOomTime)
+  return '[' .. table.concat(v, ',') .. ']'
 end
 -- WL.validateBuild: how many problems the addon sees in this build; how many pre-pull buffs of worn items there are
 function CHK.problems() return #WL.validateBuild(build) end

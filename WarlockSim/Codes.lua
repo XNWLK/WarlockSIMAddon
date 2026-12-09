@@ -273,6 +273,18 @@ function WL.applySettings(c, o)
     if o.fight.durationVarMode == nil then c.fight.durationVarMode = 'pct' end
     -- sim v238: a code from before the leech setting gets its default (1: the full heal, as before), not whatever was set.
     if o.fight.leechFactor == nil and c.fight.leechFactor ~= nil then c.fight.leechFactor = WL.DEFAULT_CONFIG.fight.leechFactor end
+    -- sim v248: a code from before Demon Armor gets its default (on), one from before the Imp's Fire Shield its defaults (off,
+    -- a hit every 3 s), one from before Soul Harvesting's adds none, one from before the demon's health the demon settings'
+    -- defaults (no damage to it, no autocasts) - not whatever was set.
+    local DF = WL.DEFAULT_CONFIG.fight
+    if o.fight.demonArmor == nil then c.fight.demonArmor = DF.demonArmor end
+    if o.fight.fireShield == nil then c.fight.fireShield = DF.fireShield end
+    if o.fight.tankHitEvery == nil then c.fight.tankHitEvery = DF.tankHitEvery end
+    if o.fight.soulHarvestEvery == nil then c.fight.soulHarvestEvery = DF.soulHarvestEvery end
+    if o.fight.petDmgTaken == nil then
+      local ks = { 'petDmgTaken', 'petResummon', 'petTaunt', 'petSacrificeBelow', 'petTaintedBlood', 'petSpellLock', 'petDevourPerMin', 'petSoothingKiss' }
+      for j = 1, #ks do c.fight[ks[j]] = DF[ks[j]] end
+    end
   end
   local pairsOf = { { 'buffs', 'buffs' }, { 'debuffs', 'debuffs' }, { 'cons', 'consumables' } }
   for i = 1, 3 do

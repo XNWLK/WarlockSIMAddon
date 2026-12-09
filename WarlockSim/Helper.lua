@@ -28,7 +28,7 @@ local SHADOW_TRANCE = 17941        -- the buff Nightfall gives
 local SOUL_SHARD = 6265
 local DECIMATION_S, ISB_S, SNF_S = 10, 12, 20   -- the sim's durations (Sim.lua, land)
 -- Actions that are never "the filler instead" (Sim.lua NOT_ALT)
-local NOT_ALT = { bane = 1, baneOfAgony = 1, corruption = 1, siphonLife = 1, immolate = 1, multiDot = 1, curseOfElements = 1, lifeTapPet = 1, lifeTapBelow = 1, lifeTapNeed = 1,
+local NOT_ALT = { bane = 1, baneOfAgony = 1, corruption = 1, siphonLife = 1, immolate = 1, multiDot = 1, curseOfElements = 1, curseOfExhaustion = 1, healthFunnel = 1, lifeTapPet = 1, lifeTapBelow = 1, lifeTapNeed = 1,
                   swapToImp = 1, swapToSuccubus = 1, shadowBoltSpread = 1, isbUpkeep = 1, deathCoilFinisher = 1 }
 
 local function isSecret(v) return issecretvalue ~= nil and issecretvalue(v) == true end

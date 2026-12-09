@@ -28,7 +28,7 @@ local function xkey(ti, key)
   return v
 end
 
-local NOT_ALT = { bane = 1, baneOfAgony = 1, corruption = 1, siphonLife = 1, immolate = 1, multiDot = 1, curseOfElements = 1, lifeTapPet = 1, lifeTapBelow = 1, lifeTapNeed = 1,
+local NOT_ALT = { bane = 1, baneOfAgony = 1, corruption = 1, siphonLife = 1, immolate = 1, multiDot = 1, curseOfElements = 1, curseOfExhaustion = 1, lifeTapPet = 1, lifeTapBelow = 1, lifeTapNeed = 1, healthFunnel = 1,
                   swapToImp = 1, swapToSuccubus = 1, shadowBoltSpread = 1, isbUpkeep = 1, deathCoilFinisher = 1 }
 local FEL_CONC = { drainLife = 1, drainSoul = 1, wrack = 1 }
 
@@ -76,14 +76,24 @@ end
 -- Sim v238 [A83]: health regeneration in combat - { tick = s, amt = health a tick, hp5, troll } or nil when nothing
 -- regenerates. A tick every combat.healthRegen.tickS (2.02 s) from the pull credits HP5 x tickS / 5 (0.404 x HP5; HP5 =
 -- the worn items', WL.gearHp5); no Spirit health regeneration in combat, except a Troll's share of its own out-of-combat
--- tick (Regeneration).
-function WL.healthRegenTick(cfg, raceKey, stats)
+-- tick (Regeneration). Sim v248: + your Demon Armor's HP5 (WL.demonArmorOf: 15, x 1.15 / 1.30 with the build's Demonic
+-- Aegis) when fight.demonArmor is on - da = that HP5 (0 when off); hp5 stays the items'.
+function WL.healthRegenTick(cfg, raceKey, stats, build)
   local hr = cfg and cfg.combat and cfg.combat.healthRegen
   if not hr or not (type(hr.tickS) == 'number' and hr.tickS > 0) then return nil end
   local hp5, spi, troll = WL.gearHp5 and WL.gearHp5(cfg) or 0, (stats and stats.spi) or 0, 0
+  local dArm = WL.demonArmorOf and WL.demonArmorOf(cfg, build) or nil
+  local da = dArm and dArm.hp5 or 0
   if raceKey == 'troll' then troll = hr.trollInCombat * hr.trollRegen * hr.spiritK * (hr.perSpi50 * min(spi, 50) + hr.perSpiAbove * max(spi - 50, 0)) end
-  local amt = hp5 * hr.tickS / 5 + troll
-  return amt > 0 and { tick = hr.tickS, amt = amt, hp5 = hp5, troll = troll } or nil
+  local amt = (hp5 + da) * hr.tickS / 5 + troll
+  return amt > 0 and { tick = hr.tickS, amt = amt, hp5 = hp5, da = da, troll = troll } or nil
+end
+-- Sim v248: a demon's maximum health at level 60: (base + perOwnerSta x your Stamina) x (1 + Fel Vitality's health %). 0 = not known.
+function WL.petMaxHealth(cfg, pet, stats, build)
+  local h = cfg and cfg.petHealth
+  local b = h and h.base and h.base[pet]
+  if not b then return 0 end
+  return (b + (h.perOwnerSta or 0) * ((stats and stats.sta) or 0)) * (1 + WL.talentValue(build, 'felVitality', 'healthPct') / 100)
 end
 
 function WL.simulateOnce(build, raceKey, cfg, opt)
@@ -174,7 +184,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local inst, decideToken = 0, 0
   local bySpell = {}
   local res = { bySpell = bySpell, lifeTaps = 0, manaFromTaps = 0, manaFromSpirit = 0, fsrOutTime = 0, manaFromSac = 0, threat = 0,
-    health = { min = stats.maxHealth, tap = 0, self = 0, healed = 0, leech = 0, sac = 0, blocked = 0, regen = 0 }, minMana = stats.maxMana,
+    health = { min = stats.maxHealth, tap = 0, self = 0, healed = 0, leech = 0, sac = 0, blocked = 0, regen = 0, funnel = 0 }, minMana = stats.maxMana,
     total = 0, oom = 0, clipped = 0, idle = 0, pushbacks = 0, pushbackTime = 0, pushResisted = 0, petOomTime = 0, exDmg = 0 }
   local resHealth = res.health
 
@@ -227,10 +237,40 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Spirit regeneration per second outside the 5-second rule: (base + per Spirit x Spirit) per 2 s, accrued continuously.
   local FSR = (cb.fsrSeconds or 0) > 0 and cb.fsrSeconds or 0
   local SPI_REGEN = FSR ~= 0 and (cb.spiritRegenBase + cb.spiritRegenPerSpi * stats.spi) / 2 or 0
+  -- Sim v248: what came with "every talent simulated" in one table (the fight function's local limit): Soul Harvesting
+  -- (DM.SH), the Imp's Fire Shield (DM.FS), curses / stuns / dazes (DM.CC_*), demon health and abilities (DM.ph, DM.P*).
+  local DM = {}
+  -- ---------- Soul Harvesting (sim v248) ----------
+  -- With the talent and fight.soulHarvestEvery = N s (0 = off), an add dies under your Drain Soul every N s (N, 2N, ...; no
+  -- dice). When one is due you put Drain Soul on it at your next decision (decide -> DM.harvestCast): one global cooldown and
+  -- Drain Soul's mana (a channel: it spends when it starts), no damage, no hit roll, no procs; not while moving. The add dies
+  -- as that global cooldown ends (event 'soulHarvest') -> Soul Harvest for durSec (10 s; a new kill restarts the 10 s).
+  -- While it is up: castRegenPct (50 / 100%) of your Spirit regeneration also runs inside the 5-second rule (adds to Violet
+  -- Meditation, at most 100%), and all of your Spirit regeneration is raised by regenPct (50 / 100%). Only Spirit regeneration.
+  -- No Spirit regeneration while you channel, so none then either.
+  DM.SH = (tv('soulHarvesting') > 0 and (fight.soulHarvestEvery or 0) > 0 and tbl.drainSoul and SPI_REGEN > 0)
+    and { every = tonumber(fight.soulHarvestEvery), cast = tv('soulHarvesting', 'castRegenPct'), mult = 1 + tv('soulHarvesting', 'regenPct') / 100,
+          dur = tv('soulHarvesting', 'durSec'), next = tonumber(fight.soulHarvestEvery) } or nil
+  if DM.SH then res.harvestCasts = 0; res.harvests = 0; res.manaFromHarvest = 0 end   -- Drain Soul casts on adds, kills, mana of the Soul Harvest part
+  -- Spirit regeneration over [a, b] (all of it inside Soul Harvest), from = when the 5-second rule ends (or Innervate).
+  DM.shRegen = function(a, b, from)
+    local lo, to, bc, base, full = max(a, S.innervateUntil), min(b, from), S.mana, 0, 0
+    if to > lo then                                        -- inside the rule: Violet Meditation + Soul Harvest
+      local vm = S.castRegen and S.castRegen() or 0
+      local cr = min(100, vm + DM.SH.cast)
+      base = base + SPI_REGEN * vm / 100 * (to - lo); full = full + SPI_REGEN * DM.SH.mult * cr / 100 * (to - lo)
+    end
+    if b > from then base = base + SPI_REGEN * (b - from); full = full + SPI_REGEN * DM.SH.mult * (b - from); res.fsrOutTime = res.fsrOutTime + (b - from) end
+    if not (full > 0) then return end
+    S.mana = min(stats.maxMana, S.mana + full)
+    local got = S.mana - bc
+    res.manaFromSpirit = res.manaFromSpirit + got; res.manaFromHarvest = res.manaFromHarvest + got * (1 - base / full)   -- the Soul Harvest part
+  end
   local function spiritRegen(a, b)
     if S.lastSpend == -huge then return end
     if S.channel then return end
     local from = max(a, S.lastSpend + FSR, S.innervateUntil)
+    if DM.SH then local u = buffs.soulHarvest; if u ~= nil and u > a + EPS then DM.shRegen(a, b, from); return end end   -- sim v248: under Soul Harvest
     if S.castRegen and from > a then                     -- Violet Sorcerer's Vestments: a part of it also while casting
       local cr, to, lo = S.castRegen(), min(b, from), max(a, S.innervateUntil)
       if cr > 0 and to > lo then local bc = S.mana; S.mana = min(stats.maxMana, S.mana + SPI_REGEN * cr / 100 * (to - lo)); res.manaFromSpirit = res.manaFromSpirit + (S.mana - bc) end
@@ -239,6 +279,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local before = S.mana
     S.mana = min(stats.maxMana, S.mana + SPI_REGEN * (b - from))
     res.manaFromSpirit = res.manaFromSpirit + (S.mana - before); res.fsrOutTime = res.fsrOutTime + (b - from)
+  end
+  -- spiritRegen over [a, b], split where Soul Harvest ends (it only starts at an event, so never inside [a, b]) (sim v248).
+  DM.spiritRegenS = function(a, b)
+    local u = DM.SH and buffs.soulHarvest or nil
+    if u ~= nil and u > a + EPS and u < b - EPS then spiritRegen(a, u); spiritRegen(u, b) else spiritRegen(a, b) end
   end
   -- Health settings and state in one table (the fight function's local limit; filled in under "health" below): HL.heal =
   -- the healing setting { amt, every } or nil, HL.tapHp = Life Tap's health cost, HL.leechF = the leech factor, HL.rgn =
@@ -252,8 +297,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if SPI_REGEN > 0 then
       if S.spendAt ~= nil and S.spendAt <= t + EPS then
         local mid = min(t, max(S.lastRegen, S.spendAt))
-        spiritRegen(S.lastRegen, mid); S.lastSpend = S.spendAt; S.spendAt = nil; spiritRegen(mid, t)
-      elseif S.lastSpend ~= -huge and not S.channel and (S.castRegen or t > S.lastSpend + FSR) then spiritRegen(S.lastRegen, t) end
+        DM.spiritRegenS(S.lastRegen, mid); S.lastSpend = S.spendAt; S.spendAt = nil; DM.spiritRegenS(mid, t)   -- spiritRegenS: sim v248
+      elseif S.lastSpend ~= -huge and not S.channel and (S.castRegen or t > S.lastSpend + FSR or (DM.SH and buffs.soulHarvest ~= nil and buffs.soulHarvest > S.lastRegen + EPS)) then
+        DM.spiritRegenS(S.lastRegen, t)
+      end
     end
     S.lastRegen = t
   end
@@ -332,7 +379,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   -- Sim v238 [A83]: health regeneration ticks - a tick at every multiple of HL.rgn.tick from the pull, credited when time
   -- reaches it (updateTime); health only changes at events, so ticks between two events add up (capped at the maximum).
-  HL.rgn = WL.healthRegenTick(cfg, raceKey, stats)
+  HL.rgn = WL.healthRegenTick(cfg, raceKey, stats, build)   -- sim v248: + Demon Armor
   local function gainHealth(amt, src)
     local before = S.health
     S.health = min(stats.maxHealth, S.health + amt)
@@ -343,6 +390,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if n > 0 then HL.n = HL.n + n; gainHealth(n * HL.rgn.amt, 'regen') end
   end
   local function loseHealth(amt, src)
+    if DM.SHIELD and src == 'self' then amt = DM.shieldAbsorb(amt) end   -- sim v248: the Voidwalker's Sacrifice shield
     S.health = S.health - amt
     resHealth[src] = resHealth[src] + amt
     if S.health < resHealth.min then resHealth.min = S.health end
@@ -629,7 +677,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if not skip then if g == 1 then skip = miss <= EPS else skip = miss < amt end end
       if not skip and c.healthCost then
         local hc = round(c.healthCost * selfTakenMult())
-        if S.health <= hc then skip = true else loseHealth(hc, 'self') end
+        if S.health <= hc then skip = true else loseHealth(hc, 'self'); DM.petLink(hc) end   -- sim v248: Soul Link's share to the demon
       end
       if not skip then
         if amt > miss then amt = miss end
@@ -736,6 +784,50 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   S.xDotLeft, S.xDebLeft = xDotLeft, xDebLeft
 
+  -- ---------- curses, stuns and dazes (sim v248) ----------
+  -- Curses: one curse of yours per target. Curse of the Elements and Curse of Exhaustion replace each other where they land
+  -- (a missed curse leaves the old one); Banes are not curses. Another Warlock's Curse of the Elements (debuffs.coeOther)
+  -- is not yours: your Curse of Exhaustion leaves it, and your own Curse of the Elements is never cast over it.
+  do
+  local COE_OTHER = (cfg.debuffs and cfg.debuffs.coeOther and cfg.debuffs.coeOther.on) and true or false
+  S.ownCoe = function() return not COE_OTHER and buff('coe') end   -- your own Curse of the Elements on the boss (rotation)
+  DM.curseOn = function(ti, key)                         -- a curse of yours landed on target ti (0 / 1 = the boss): take your other curse off
+    local other = key == 'curseOfElements' and 'curseOfExhaustion' or 'curseOfElements'
+    local ob = other == 'curseOfElements' and 'coe' or 'coex'
+    if ti > 1 then if xDebLeft(ti, ob) > 0 then xdeb[ti][ob] = S.t end; return end
+    if (ob == 'coe' and S.ownCoe()) or (ob == 'coex' and buff('coex')) then buffs[ob] = S.t end
+  end
+  DM.coexLand = function(ti, key)                        -- Curse of Exhaustion landed: the 12 s slow (nothing in the sim depends on it)
+    local s = SPELLS.curseOfExhaustion
+    if S.ampUp then S.ampUp = false end                  -- an Amplify Curse a missed Bane of Agony left up goes to this curse
+    DM.curseOn(ti, key)
+    if ti > 1 then xdeb[ti].coex = S.t + s.duration else buffs.coex = S.t + s.duration end
+  end
+  -- Aftermath's daze (a landed Conflagrate: dazePct %, for dazeS s) and Pyroclasm's stun (a landed Soul Fire: stunPct %; each
+  -- Rain of Fire / Hellfire tick that damages a target: the share of stunPct that makes stunPct over the spell's full duration,
+  -- 1 - (1 - stunPct)^(1 / ticks)). Rolled on a dice stream of their own (Rcc), so no other roll moves. The boss is immune to
+  -- stuns (counted); extra targets are stunned for 3 s. Nothing in the sim depends on a dazed or stunned target. res.cc counts them.
+  DM.CC_DAZE, DM.CC_STUN = tv('aftermath', 'dazePct') or 0, tv('pyroclasm', 'stunPct') or 0
+  if DM.CC_DAZE ~= 0 or DM.CC_STUN ~= 0 then DM.Rcc = makeRng(xorSeed(seed0, 0x2545F491)); res.cc = { dazes = 0, stuns = 0, stunImmune = 0 } end
+  local CC_TICK = {}                                     -- per-tick stun chance of an area channel, by spell
+  DM.ccStunTick = function(key)
+    local c = CC_TICK[key]
+    if c == nil then c = 100 * (1 - math.pow(1 - DM.CC_STUN / 100, 1 / tbl[key].ticks)); CC_TICK[key] = c end
+    return c
+  end
+  DM.ccDaze = function(ti)
+    if DM.Rcc() * 100 >= DM.CC_DAZE then return end
+    local untilT = S.t + tv('aftermath', 'dazeS')
+    res.cc.dazes = res.cc.dazes + 1
+    if ti > 1 then xdeb[ti].daze = untilT else buffs.daze = untilT end
+  end
+  DM.ccStun = function(ti, pct)
+    if DM.Rcc() * 100 >= pct then return end
+    if not (ti > 1) then res.cc.stunImmune = res.cc.stunImmune + 1; return end   -- the boss: immune to stuns
+    res.cc.stuns = res.cc.stuns + 1; xdeb[ti].stun = S.t + tv('pyroclasm', 'stunS')
+  end
+  end
+
   local function deal(key, amount, crit, isTick, target)
     local r = bySpell[key] or row(key)
     r.dmg = r.dmg + amount; res.total = res.total + amount
@@ -766,7 +858,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       -- sim v247 (patch 2026-12-08): Touch of the Grave heals its hit x healMult (1.25) x the leech factor
       local lz = bk == 'touchOfTheGrave' and ((racialProc and racialProc.healMult) or 1) or ((SPELLS[bk] and SPELLS[bk].leech) or 0)
       if lz ~= 0 then gainHealth(amount * lz * HL.leechF, 'leech') end   -- sim v238: x the target's leech factor (Touch of the Grave too)
-    end
+      if DM.PEN > 0 then DM.energies(amount) end                      -- sim v248: Demonic Energies heals the demon
+    else DM.ph.threat = DM.ph.threat + amount end                   -- sim v248: the demon's own threat
   end
 
   -- ---------- trinkets and weapon enchants ----------
@@ -1258,6 +1351,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local k
     if c then k = c.key elseif S.cast and S.t < S.cast.finish - EPS then k = S.cast.key end
     if not k then return end
+    if DM.SHIELD and DM.shieldUp() then DM.ph.pushShielded = DM.ph.pushShielded + 1; return end   -- sim v248: Sacrifice's shield holds
     local pr = pushResistPct(k)
     if pr > 0 and Rpush() * 100 < pr then res.pushResisted = res.pushResisted + 1; return end
     local lost
@@ -1358,7 +1452,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if #IFX > 0 then TR.itemOnLand(ti, TR.landCT) end    -- Blade of Eternal Darkness (sim v202)
     if key == 'baneOfAgony' then S.ampUp = false end    -- Amplify Curse spent on a landed Bane
     if s.kind == 'utility' then
-      if key == 'curseOfElements' then xdeb[ti].coe = S.t + s.duration; if TR.C then TR.onCurse(key, ti) end end   -- sim v229; sim v238: on that target
+      if key == 'curseOfElements' then
+        if xDebLeft(ti, 'coex') > 0 then DM.curseOn(ti, key) end      -- sim v248: one curse of yours per target
+        xdeb[ti].coe = S.t + s.duration; if TR.C then TR.onCurse(key, ti) end   -- sim v229; sim v238: on that target
+      elseif key == 'curseOfExhaustion' then DM.coexLand(ti, key); if TR.C then TR.onCurse(key, ti) end end   -- sim v248
       return true
     end
     if s.kind == 'hybrid' or s.kind == 'direct' then
@@ -1375,6 +1472,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if crit then amt = amt * e.critMult end
       deal(rk, amt, crit, false, ti)
       if key == 'shadowBolt' and crit and tv('improvedShadowBolt') ~= 0 then xdeb[ti].isb = S.t + 12 end
+      if DM.CC_STUN ~= 0 and key == 'soulFire' then DM.ccStun(ti, DM.CC_STUN) end   -- sim v248: Pyroclasm
+      if DM.CC_DAZE ~= 0 and key == 'conflagrate' then DM.ccDaze(ti) end           -- sim v248: Aftermath's daze
     end
     if s.kind ~= 'direct' then applyDotX(ti, key, makeSnap(castMult)) end
     touchOfTheGrave(ti, key)
@@ -1430,10 +1529,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         if first == nil then first = crit and true or false end
         if crit then amt = amt * e.critMult end
         deal(rk, amt, crit, true, ti)
+        if DM.CC_STUN ~= 0 then DM.ccStun(ti, DM.ccStunTick(key)) end   -- sim v248: Pyroclasm, on each target the tick damages
       end
     end
     if TR.revRoll and rvc == 0 and first == false then TR.revRoll(false) end   -- one roll per tick, only if its first landing did not crit (sim v217)
-    if s.selfDamage then loseHealth(selfTick(key), 'self') end
+    if s.selfDamage then loseHealth(selfTick(key), 'self'); DM.petLink(selfTick(key)) end   -- sim v248: Soul Link's share to the demon
   end
 
   -- Direct-damage landing (cast finished or instant). Returns true if it hit.
@@ -1449,7 +1549,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if #IFX > 0 then TR.itemOnLand(0, TR.landCT) end     -- Blade of Eternal Darkness (sim v202)
     if key == 'baneOfAgony' then S.ampUp = false end    -- Amplify Curse spent on a landed Bane
     if s.kind == 'utility' then
-      if key == 'curseOfElements' then buffs.coe = S.t + s.duration; if TR.C then TR.onCurse(key) end end   -- sim v229
+      if key == 'curseOfElements' then
+        if buff('coex') then DM.curseOn(0, key) end                     -- sim v248: one curse of yours per target
+        buffs.coe = S.t + s.duration; if TR.C then TR.onCurse(key) end   -- sim v229
+      elseif key == 'curseOfExhaustion' then DM.coexLand(0, key); if TR.C then TR.onCurse(key) end end   -- sim v248
       jowProc(false)
       return true
     end
@@ -1482,6 +1585,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       buffs.snfFire = S.t + 20
       if Rproc() * 100 < tv('shadowAndFlame', 'procPct') then S.shards = S.shards + 1 end
     end
+    if DM.CC_STUN ~= 0 and key == 'soulFire' then DM.ccStun(0, DM.CC_STUN) end   -- sim v248: Pyroclasm - the boss is immune
+    if DM.CC_DAZE ~= 0 and key == 'conflagrate' then DM.ccDaze(0) end           -- sim v248: Aftermath's daze
     if s.kind == 'hybrid' then applyDot(key, makeSnap(castMult)) end
     touchOfTheGrave(0, key)
     jowProc(false)
@@ -1522,7 +1627,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
   end
 
-  -- Engineering explosives: thrown on cooldown; instant, 1 s item GCD; fixed damage, spell hit roll, crit at the sheet crit.
+  -- Engineering explosives: thrown on cooldown; instant, 1 s item GCD (the Goblin Sapper Charge: none, sim v248 - the decision
+  -- goes on at the same moment); fixed damage, spell hit roll, crit at the sheet crit.
   local function useExplosive()
     if S.t >= dur - EPS then return false end
     for i = 1, #explosives do
@@ -1533,12 +1639,13 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if ok and x.selfMax then
         local sm = selfTakenMult()
         if S.health <= x.selfMax * sm then ok = false
-        else loseHealth(round((x.selfMin + x.selfMax) / 2 * sm), 'self') end
+        else loseHealth(round((x.selfMin + x.selfMax) / 2 * sm), 'self'); DM.petLink(round((x.selfMin + x.selfMax) / 2 * sm)) end   -- sim v248: Soul Link's share
       end
       if ok then
         cds['cd:' .. x.cdGroup] = S.t + x.cd; slotUsed(c.key)
-        r.casts = r.casts + 1; r.castTime = r.castTime + cb.minGcd
-        S.busyUntil = S.t; S.gcdReady = S.t + cb.minGcd
+        local xg = x.noGcd and 0 or cb.minGcd                       -- sim v248: the Sapper is off the GCD
+        r.casts = r.casts + 1; r.castTime = r.castTime + xg
+        if xg ~= 0 then S.busyUntil = S.t; S.gcdReady = S.t + xg end
         if Rhit() * 100 >= stats.hitPct then r.misses = r.misses + 1
         else
           r.landed = r.landed + 1
@@ -1548,8 +1655,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
           if crit then amt = amt * cb.critMultiplier end
           deal(key, amt, crit, false)
         end
-        scheduleDecide(S.gcdReady)
-        return true
+        if xg ~= 0 then                                             -- no GCD: the decision goes on at the same moment
+          scheduleDecide(S.gcdReady)
+          return true
+        end
       end
     end
     return false
@@ -1678,6 +1787,27 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
     scheduleDecide(S.gcdReady)
   end
+  -- Sim v248 (Soul Harvesting): Drain Soul on the dying add - true = the decision is taken.
+  if DM.SH then
+    DM.harvestCast = function()
+      local cost = effectiveCost('drainSoul')
+      if S.mana < cost then
+        if stats.maxMana < cost then DM.SH.next = huge; return false end
+        lifeTap(); return true                           -- Life Tap first, the add waits
+      end
+      repeat DM.SH.next = DM.SH.next + DM.SH.every until not (DM.SH.next <= S.t + EPS)   -- adds that died while you were busy are not caught up
+      local g = gcd()
+      S.mana = S.mana - cost
+      if TR.MCL and tbl.drainSoul.cost > 0 then TR.onManaCast() end   -- a cast that costs mana
+      if cost > 0 then S.lastSpend = S.t end             -- 5-second rule: a channel spends when it starts
+      local r = row('drainSoul'); r.casts = r.casts + 1; r.castTime = r.castTime + g; res.harvestCasts = res.harvestCasts + 1
+      minManaCheck()
+      S.busyUntil = S.t + g; S.gcdReady = S.t + g
+      push({ t = S.t + g, o = 0, type = 'soulHarvest' })  -- the add dies (before the next decision)
+      scheduleDecide(S.gcdReady)
+      return true
+    end
+  end
 
   -- ---------- pet actor ----------
   local petGen = 0
@@ -1693,6 +1823,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     p.regen = (pc.mp5PerOwnerInt ~= nil and pc.mp5PerOwnerInt * stats.int / 5 or (pc.manaRegen or 0)) + p.regenAdd
     res.petRegen = p.regen                                      -- of the last demon summoned (checks)
     p.mana = p.maxMana
+    p.fsUntil = 0                                               -- sim v248: Fire Shield on the tank until (DM.FS)
     return p
   end
   P = makePet(build.pet)
@@ -1802,6 +1933,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   petAct = function()
     if not P or not P.c.spell or S.t >= dur - EPS then return end
     petRegen()
+    if DM.FS and P.key == 'imp' and P.fsUntil <= S.t + EPS and DM.fireShieldCast() then return end   -- sim v248
     local sp = P.c.spell
     local hasCd = sp.cd and sp.cd ~= 0
     if hasCd and P.lashReady > S.t + EPS then push({ t = P.lashReady, o = 2, type = 'petAct', gen = P.gen }); return end
@@ -1849,6 +1981,47 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     petMeleeAttack('pet:melee', Rpet() * 100)
     push({ t = S.t + P.c.melee.swing, o = 0, type = 'petSwing', gen = P.gen })
   end
+  -- ---------- the Imp's Fire Shield on the tank (sim v248) ----------
+  -- With fight.fireShield on, the tank (in your group) wears your Imp's Fire Shield while the Imp is out. The boss lands a
+  -- melee hit on the tank every fight.tankHitEvery s (the first at a random moment of the first interval; own random stream
+  -- DM.Rtank), and each hit while the shield is up deals its Fire damage to the boss: cfg.pets.imp.fireShield.dmg x (1 +
+  -- Improved Imp) x the demon's multipliers (petMult), partially resisted like Demonic Brand. No spell power, no hit roll, no
+  -- crit; not copied by Bane of Havoc, spends no Demonic Brand charge. Up from the pull (cast before it) for its duration;
+  -- then the Imp casts it again before its next Firebolt (its mana, one GCD). An Imp summoned mid-fight casts it first.
+  local FS = (fight.fireShield and (fight.tankHitEvery or 0) > 0 and cfg.pets.imp and cfg.pets.imp.fireShield) and cfg.pets.imp.fireShield or nil
+  DM.FS = FS
+  if FS then
+    DM.FS_EVERY = tonumber(fight.tankHitEvery); DM.Rtank = makeRng(xorSeed(seed0, 0x5BD1E995))
+    local FS_K = 1 + tv('improvedImp', 'fireShield') / 100
+    if P and P.key == 'imp' then P.fsUntil = FS.duration end    -- cast before the pull
+    DM.fireShieldCast = function()                               -- true if the Imp's next action is taken care of
+      petRegen()
+      if P.mana < FS.cost then                                    -- waits for the mana, as for a Firebolt
+        local w = P.regen > 0 and max(0.1, (FS.cost - P.mana) / P.regen) or dur
+        res.petOomTime = res.petOomTime + min(w, dur - S.t)
+        push({ t = S.t + w, o = 2, type = 'petAct', gen = P.gen }); return true
+      end
+      P.mana = P.mana - FS.cost; P.fsUntil = S.t + FS.duration
+      res.fireShieldCasts = (res.fireShieldCasts or 0) + 1        -- casts in the fight (the one before the pull not counted)
+      push({ t = S.t + FS.gcd, o = 2, type = 'petAct', gen = P.gen })
+      return true
+    end
+    local function fsResRoll(pr)                                  -- petResRoll on the shield's own stream
+      local d = pr.dist
+      local n = #d
+      if n < 2 and d[1].pct == 0 then return 1 end
+      local x, acc = DM.Rtank(), 0
+      for i = 1, n do acc = acc + d[i].p; if x < acc or i == n then return 1 + d[i].pct / 100 end end
+      return 1
+    end
+    DM.tankHit = function()
+      if not P or P.key ~= 'imp' or not (P.fsUntil > S.t + EPS) then return end
+      local amt = FS.dmg * FS_K * petMult(FS.school)
+      local fm = fsResRoll(petRes(FS.school, 'fireShield')); amt = amt * fm
+      local r = row('pet:fireShield'); r.casts = r.casts + 1; r.landed = r.landed + 1
+      deal('pet:fireShield', amt, false, false)
+    end
+  end
   end
 
   -- ---------- mid-fight pet swap ----------
@@ -1882,7 +2055,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     P = makePet(to)
     if P and P.c.spell then push({ t = S.t, o = 2, type = 'petAct', gen = P.gen }) end
     if P and P.c.melee then push({ t = S.t, o = 0, type = 'petSwing', gen = P.gen }) end
+    DM.petBack()                                         -- sim v248: full health, its utility spells
   end
+  DM.rebuild = rebuild
   doSwap = function(to)
     local cost = summonCost(to)
     if S.mana < cost then lifeTap(); return end
@@ -1900,6 +2075,215 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     scheduleDecide(max(S.busyUntil, S.gcdReady))
   end
   end
+
+  -- ---------- demon health and demon abilities (sim v248) ----------
+  -- Health: a demon starts with WL.petMaxHealth ((base + perOwnerSta x your Stamina) x (1 + Fel Vitality)). It loses health
+  -- to fight.petDmgTaken a second (one hit a second from 1 s; Master Demonologist's Voidwalker part lowers it) and to Soul
+  -- Link's share of the damage you take (your Hellfire, Demonic Rune and Goblin Sapper, before Molten Skin; the Felhunter's
+  -- Master Demonologist part lowers it). Demonic Energies heals it for 8 / 15% of all damage you deal (not the demon's own,
+  -- not Bane of Havoc's copy), Health Funnel and Devour Magic heal it too. At 0 health it dies: its attacks end and the build
+  -- is rebuilt without a demon (as at a pet swap's sacrifice). fight.petResummon: it is summoned again at your next decision -
+  -- the summon of the mid-fight pet swap (10 s cast, - 6 s and half the mana with Fel Domination when it is ready, - Master
+  -- Summoner), only if that cast ends at least 1 s before the boss dies. A summoned demon comes with full health and mana.
+  -- Utility spells on autocast (each off unless its setting is on): Voidwalker Torment / Suffering (threat for the demon),
+  -- Sacrifice below fight.petSacrificeBelow % health (a shield on you; the Voidwalker dies), Felhunter Tainted Blood / Spell
+  -- Lock (counted) and Devour Magic (fight.petDevourPerMin effects to devour), Succubus Soothing Kiss (lowers her threat).
+  -- Each costs the demon's mana; none changes the demon's damage. Cast as soon as ready and affordable, besides its attacks.
+  -- (A function of its own, called once: its names do not count against the fight function's 200 locals.)
+  DM.initDemon = function()
+  local PH, PA, FT = cfg.petHealth, cfg.petAbilities or {}, fight
+  local PDT = (PH and (FT.petDmgTaken or 0) > 0) and tonumber(FT.petDmgTaken) or 0
+  DM.PDT = PDT
+  local RESUMMON = FT.petResummon ~= false and PS ~= nil and WL.WARLOCK_BASE_60 ~= nil
+  local PEN = tv('demonicEnergies', 'healPct') / 100                -- Demonic Energies' heal share
+  DM.PEN = PEN
+  local SAC_BELOW = (FT.petSacrificeBelow or 0) > 0 and min(100, tonumber(FT.petSacrificeBelow)) or 0
+  local DEVOUR = (FT.petDevourPerMin or 0) > 0 and 60 / FT.petDevourPerMin or 0   -- seconds between two effects to devour
+  DM.DEVOUR = DEVOUR
+  local IVW, IFH, IKISS = 1 + tv('improvedVoidwalker', 'effectPct') / 100, 1 + tv('improvedFelhunter', 'effectPct') / 100, 1 + tv('improvedSayaad', 'kissPct') / 100
+  local HFN = SPELLS.healthFunnel
+  local IHF = { heal = 1 + tv('improvedHealthFunnel', 'healPct') / 100, cost = 1 - tv('improvedHealthFunnel', 'costRedPct') / 100,
+    threat = 1 - tv('improvedHealthFunnel', 'threatRedPct') / 100, any = tv('improvedHealthFunnel') > 0 }
+  local PDEAD_AT = nil
+  DM.PDOWN = nil; DM.SHIELD = nil; DM.devourDue = 0
+  local ph = { max = 0, min = huge, finish = 0, taken = 0, link = 0, energies = 0, funnel = 0, devour = 0, deaths = 0, sacrifices = 0, firstDeath = nil,
+    resummons = 0, deadTime = 0, absorbed = 0, pushShielded = 0, threat = 0 }
+  res.petHealth = ph; DM.ph = ph
+  local UT = { imp = {}, succubus = {}, felhunter = {}, voidwalker = {} }
+  if FT.petTaunt and PA.torment then UT.voidwalker[#UT.voidwalker + 1] = { k = 'torment', a = PA.torment } end
+  if FT.petTaunt and PA.suffering then UT.voidwalker[#UT.voidwalker + 1] = { k = 'suffering', a = PA.suffering } end
+  if FT.petTaintedBlood and PA.taintedBlood then UT.felhunter[#UT.felhunter + 1] = { k = 'taintedBlood', a = PA.taintedBlood, cd = PA.taintedBlood.duration } end   -- kept up
+  if DEVOUR ~= 0 and PA.devourMagic then UT.felhunter[#UT.felhunter + 1] = { k = 'devourMagic', a = PA.devourMagic, need = function() return DM.devourDue > 0 end } end
+  if FT.petSpellLock and PA.spellLock then UT.felhunter[#UT.felhunter + 1] = { k = 'spellLock', a = PA.spellLock, cd = max(0, PA.spellLock.cd - tv('improvedFelhunter', 'spellLockCdRed')) } end
+  if FT.petSoothingKiss and PA.soothingKiss then UT.succubus[#UT.succubus + 1] = { k = 'soothingKiss', a = PA.soothingKiss } end
+  -- Exposed to rotation conditions: the demon's health in % of its maximum (0 without a demon).
+  S.petHpPct = function() return (P and P.maxHp > 0) and 100 * P.hp / P.maxHp or 0 end
+  local function petHpInit(p) p.maxHp = WL.petMaxHealth(cfg, p.key, stats, build); p.hp = p.maxHp; p.hurt = false; p.ucd = {}; p.utok = 0; if ph.max == 0 then ph.max = p.maxHp end end
+  local function petUtilAt(t)
+    if not P or not UT[P.key] or #UT[P.key] == 0 or t >= dur - EPS then return end
+    P.utok = P.utok + 1
+    push({ t = t, o = 2, type = 'petUtil', inst = P.utok, gen = P.gen })
+  end
+  DM.petUtilAt = petUtilAt
+  DM.petStart = function()                               -- before the first event
+    if P then petHpInit(P) end
+    if PDT ~= 0 then push({ t = 1, o = 0, type = 'petHurt' }) end
+    if DEVOUR ~= 0 then push({ t = DEVOUR, o = 0, type = 'petMagic' }) end
+    petUtilAt(0)
+  end
+  DM.petBack = function()                                -- a demon was summoned (pet swap or resummon)
+    if PDEAD_AT ~= nil then ph.deadTime = ph.deadTime + (S.t - PDEAD_AT); PDEAD_AT = nil end
+    if P then petHpInit(P); petUtilAt(S.t) end
+  end
+  local function petHeal(amt, src)
+    if not P or not (P.hp < P.maxHp) or not (amt > 0) then return 0 end
+    local b = P.hp
+    P.hp = min(P.maxHp, P.hp + amt); ph[src] = ph[src] + (P.hp - b)
+    return P.hp - b
+  end
+  DM.energies = function(amount) if P ~= nil and P.hp < P.maxHp then petHeal(amount * PEN, 'energies') end end
+  local funnelStop
+  local function petDie(sac)
+    local from = P.key
+    P.hp = 0
+    if sac then ph.sacrifices = ph.sacrifices + 1 else ph.deaths = ph.deaths + 1; if ph.firstDeath == nil then ph.firstDeath = S.t end end
+    if S.channel and S.channel.key == 'healthFunnel' then funnelStop('dead') end
+    P = nil; PDEAD_AT = S.t
+    local nb = copy(build); nb.pet = nil; DM.rebuild(nb)   -- Soul Link, Demonic Knowledge, Master Demonologist end
+    if RESUMMON then DM.PDOWN = from end
+  end
+  -- Voidwalker Sacrifice: the shield absorbs damage you take (loseHealth 'self') and stops pushback while it holds.
+  local function petSacrifice()
+    local a = PA.sacrifice
+    DM.SHIELD = { left = a.absorb * IVW, untilT = S.t + a.duration }
+    local r = row('pet:sacrifice'); r.casts = r.casts + 1
+    petDie(true)
+  end
+  local function shieldUp() local s = DM.SHIELD; return s ~= nil and s.left > EPS and s.untilT > S.t + EPS end
+  DM.shieldUp = shieldUp
+  DM.shieldAbsorb = function(amt)
+    if not shieldUp() then return amt end
+    local x = min(amt, DM.SHIELD.left)
+    DM.SHIELD.left = DM.SHIELD.left - x; ph.absorbed = ph.absorbed + x
+    return amt - x
+  end
+  local function petHurt(amt, src)                       -- src: 'taken' (fight setting) | 'link' (Soul Link)
+    if not P or not (P.maxHp > 0) or not (amt > 0) then return end
+    P.hp = P.hp - amt; ph[src] = ph[src] + amt; P.hurt = true
+    if P.hp < ph.min then ph.min = max(0, P.hp) end
+    if P.hp <= 0 then petDie(false); return end
+    if SAC_BELOW ~= 0 and P.key == 'voidwalker' and PA.sacrifice and P.hp < P.maxHp * SAC_BELOW / 100 then petSacrifice() end
+  end
+  DM.petHurt = petHurt
+  -- Soul Link: "30% of all damage taken by the caster is taken by your ... Demon instead" - `taken` is what you took after
+  -- Molten Skin and Soul Link (selfTakenMult); the demon takes the raw damage x 30%.
+  DM.petLink = function(taken)
+    if not P or not stats.petActive or not (tv('soulLink') > 0) or not (taken > 0) then return end
+    local amt = taken / selfTakenMult() * tv('soulLink', 'toPetPct') / 100
+    if P.key == 'felhunter' then amt = amt * (1 - tv('masterDemonologist', 'schoolPct') / 100) end   -- Magic damage taken -2 ... 10%
+    petHurt(amt, 'link')
+  end
+  -- Resummon (decide): true when it acted (the summon, or a Life Tap for its mana).
+  DM.resummonStep = function()
+    if not DM.PDOWN or S.t >= dur - EPS then return false end
+    local to, fd, ms = DM.PDOWN, tv('felDomination') > 0 and ready('felDomination'), tv('masterSummoner')
+    local red = (fd and PS.felDom.costRedPct or 0) + (ms ~= 0 and PS.masterSummoner.costRedPct[ms] or 0)
+    local cost = WL.WARLOCK_BASE_60.mana * (PS.summonCostPctBase[to] or 100) / 100 * max(0, 1 - red / 100)
+    local castT = max(0, PS.summonCast - (fd and PS.felDom.castRed or 0) - (ms ~= 0 and PS.masterSummoner.castRed[ms] or 0)) / hasteFactor()
+    if S.t + castT > dur - 1 then DM.PDOWN = nil; return false end   -- the boss dies first: no summon
+    if MV and castT > EPS and (isMoving(S.t) or S.t + castT > (floor((S.t + EPS) / MV.every) + 1) * MV.every + EPS) then return false end   -- moving: later
+    if S.mana < cost then if not canTap() then return false end; lifeTap(); return true end
+    DM.PDOWN = nil; ph.resummons = ph.resummons + 1
+    if fd then cds.felDomination = S.t + PS.felDom.cd end
+    S.mana = S.mana - cost; minManaCheck()
+    if TR.MCL and cost > 0 then TR.onManaCast() end
+    if cost > 0 then S.lastSpend = S.t end
+    local gcdT = gcd()
+    S.busyUntil = S.t + castT; S.gcdReady = S.t + gcdT
+    if castT > EPS then push({ t = S.busyUntil, o = 1, type = 'summonEnd', to = to })
+    else finishSummon(to) end
+    scheduleDecide(max(S.busyUntil, S.gcdReady))
+    return true
+  end
+  -- Health Funnel: a channel that heals the demon every tick and costs you health - healthCost when it starts, healthPerTick
+  -- at every tick (both x (1 - Improved Health Funnel's cut)); the heal x (1 + its bonus). Without Improved Health Funnel it
+  -- cannot be cast on a demon at full health. Started only when the whole channel is affordable (counting the heals due
+  -- during it); it stops at a tick when the demon is full, when you could not pay the next tick, or when the demon dies.
+  -- A channel: no Spirit regeneration while it runs, hits push it back; not cut for spells higher in the priority.
+  -- Threat: healing threat (half the health healed) x threatPct x (1 - Improved Health Funnel's threat cut) x your threat factors.
+  DM.funnelOk = function()
+    if not P or not (P.maxHp > 0) or not HFN or not tbl.healthFunnel then return false end
+    if not IHF.any and P.hp >= P.maxHp - EPS then return false end
+    if not canCastNow('healthFunnel') then return false end
+    local n = round(HFN.duration / HFN.tickEvery)
+    return S.health + healsDue(S.t + HFN.duration) > (HFN.healthCost + HFN.healthPerTick * n) * IHF.cost
+  end
+  DM.startFunnel = function(idx)
+    local up, gcdT = HFN.healthCost * IHF.cost, gcd()
+    inst = inst + 1
+    local id, n, r = inst, round(HFN.duration / HFN.tickEvery), row('healthFunnel')
+    loseHealth(up, 'funnel')
+    r.casts = r.casts + 1; r.landed = r.landed + 1; r.castTime = r.castTime + HFN.duration
+    S.cast = nil
+    S.channel = { key = 'healthFunnel', inst = id, start = S.t, finish = S.t + HFN.duration, ticks = n, tl = false, idx = idx, funnel = true }
+    for i = 1, n do push({ t = S.t + i * HFN.tickEvery, o = 0, type = 'funnelTick', key = 'healthFunnel', inst = id, i = i - 1 }) end
+    S.busyUntil = S.t + HFN.duration; S.gcdReady = S.t + gcdT
+    scheduleDecide(max(S.busyUntil + TR.CED, S.gcdReady))
+  end
+  DM.funnelTick = function(ev)
+    local c = S.channel
+    if not c or c.inst ~= ev.inst or ev.t > c.finish + EPS then return end   -- stopped, or cut by pushback
+    local per = HFN.healthPerTick * IHF.cost
+    if not P then funnelStop('dead'); return end
+    if S.health <= per then funnelStop('health'); return end
+    loseHealth(per, 'funnel')
+    local got = petHeal(HFN.healTick * IHF.heal, 'funnel')
+    local th, r = got * 0.5 * HFN.threatPct / 100 * IHF.threat * THREAT_ALL, row('healthFunnel')
+    r.ticks = r.ticks + 1; r.threat = r.threat + th; res.threat = res.threat + th
+    if ev.i == c.ticks - 1 then TR.noteChanEnd(S.t); S.channel = nil; return end
+    if P.hp >= P.maxHp - EPS then funnelStop('full') end
+  end
+  funnelStop = function(why)
+    local c = S.channel
+    S.channel = nil
+    local r = row('healthFunnel'); r.castTime = r.castTime - max(0, c.finish - S.t)
+    S.busyUntil = S.t
+    scheduleDecide(max(S.t, S.gcdReady))
+  end
+  -- Utility autocasts: one pending check per demon (utok), at the next moment one of them is ready / affordable.
+  local function utilEffect(k, a)
+    local r = row('pet:' .. k)
+    r.casts = r.casts + 1; r.landed = r.landed + 1
+    if k == 'torment' or k == 'suffering' then ph.threat = ph.threat + a.threat * IVW
+    elseif k == 'soothingKiss' then ph.threat = max(0, ph.threat + a.threat * IKISS)
+    elseif k == 'devourMagic' then DM.devourDue = DM.devourDue - 1; petHeal(a.heal * IFH, 'devour') end
+  end
+  DM.petUtil = function()
+    if not P or S.t >= dur - EPS then return end
+    local list, nxt = UT[P.key], huge
+    petRegen()
+    for i = 1, #list do
+      local u = list[i]
+      local a, rdy = u.a, P.ucd[u.k] or 0
+      if rdy > S.t + EPS then nxt = min(nxt, rdy)
+      elseif not (u.need and not u.need()) then          -- Devour Magic: woken by the next effect
+        if P.mana < (a.cost or 0) then nxt = min(nxt, S.t + (P.regen > 0 and max(0.1, ((a.cost or 0) - P.mana) / P.regen) or dur))
+        else
+          P.mana = P.mana - (a.cost or 0); P.ucd[u.k] = S.t + (u.cd ~= nil and u.cd or a.cd or 0)
+          utilEffect(u.k, a)
+          nxt = min(nxt, max(P.ucd[u.k], S.t + 0.1))
+        end
+      end
+    end
+    if nxt < dur - EPS then petUtilAt(nxt) end
+  end
+  DM.petHealthEnd = function()                           -- after the last event
+    if P and P.maxHp and P.maxHp > 0 then ph.finish = P.hp end
+    if ph.min == huge then ph.min = P and P.maxHp or 0 end
+    if PDEAD_AT ~= nil then ph.deadTime = ph.deadTime + max(0, dur - PDEAD_AT) end
+  end
+  end
+  DM.initDemon()
 
   -- ---------- end-of-fight DoT check ----------
   do                                                     -- (a block: these names are only needed in here)
@@ -2059,6 +2443,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         if sub(k, 1, 5) == 'swap:' then return k, i, 0 end
         local skip = fitBy ~= nil and tbl[k] and SPELLS[k].kind ~= 'channel' and S.t + tlOccupies(k) > fitBy + EPS
         if not skip and k == 'lifeTap' and not canTap() then skip = true end
+        if not skip and k == 'healthFunnel' and not DM.funnelOk() then skip = true end   -- sim v248: a demon to heal, your health for the whole channel
         if not skip and tbl[k] and canCastNow(k) and healthOk(k) then return k, i, S.nextTarget or 0 end
       end
     end
@@ -2117,8 +2502,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     manaBuffCheck()
     useManaItems()
     if NTRK > 0 then TR.useMana(); TR.lowMana() end            -- and a set bonus below some mana
+    if DM.SH and S.t >= DM.SH.next - EPS and not isMoving(S.t) and DM.harvestCast() then return end   -- sim v248: Drain Soul on a dying add (Soul Harvesting)
     if #explosives > 0 and useExplosive() then return end
     if TL and not TL.turn and timelineStep() then return end
+    if DM.PDOWN and DM.resummonStep() then return end      -- sim v248: summon a dead demon again
     local fit = (TL and not TL.turn and TL.wake ~= nil) and TL.wake or nil
     local key, index, target = pickAction(nil, fit)
     if TL and TL.turn then TL.turn = false end
@@ -2127,6 +2514,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if not key then res.idle = res.idle + 0.1; scheduleDecide(S.t + 0.1); return end
     if key == 'lifeTap' then TR.popForBoom('lifeTap'); lifeTap(); return end   -- popForBoom: sim v237
     if sub(key, 1, 5) == 'swap:' then doSwap(sub(key, 6)); return end
+    if key == 'healthFunnel' then DM.startFunnel(index); return end   -- sim v248: Health Funnel, its own channel
     -- Racial cooldowns fire only right before an actual damaging cast (never before a curse or a Life Tap).
     local damaging = SPELLS[key].kind ~= 'utility'
     if not damaging then TR.popForBoom(key) end             -- sim v237: the Doom explosion in a curse's GCD
@@ -2215,10 +2603,12 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     while st < dur - EPS do push({ t = st, o = 0, type = 'sacTick' }); st = st + SAC.every end
   end
   if HIT ~= 0 then push({ t = Rpush() * HIT, o = 1, type = 'dmgTaken' }) end
+  if DM.FS then push({ t = DM.Rtank() * DM.FS_EVERY, o = 1, type = 'tankHit' }) end   -- sim v248: the boss's first hit on the tank
   if P then
     if P.c.spell then push({ t = 0, o = 2, type = 'petAct', gen = P.gen }) end
     if P.c.melee then push({ t = 0, o = 0, type = 'petSwing', gen = P.gen }) end
   end
+  DM.petStart()                                          -- sim v248: demon health, its autocasts
   -- Addon only (the History page): opt.track = { up = {}, busy = 0, fights = 0, endMana = 0 } adds up how long each DoT and
   -- Curse of the Elements was on the boss and how long a cast, a channel or the global cooldown ran. It only looks: the
   -- state between two events. Without opt.track nothing of it runs.
@@ -2312,6 +2702,21 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     elseif ty == 'dmgTaken' then
       takeHit()
       push({ t = S.t + HIT, o = 1, type = 'dmgTaken' })
+    elseif ty == 'tankHit' then                            -- sim v248: the boss hits the tank (Fire Shield)
+      DM.tankHit()
+      push({ t = S.t + DM.FS_EVERY, o = 1, type = 'tankHit' })
+    elseif ty == 'petHurt' then                            -- sim v248: the damage your demon takes (fight.petDmgTaken)
+      if P then DM.petHurt(DM.PDT * (P.key == 'voidwalker' and 1 - tv('masterDemonologist', 'schoolPct') / 100 or 1), 'taken') end
+      push({ t = S.t + 1, o = 0, type = 'petHurt' })
+    elseif ty == 'funnelTick' then                         -- sim v248: Health Funnel
+      DM.funnelTick(ev)
+    elseif ty == 'petUtil' then                            -- sim v248: the demon's utility autocasts
+      if P and ev.gen == P.gen and ev.inst == P.utok then DM.petUtil() end
+    elseif ty == 'petMagic' then                           -- sim v248: a magic effect for Devour Magic
+      DM.devourDue = min(3, DM.devourDue + 1); if P and P.key == 'felhunter' then DM.petUtilAt(S.t) end
+      push({ t = S.t + DM.DEVOUR, o = 0, type = 'petMagic' })
+    elseif ty == 'soulHarvest' then                        -- sim v248: the add dies under your Drain Soul
+      buffs.soulHarvest = S.t + DM.SH.dur; res.harvests = res.harvests + 1
     elseif ty == 'chanEnd' then
       local ch = S.channel
       if ch and ch.inst == ev.inst and not (ch.finish > S.t + EPS) then
@@ -2335,6 +2740,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
 
   if TR.track then TR.track(dur); opt.track.fights = opt.track.fights + 1; opt.track.endMana = opt.track.endMana + S.mana end
+  DM.petHealthEnd()                                      -- sim v248
 
   local petDmg = 0
   for k, r in pairs(bySpell) do if sub(k, 1, 4) == 'pet:' then petDmg = petDmg + r.dmg end end
@@ -2370,7 +2776,26 @@ function WL.durVarText(F)
 end
 
 local ROW_FIELDS = { 'casts', 'landed', 'misses', 'crits', 'hits', 'ticks', 'tickCrits', 'dmg', 'castTime', 'glances', 'threat' }
-local HP_FIELDS = { 'tap', 'self', 'healed', 'leech', 'sac', 'blocked', 'regen' }   -- regen: sim v238
+local HP_FIELDS = { 'tap', 'self', 'healed', 'leech', 'sac', 'blocked', 'regen', 'funnel' }   -- regen: sim v238; funnel: sim v248
+-- Sim v248: averages of the fights' res.petHealth (demon health): per fight, except min (the lowest in any fight), max (fight
+-- #1's first demon), deathFightsPct (fights with a death), firstDeathAvg (over the fights with one), tps (the demon's threat a
+-- second). finish = the sim's `end` (its health at the end of the fight; endAvg in the average).
+local PH_SUM = { 'finish', 'taken', 'link', 'energies', 'funnel', 'devour', 'deaths', 'sacrifices', 'resummons', 'deadTime', 'absorbed', 'pushShielded' }
+local function petAggNew() return { n = 0, max = 0, min = huge, finish = 0, taken = 0, link = 0, energies = 0, funnel = 0, devour = 0, deaths = 0, sacrifices = 0, deathFights = 0, firstDeath = 0, resummons = 0, deadTime = 0, absorbed = 0, pushShielded = 0, tps = 0 } end
+local function petAggAdd(a, r)
+  local p = r.petHealth
+  if not p then return end
+  if a.n == 0 then a.max = p.max end
+  a.n = a.n + 1; a.min = min(a.min, p.min); a.tps = a.tps + p.threat / r.duration
+  for j = 1, #PH_SUM do local k = PH_SUM[j]; a[k] = a[k] + (p[k] or 0) end
+  if p.firstDeath ~= nil then a.deathFights = a.deathFights + 1; a.firstDeath = a.firstDeath + p.firstDeath end
+end
+local function petAggDone(a, n)
+  local o = { max = a.max, min = a.min == huge and 0 or a.min, deathFightsPct = 100 * a.deathFights / n, firstDeathAvg = a.deathFights > 0 and a.firstDeath / a.deathFights or nil }
+  for j = 1, #PH_SUM do local k = PH_SUM[j]; o[(k == 'finish' and 'end' or k) .. 'Avg'] = a[k] / n end
+  o.tpsAvg = a.tps / n
+  return o
+end
 
 -- Monte-Carlo wrapper: averages `iterations` fights. opt.onFight(i, n) is called after each fight (progress).
 -- Addon only (not in the sim's engine): opt.stop(i, dps of fight i) -> true ends the run after fight i ("exact
@@ -2384,7 +2809,8 @@ function WL.simulate(build, raceKey, cfg, opt)
   local dpsList, agg, rowOrder = {}, {}, {}
   local lifeTaps, movingTaps, minMana, clipped, durSum = 0, 0, huge, 0, 0
   local tapPct, petOomFights, petOomSec, idleSec, spiRegen, sacMana, oom = 0, 0, 0, 0, 0, 0, 0
-  local tpsSum, hp = 0, { min = huge, tap = 0, self = 0, healed = 0, leech = 0, sac = 0, blocked = 0, regen = 0 }
+  local tpsSum, hp = 0, { min = huge, tap = 0, self = 0, healed = 0, leech = 0, sac = 0, blocked = 0, regen = 0, funnel = 0 }
+  local pha, shAgg, ccAgg = petAggNew(), nil, nil        -- sim v248: demon health, Soul Harvesting, dazes / stuns
   local exDmg, exTime, preDmg, preTime = 0, 0, 0, 0
   local onFight, stop, planned = opt.onFight, opt.stop, n
   for i = 0, planned - 1 do
@@ -2397,6 +2823,15 @@ function WL.simulate(build, raceKey, cfg, opt)
     for j = 1, #HP_FIELDS do local k = HP_FIELDS[j]; hp[k] = hp[k] + (r.health[k] or 0) end
     exDmg = exDmg + r.exDmg; exTime = exTime + r.exTime; preDmg = preDmg + r.preDmg; preTime = preTime + r.preTime
     if r.petOomTime > 1e-9 then petOomFights = petOomFights + 1; petOomSec = petOomSec + r.petOomTime end
+    if r.harvestCasts ~= nil then
+      shAgg = shAgg or { casts = 0, kills = 0, mana = 0 }
+      shAgg.casts = shAgg.casts + r.harvestCasts; shAgg.kills = shAgg.kills + r.harvests; shAgg.mana = shAgg.mana + r.manaFromHarvest
+    end
+    petAggAdd(pha, r)
+    if r.cc then
+      ccAgg = ccAgg or { dazes = 0, stuns = 0, stunImmune = 0 }
+      ccAgg.dazes = ccAgg.dazes + r.cc.dazes; ccAgg.stuns = ccAgg.stuns + r.cc.stuns; ccAgg.stunImmune = ccAgg.stunImmune + r.cc.stunImmune
+    end
     for k, b in pairs(r.bySpell) do
       local a = agg[k]
       if not a then
@@ -2422,9 +2857,14 @@ function WL.simulate(build, raceKey, cfg, opt)
   local sd = math.sqrt(sq / max(1, n - 1))
   return {
     tps = tpsSum / n,
-    health = { max = stats.maxHealth, min = hp.min, tapAvg = hp.tap, selfAvg = hp.self, healedAvg = hp.healed, leechAvg = hp.leech, sacAvg = hp.sac, blockedSecAvg = hp.blocked, regenAvg = hp.regen },
+    health = { max = stats.maxHealth, min = hp.min, tapAvg = hp.tap, selfAvg = hp.self, healedAvg = hp.healed, leechAvg = hp.leech, sacAvg = hp.sac, blockedSecAvg = hp.blocked, regenAvg = hp.regen,
+               funnelAvg = hp.funnel, demonArmor = WL.demonArmorOf and WL.demonArmorOf(cfg, build) or nil },   -- sim v248: Health Funnel, your Demon Armor (nil = off)
+    petHealth = petAggDone(pha, n),                     -- sim v248: demon health
+    cc = ccAgg and { dazes = ccAgg.dazes / n, stuns = ccAgg.stuns / n, stunImmune = ccAgg.stunImmune / n } or nil,   -- sim v248: per fight
     mana = { max = stats.maxMana, sacAvg = sacMana / n, spiritRegenAvg = spiRegen / n, tapTimePct = tapPct / n, petOomFightsPct = 100 * petOomFights / n,
-             petOomSecAvg = petOomFights > 0 and petOomSec / petOomFights or 0, idleSecAvg = idleSec / n, oomAvg = oom / n },
+             petOomSecAvg = petOomFights > 0 and petOomSec / petOomFights or 0, idleSecAvg = idleSec / n, oomAvg = oom / n,
+             -- sim v248 (Soul Harvesting): per fight, Drain Soul casts on dying adds, kills, the Soul Harvest part of the Spirit regeneration
+             harvest = shAgg and { castsAvg = shAgg.casts / n, killsAvg = shAgg.kills / n, manaAvg = shAgg.mana / n } or nil },
     build = build, race = raceKey, stats = stats, table = tbl, iterations = n,
     dps = mean, dpsMedian = median, dpsSd = sd, dpsMin = sorted[1], dpsMax = sorted[n],
     dpsList = dpsList,                                  -- every fight's DPS in order (item comparisons pair them up)

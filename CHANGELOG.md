@@ -7,6 +7,16 @@ What changed in each version, newest first. Download a version from the
 
 - From the website (its v247), the patch of 8 December: Touch of the Grave (Undead) hits for 4% of your maximum health
   (was 5%) and heals for 25% more. Undead lose about 2 to 3 DPS.
+- From the website (its v248): every Warlock talent is now simulated, and the Goblin Sapper Charge no longer uses the
+  global cooldown (it goes off at the same moment as your next spell). The ready builds' DPS does not change.
+- New fight rules: your own Demon Armor (on by default; its health every 5 seconds, more with Demonic Aegis), Curse of
+  Exhaustion as a curse a build can cast, Pyroclasm's stun and Aftermath's daze (bosses are immune), Health Funnel as
+  a priority action (with Improved Health Funnel), and your demon's health: it can take damage, die and be summoned again.
+- Raid setup, More fight settings: Imp's Fire Shield on the tank, how often the boss hits the tank, an add dying under
+  Drain Soul every so many seconds (Soul Harvesting), and Demon Armor.
+- Raid setup, a new fold "Your demon": the damage it takes, summoning it again when it dies, and the Voidwalker's,
+  Felhunter's and Succubus's own spells (Sacrifice, Torment, Tainted Blood, Spell Lock, Devour Magic, Soothing Kiss).
+  All off by default.
 
 ## v0.19.7
 

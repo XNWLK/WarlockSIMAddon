@@ -545,6 +545,37 @@ step('sim v238: Raid setup - a consumable names the others of its slot; the leec
   e.scripts.OnEnter(e); assert(GameTooltip.text:find('Drain Life, Siphon Life, Death Coil and Touch of the Grave heal you', 1, true), GameTooltip.text); e.scripts.OnLeave(e)
   local snap = W.settingsSnapshot(W.cfg); assert(snap.fight.leechFactor == 0, 'in the settings code')
   e:SetText('1'); e.scripts.OnEnterPressed(e); assert(W.cfg.fight.leechFactor == 1)`);
+step('sim v248: Raid setup - Fire Shield on the tank, adds for Soul Harvesting, Demon Armor, and "Your demon" (folded at first)', `local W = WLX
+  local F = function() return W.cfg.fight end
+  W.selectPage('raid'); W.db.options.fold.fightMore = false; W.refresh()
+  assert(W.db.options.fold.fightPet == true, '"Your demon" starts folded')
+  local function x(o) return o.points[1][4] end
+  local function widget(text, kind) local l = MOCK.find('FontString', text); for _, f in ipairs(MOCK.frames) do if f.parent == l.parent and f.__kind == kind then return f, l end end; error('no ' .. kind .. ' beside ' .. text) end
+  local function tipOf(w) w.scripts.OnEnter(w); local t = GameTooltip.text; w.scripts.OnLeave(w); return t end
+  local widest = 0
+  local function fits(w, l) if w.__kind == 'CheckButton' then widest = math.max(widest, x(w) + w.width + 2 + #l.text * 6) else assert(x(l) + #l.text * 6 <= x(w) - 5, 'the box over its label: ' .. l.text); widest = math.max(widest, x(w) + w.width) end end
+  local edits = { { 'Boss hits the tank every', 'tankHitEvery', '3', -1, 0 }, { 'Add dies under Drain Soul every', 'soulHarvestEvery', '0', 20, 20 },
+    { 'Damage it takes a second', 'petDmgTaken', '0', 150, 150 }, { 'Voidwalker: Sacrifice below (%)', 'petSacrificeBelow', '0', 150, 100 }, { 'Felhunter: Devour Magic a minute', 'petDevourPerMin', '0', 99, 30 } }
+  local checks = { { "Imp's Fire Shield on the tank", 'fireShield', false }, { 'Demon Armor (yours)', 'demonArmor', true }, { 'Summon a dead demon again', 'petResummon', true },
+    { 'Voidwalker: Torment and Suffering', 'petTaunt', false }, { 'Felhunter: Tainted Blood', 'petTaintedBlood', false }, { 'Felhunter: Spell Lock on cooldown', 'petSpellLock', false }, { 'Succubus: Soothing Kiss on cooldown', 'petSoothingKiss', false } }
+  local demonRow = MOCK.find('FontString', 'Damage it takes a second').parent
+  assert(not demonRow.shown, 'folded: the demon rows are hidden')
+  local fold = MOCK.find('FontString', 'Your demon').parent; fold.scripts.OnClick(fold)
+  assert(W.db.options.fold.fightPet == false and demonRow.shown, 'opened: the demon rows are shown')
+  assert(tipOf(fold):find("Soul Link's share of yours", 1, true), 'the fold has a tip')
+  for _, c in ipairs(edits) do local e, l = widget(c[1], 'EditBox'); fits(e, l); assert(e.text == c[3], c[1] .. ' shows ' .. tostring(e.text))
+    e:SetText(tostring(c[4])); e.scripts.OnEnterPressed(e); assert(F()[c[2]] == c[5], c[1] .. ': ' .. tostring(F()[c[2]]))
+    assert(not tipOf(e):find('%[A%d'), 'no internal ids') end
+  for _, c in ipairs(checks) do local b, l = widget(c[1], 'CheckButton'); fits(b, l); assert(b.checked == c[3], c[1] .. ' shows ' .. tostring(b.checked))
+    b:SetChecked(not c[3]); b.scripts.OnClick(b); assert(F()[c[2]] == not c[3], c[1]); assert(#tipOf(b) > 40, c[1] .. ': a tip') end
+  assert(widest <= 620 - 118 - 3 * 12 - 28, 'wider than the page: ' .. widest)
+  local cc = W.characterConfig().fight; assert(cc.fireShield == true and cc.demonArmor == false and cc.petSacrificeBelow == 100 and cc.soulHarvestEvery == 20, 'your character is simmed with them')
+  W.saveSettings(); MOCK.fire('ADDON_LOADED', 'WarlockSim'); assert(F().petDevourPerMin == 30 and F().petResummon == false, 'kept over a reload')
+  MOCK.click("Back to the sim's settings"); local d = W.DEFAULT_CONFIG.fight
+  for _, c in ipairs(edits) do assert(F()[c[2]] == d[c[2]], c[2] .. ' back') end
+  for _, c in ipairs(checks) do assert(F()[c[2]] == c[3], c[2] .. ' back') end
+  fold.scripts.OnClick(fold); assert(not demonRow.shown and W.db.options.fold.fightPet == true, 'folded again')
+  return 'rows up to ' .. widest .. ' wide'`);
 step('what if: +10 spell power gains, a typed change, nothing entered', `WLX.db.options.fights = 30; MOCK.click("+10 SP"); assert(WLX.jobRunning(), "no sim"); ${pump}
   local r = WLX.lastResult; assert(r.kind == "whatif" and r.diff > 0 and r.err >= 0, "kind / diff: " .. tostring(r.kind) .. " " .. tostring(r.diff))
   assert(MOCK.findLike("FontString", "What if %+10 spell power"), "what changed is shown"); assert(MOCK.findLike("FontString", "DPS for each 1 spell power"), "per point")

@@ -1114,8 +1114,40 @@ function WL.consumableGroupText(key)
   return '\n\n' .. (CON_GROUPS[c.group] or 'One of a kind') .. ': one at a time. Ticking it unticks ' .. table.concat(others, ', ', 1, #others - 1) ..
     (#others > 1 and ' and ' or '') .. others[#others] .. '.'
 end
+-- Raid setup, "Your demon": its health and its own spells (the website's "Your demon" box, same order). Each switch for one
+-- demon names it; it does nothing while another demon is out.
+local function buildDemonRows(f, row, header, label, place)
+  header('fightPet', 'Your demon', 'Your demon has health: the most it can have comes from its base, your Stamina and Fel Vitality. It loses health to the damage set here and to Soul Link\'s share of yours; Demonic Energies, Health Funnel and Devour Magic heal it. At 0 health it dies: its damage, Soul Link, Demonic Knowledge and Master Demonologist are gone until it is summoned again.\n\nWith 0 damage taken (the sim\'s setting) your demon never dies. The switches with a demon\'s name are that demon\'s own spells.')
+  local r = row(24, 'fightPet')
+  label(r, 'Damage it takes a second', 8)
+  place(r, keep(Edit(r, 50, function() return f().petDmgTaken or 0 end, function(v) f().petDmgTaken = math.max(0, v) end,
+    'Damage your demon takes each second (Physical, one hit a second; the Voidwalker\'s part of Master Demonologist lowers it).\n\n0 = it is not attacked and never dies (the sim\'s setting).')), 210)
+  r = row(24, 'fightPet')
+  place(r, keep(Check(r, 'Summon a dead demon again', function() return f().petResummon ~= false end, function(v) f().petResummon = v end,
+    'On (the sim\'s setting): a demon that died is summoned again at your next decision - a 10 s cast (Fel Domination when it is ready: 6 s shorter and less mana; Master Summoner makes it shorter and cheaper too), only if it ends at least 1 s before the boss dies.\n\nOff: it stays dead.')), 6)
+  r = row(24, 'fightPet')
+  label(r, 'Voidwalker: Sacrifice below (%)', 8)
+  place(r, keep(Edit(r, 36, function() return f().petSacrificeBelow or 0 end, function(v) f().petSacrificeBelow = math.max(0, math.min(100, v)) end,
+    'For the Voidwalker: Sacrifice when its health falls below this percent. The Voidwalker dies, and you get a shield for 30 s that absorbs damage you take and keeps your casts from being pushed back while it holds (Improved Voidwalker makes it larger).\n\n0 = never (the sim\'s setting).')), 210)
+  r = row(24, 'fightPet')
+  place(r, keep(Check(r, 'Voidwalker: Torment and Suffering', function() return f().petTaunt end, function(v) f().petTaunt = v end,
+    'For the Voidwalker: Torment (every 5 s) and Suffering (every 2 minutes) on autocast - threat for the Voidwalker (Improved Voidwalker: more). They cost its mana; its damage stays the same.')), 6)
+  r = row(24, 'fightPet')
+  place(r, keep(Check(r, 'Felhunter: Tainted Blood', function() return f().petTaintedBlood end, function(v) f().petTaintedBlood = v end,
+    'For the Felhunter: Tainted Blood kept up (a melee attacker loses attack power; Improved Felhunter: more). It is counted, but it does not change your damage.')), 6)
+  r = row(24, 'fightPet')
+  place(r, keep(Check(r, 'Felhunter: Spell Lock on cooldown', function() return f().petSpellLock end, function(v) f().petSpellLock = v end,
+    'For the Felhunter: Spell Lock whenever it is ready (Improved Felhunter: 2 / 4 / 6 s shorter cooldown). It is counted; the boss\'s own spells are not simulated.')), 6)
+  r = row(24, 'fightPet')
+  label(r, 'Felhunter: Devour Magic a minute', 8)
+  place(r, keep(Edit(r, 36, function() return f().petDevourPerMin or 0 end, function(v) f().petDevourPerMin = math.max(0, math.min(30, v)) end,
+    'For the Felhunter: how many magic effects a minute there are for Devour Magic to remove (0 to 30). Each one it devours heals the Felhunter (Improved Felhunter: more).\n\n0 = none (the sim\'s setting): a boss usually has nothing to devour.')), 210)
+  r = row(24, 'fightPet')
+  place(r, keep(Check(r, 'Succubus: Soothing Kiss on cooldown', function() return f().petSoothingKiss end, function(v) f().petSoothingKiss = v end,
+    'For the Succubus: Soothing Kiss whenever it is ready (every 4 s) - it lowers her threat (Improved Sayaad: more). It costs her mana; her damage stays the same.')), 6)
+end
 local function buildRaidPage(p)
-  local scroll = CreateFrame('ScrollFrame', 'WarlockSimBuffScroll', p, 'UIPanelScrollFrameTemplate')
+  local scroll =CreateFrame('ScrollFrame', 'WarlockSimBuffScroll', p, 'UIPanelScrollFrameTemplate')
   scroll:SetPoint('TOPLEFT', 0, 0); scroll:SetPoint('BOTTOMRIGHT', -24, 0)
   local child = CreateFrame('Frame', nil, scroll)
   child:SetSize(400, 10)
@@ -1251,7 +1283,7 @@ local function buildRaidPage(p)
   r = row(24, 'fight')
   place(r, keep(Check(r, 'Keep Curse of the Elements up', function() return WL.cfg.options.useCurseOfElements end, function(v) WL.cfg.options.useCurseOfElements = v end,
     'Your Curse of the Elements on the boss. It comes first in every ready build, because the other casters of the raid need it at once, and it is cast again when 3 seconds or less are left.\n\nOff: you never cast it. If another Warlock keeps it up, tick it under "On the boss" instead.')), 6)
-  header('fightMore', 'More fight settings', 'Precast, movement, hits taken, latency, your reaction after a channel, what your leech spells heal.')
+  header('fightMore', 'More fight settings', 'Precast, movement, hits taken, the Imp\'s Fire Shield on the tank, adds for Soul Harvesting, latency, your reaction after a channel, what your leech spells heal, your Demon Armor.')
   r = row(24, 'fightMore')
   label(r, 'Precast', 8)
   place(r, keep(Dropdown(r, 140, function()
@@ -1270,6 +1302,20 @@ local function buildRaidPage(p)
   place(r, keep(Edit(r, 36, function() return f().hitEvery end, function(v) f().hitEvery = math.max(0, v) end, 'You take a hit every this many seconds (0 = never): casts are pushed back.')), 100)
   label(r, 's      Latency (ms)', 144)
   place(r, keep(Edit(r, 50, function() return f().latencyMs end, function(v) f().latencyMs = math.max(0, math.min(2000, v)) end, 'Your reaction delay after each cast.')), 256)
+  -- the Imp's Fire Shield on the tank, the adds for Soul Harvesting (the website's Encounter, after "Take a hit every")
+  r = row(24, 'fightMore')
+  place(r, keep(Check(r, 'Imp\'s Fire Shield on the tank', function() return f().fireShield end, function(v) f().fireShield = v end,
+    'On: the tank is in your group and wears your Imp\'s Fire Shield while the Imp is out (not after Demonic Sacrifice or a swap to another demon). Every boss melee hit that lands on the tank deals 13 Fire damage to the boss (more with Improved Imp and your demon\'s damage bonuses; no spell power, no crit), counted as your demon\'s damage. The Imp casts it again when it runs out after 3 minutes (165 of its mana, one global cooldown).\n\nOff (the sim\'s setting): the shield only goes on members of your group, and a Druid\'s Thorns on the tank replaces it.')), 6)
+  r = row(24, 'fightMore')
+  label(r, 'Boss hits the tank every', 8)
+  place(r, keep(Edit(r, 36, function() return f().tankHitEvery end, function(v) f().tankHitEvery = math.max(0, v) end,
+    'With the Imp\'s Fire Shield on the tank (above): the boss lands a melee hit on the tank every this many seconds, the first at a random moment. Count only the hits that land: a dodge, parry or miss does not set off the shield. 0 = no hits.\n\nThe sim starts with 3: a boss that swings every 2.0 s, with about a third of the swings avoided.')), 160)
+  label(r, 's', 202)
+  r = row(24, 'fightMore')
+  label(r, 'Add dies under Drain Soul every', 8)
+  place(r, keep(Edit(r, 36, function() return f().soulHarvestEvery or 0 end, function(v) f().soulHarvestEvery = math.max(0, v) end,
+    'Only for builds with the Soul Harvesting talent. 0 = never (the sim\'s setting).\n\nEvery this many seconds an add (not one of the extra targets) is about to die: at your next free moment you put Drain Soul on it (one global cooldown and Drain Soul\'s mana, no damage; not while moving) and it dies as that global cooldown ends. That gives Soul Harvest for 10 s: 50 / 100% of your Spirit regeneration also runs while you cast, and all of it is 50 / 100% higher. Mana per 5 seconds, Life Tap and potions are not raised, and nothing regenerates while you channel.')), 200)
+  label(r, 's', 242)
   r = row(24, 'fightMore')
   label(r, 'Channel end delay (ms)', 8)
   place(r, keep(Edit(r, 50, function() return f().channelEndDelayMs end, function(v) f().channelEndDelayMs = math.max(0, math.min(2000, v)) end,
@@ -1281,6 +1327,10 @@ local function buildRaidPage(p)
   label(r, 'Leech heals (x damage)', 8)
   place(r, keep(Edit(r, 50, function() return f().leechFactor or 1 end, function(v) f().leechFactor = math.max(0, math.min(2, v)) end,
     'Drain Life, Siphon Life, Death Coil and Touch of the Grave heal you for their damage times this number (0 to 2). The target decides how much: fights in the game show 1.0 on a level 60 creature, about 0.73 on a level 61, mostly 0.5 to 1.0. A raid boss has not been measured, so the sim starts with 1 (the full heal).\n\nIt matters only when your health runs short (Life Tap waits for health).')), 160)
+  r = row(24, 'fightMore')
+  place(r, keep(Check(r, 'Demon Armor (yours)', function() return f().demonArmor ~= false end, function(v) f().demonArmor = v end,
+    'Your own Demon Armor, kept up the whole fight (cast before the pull). In the game it gives 570 armor, 15 Shadow resistance and 15 health every 5 seconds; Demonic Aegis raises all three by 15% / 30%. Only the health counts here: it comes back in combat every 2.02 s, like the health every 5 seconds on items. The armor and the Shadow resistance do nothing, because the boss does not hit you.\n\nIt matters only when your health runs short (Life Tap waits for health). On is the sim\'s setting; off: no Demon Armor.')), 6)
+  buildDemonRows(f, row, header, label, place)
   r = row(34)
   p.reset = Button(r, 'Back to the sim\'s settings', 190, function()
     WL.cfg = WL.newConfig(); WL.saveSettings(); WL.refresh()
@@ -1568,6 +1618,7 @@ end
 local function create()
   opts().tab = nil                                        -- the tab of the window before v0.18.0
   if type(opts().fold) ~= 'table' then opts().fold = { buffs = true, debuffs = true, consumables = true, fightMore = true } end
+  if opts().fold.fightPet == nil then opts().fold.fightPet = true end   -- "Your demon" starts folded, saved settings from before it too
   local w, h = createFrame()
   createNav()
   createFoot()
