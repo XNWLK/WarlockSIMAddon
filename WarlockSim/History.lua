@@ -882,8 +882,12 @@ local function rowName(key)
   if key:sub(1, 4) == 'pet:' then
     for _, p in pairs(WL.DEFAULT_CONFIG.pets) do if p.spell and p.spell.key == key:sub(5) then return p.spell.name .. ' (' .. p.name .. ')', p.spell.id end end
   elseif key:sub(1, 5) == 'item:' then
-    local c = WL.DEFAULT_CONFIG.consumables[key:sub(6)]
-    return c and c.name or key
+    -- the Arcanite Dragonling's rows: item:<key> (its melee) and item:<key>:<spell> (Flame Buffet, Flame Breath)
+    local ck, gk = key:match('^item:([^:]+):(.+)$')
+    local c = WL.DEFAULT_CONFIG.consumables[ck or key:sub(6)]
+    local gs = gk and c and c.guardian and c.guardian[gk]
+    if gs then return gs.name .. ' (' .. c.name .. ')', gs.id end
+    return c and (c.name .. (c.guardian and ' (melee)' or '')) or key
   elseif key:sub(1, 11) == 'trinket:set' then
     local f = WL.SET_FX and WL.SET_FX[tonumber(key:sub(12))]
     return f and (f.name .. ' (set bonus)') or key, nil, f and f.name
@@ -898,6 +902,8 @@ end
 local function itemRow(r, sim)
   for k in pairs(sim) do
     local item
+    local _, gid = rowName(k)
+    if gid and r.id and gid == r.id and k:sub(1, 5) == 'item:' then return k end   -- the Arcanite Dragonling's Flame Buffet / Flame Breath
     if k:sub(1, 5) == 'item:' then local c = WL.DEFAULT_CONFIG.consumables[k:sub(6)]; item = c and c.id
     elseif k:sub(1, 8) == 'trinket:' then item = tonumber(k:sub(9)) or 0 end
     if item then

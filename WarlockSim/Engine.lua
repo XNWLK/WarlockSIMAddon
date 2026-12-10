@@ -272,6 +272,15 @@ local function racialOf(race, effect)
 end
 WL.racialOf = racialOf
 
+-- Mana from Spirit per 2 s (sim v250, engine/stats.js) [A148]: Spirit x lowPerSpi up to lowSpi Spirit (Spirit / 4 a second),
+-- base + perSpi x Spirit above (6.25 + Spirit / 8 a second); both 25 per 2 s at 50 Spirit. A combat config without
+-- spiritRegenLowSpi: base + perSpi x Spirit at any Spirit (the one-line formula before v250).
+function WL.spiritRegen2s(cb, spi)
+  local low = cb.spiritRegenLowSpi
+  if low and low > 0 and spi <= low then return cb.spiritRegenLowPerSpi * spi end
+  return cb.spiritRegenBase + cb.spiritRegenPerSpi * spi
+end
+
 function WL.computeStats(build, raceKey, cfg)
   local race, base, gear, cb = WL.RACES[raceKey], WL.WARLOCK_BASE_60, cfg.gear, cfg.combat
   local function tv(k, f) return WL.talentValue(build, k, f) end

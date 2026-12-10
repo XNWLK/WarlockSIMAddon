@@ -215,8 +215,12 @@ local function rowInfo(key, build)
       for _, pc in pairs(WL.DEFAULT_CONFIG.pets) do if pc.spell and pc.spell.key == p then name = pc.spell.name .. ' (' .. pc.name .. ')'; icon = pc.spell.id end end
     end
   elseif bk:sub(1, 5) == 'item:' then
-    local c = WL.DEFAULT_CONFIG.consumables[bk:sub(6)]
-    name = c and c.name
+    -- the Arcanite Dragonling's rows: item:<key> (its melee) and item:<key>:<spell> (Flame Buffet, Flame Breath)
+    local ck, gk = bk:match('^item:([^:]+):(.+)$')
+    local c = WL.DEFAULT_CONFIG.consumables[ck or bk:sub(6)]
+    local gs = gk and c and c.guardian and c.guardian[gk]
+    if gs then name, icon = gs.name .. ' (' .. c.name .. ')', gs.id
+    else name = c and (c.name .. (c.guardian and ' (melee)' or '')) end
   elseif bk:sub(1, 11) == 'trinket:set' then
     local sf = WL.SET_FX and WL.SET_FX[tonumber(bk:sub(12))]
     name = sf and (sf.name .. ' (set bonus)')
@@ -1102,7 +1106,8 @@ local COUNT_WHO = { innervate = 'Druids', powerInfusion = 'Priests' }
 local CON_GROUPS = { flask = 'Flask', spElixir = 'Spell power elixir', shadowElixir = 'Shadow elixir', fireElixir = 'Fire elixir',
   intElixir = 'Intellect elixir', spiElixir = 'Spirit elixir', manaElixir = 'Mana regeneration elixir', zanza = 'Zanza', blastedLands = 'Blasted Lands',
   food = 'Food (well fed)', drink = 'Drink', rum = 'Rumsey Rum', stone = 'Weapon stone (stacks with an oil)', weapon = 'Weapon oil',
-  potion = 'Potion (shared cooldown)', rune = 'Rune (own cooldown)', sapper = 'Engineering: Sapper', explosive = 'Engineering: explosive (shared cooldown)' }
+  potion = 'Potion (shared cooldown)', rune = 'Rune (own cooldown)', sapper = 'Engineering: Sapper', explosive = 'Engineering: explosive (shared cooldown)',
+  dragonling = 'Engineering: Arcanite Dragonling' }
 -- The line under a consumable's tip that names the others of its slot: only one of them can be ticked. '' when it is alone.
 function WL.consumableGroupText(key)
   local C = WL.DEFAULT_CONFIG.consumables

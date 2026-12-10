@@ -556,7 +556,7 @@ function H.readGame(C, F, now)
     local dt = max(0, now - (F.lastRead or now))
     local cb, st = C.cfg.combat, C.stats
     local reg = (st.mp5 or 0) / 5
-    if (cb.fsrSeconds or 0) > 0 and t > F.lastSpend + cb.fsrSeconds then reg = reg + (cb.spiritRegenBase + cb.spiritRegenPerSpi * st.spi) / 2 end
+    if (cb.fsrSeconds or 0) > 0 and t > F.lastSpend + cb.fsrSeconds then reg = reg + WL.spiritRegen2s(cb, st.spi) / 2 end
     F.mana = min(st.maxMana, F.mana + reg * dt)
   end
   F.lastRead = now

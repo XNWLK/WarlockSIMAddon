@@ -3,6 +3,15 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.10
+
+- From the website (its v250, the new raids):
+  - Mana from Spirit: above 50 Spirit 12.5 + Spirit / 4 every 2 seconds (was 8 + Spirit / 4); up to 50 Spirit, Spirit / 2.
+    Counts while you are not casting (the 5-second rule) and for Innervate.
+  - Two Draconic Infused Emblems worn: each can proc, but they share one buff (a proc refreshes it).
+  - Arcanite Dragonling: new in Raid setup's consumables (Engineering), off by default. It fights for 60 seconds with
+    its melee, Flame Buffet (stacks make your Fire spells hit harder) and Flame Breath.
+
 ## v0.19.9
 
 - From the website (its v249): your distance to the boss. Raid setup, More fight settings, "Distance to the boss (yd)":

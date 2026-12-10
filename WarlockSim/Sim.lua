@@ -234,9 +234,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function gcd() return max(cb.minGcd, cb.gcd / (BERSERK and hasteFactor() or hasteBase)) end
   S.has, S.ready, S.buff, S.dotLeft, S.hasteFactor, S.castTime, S.gcd = has, ready, buff, dotLeft, hasteFactor, castTime, gcd
 
-  -- Spirit regeneration per second outside the 5-second rule: (base + per Spirit x Spirit) per 2 s, accrued continuously.
+  -- Spirit regeneration per second outside the 5-second rule: WL.spiritRegen2s per 2 s (sim v250: 6.25 + Spirit / 8 a second
+  -- above 50 Spirit, Spirit / 4 up to 50), accrued continuously.
   local FSR = (cb.fsrSeconds or 0) > 0 and cb.fsrSeconds or 0
-  local SPI_REGEN = FSR ~= 0 and (cb.spiritRegenBase + cb.spiritRegenPerSpi * stats.spi) / 2 or 0
+  local SPI_REGEN = FSR ~= 0 and WL.spiritRegen2s(cb, stats.spi) / 2 or 0
   -- Sim v248: what came with "every talent simulated" in one table (the fight function's local limit): Soul Harvesting
   -- (DM.SH), the Imp's Fire Shield (DM.FS), curses / stuns / dazes (DM.CC_*), demon health and abilities (DM.ph, DM.P*).
   local DM = {}
@@ -460,7 +461,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
           -- per 2 s: mult x Spirit regeneration, and mult x your MP5 less the MP5 that runs anyway as periodic energize
           -- ticks (stats.mp5Tick: Blessing of Wisdom, Mana Spring; sim v209)
           local mp5Scaled = max(0, (stats.mp5 or 0) - (stats.mp5Tick or 0))
-          local perTick = (cb.spiritRegenBase + cb.spiritRegenPerSpi * stats.spi) * mb.b.innervate.mult + mp5Scaled * 2 / 5 * (mb.b.innervate.mult - 1)
+          local perTick = WL.spiritRegen2s(cb, stats.spi) * mb.b.innervate.mult + mp5Scaled * 2 / 5 * (mb.b.innervate.mult - 1)
           for j = 1, floor(mb.b.innervate.duration / 2) do push({ t = S.t + j * 2, o = 0, type = 'mana', amount = perTick }) end
           S.innervateUntil = S.t + mb.b.innervate.duration
         end
@@ -854,12 +855,14 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local copied = 0
     local pet = ISPET[key]
     if pet == nil then pet = sub(key, 1, 4) == 'pet:'; ISPET[key] = pet end
-    if HAV ~= 0 and not pet and target ~= HAV_T and buff('havoc') then
+    local grd = DM.GRD and DM.GRD[key]                     -- sim v250: the Arcanite Dragonling's damage (a guardian)
+    if HAV ~= 0 and not pet and not grd and target ~= HAV_T and buff('havoc') then
       local h = row('baneOfHavoc')
       copied = amount * HAV; h.dmg = h.dmg + copied; h.hits = h.hits + 1; res.total = res.total + copied
     end
     if S.targetHpPct < executePct then res.exDmg = res.exDmg + (amount + copied) end
-    if TR.onDamage and not pet and sub(key, 1, 8) ~= 'trinket:' then TR.onDamage() end
+    if TR.onDamage and not pet and not grd and sub(key, 1, 8) ~= 'trinket:' then TR.onDamage() end
+    if grd then return end                                 -- its own threat, not yours; no leech
     if not pet then
       local bk = BASEK[key]
       if not bk then
@@ -883,6 +886,14 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local TRU = (cfg.options and cfg.options.trinketUse) or {}
   local trs, eps = {}, {}
   for i = 1, NTRK do trs[TRK[i].slot] = { upTo = -1, n = 0, pending = 0, procUntil = -1, icdUntil = -1, intUntil = -1 } end
+  -- Sim v250 [A149]: x.pslot = the slot whose proc state (trs[..].procUntil) holds this proc's buff - the first worn copy of a
+  -- oneBuff item (two Draconic Infused Emblems roll on their own but share one buff that a proc of either renews), else its own.
+  for i = 1, NTRK do
+    local x = TRK[i]
+    local p = x.fx.proc
+    x.pslot = x.slot
+    if p and p.oneBuff then for j = 1, NTRK do if TRK[j].id == x.id and TRK[j].fx.proc then x.pslot = TRK[j].slot; break end end end
+  end
   local TRD = {}                                                -- procs on any damage of yours (Bolt's Charged Eyeball)
   for i = 1, NTRK do local p = TRK[i].fx.proc; if p and p.onDamage then TRD[#TRD + 1] = TRK[i] end end
   local REV
@@ -1045,7 +1056,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         elseif p.kind == 'mana' then                            -- Magister's / Devout 5
           local mg = min(p.amount * trMult(p), stats.maxMana - S.mana)
           S.mana = S.mana + mg; res.manaFromConsumables = (res.manaFromConsumables or 0) + mg
-        elseif p.kind ~= 'lowMana' then st.procUntil = S.t + p.duration end
+        elseif p.kind ~= 'lowMana' then trs[x.pslot].procUntil = S.t + p.duration end   -- oneBuff: the first copy's state (sim v250)
       end
     end
     for i = 1, #EPR do                                          -- weapon enchants
@@ -1093,7 +1104,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local p = x.fx.proc
       if p and p.perTarget and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then
         if p.kind == 'dmg' then trHit(x, p, ti)
-        elseif p.kind == 'castRegen' or p.kind == 'sp' then trs[x.slot].procUntil = S.t + p.duration end
+        elseif p.kind == 'castRegen' or p.kind == 'sp' then trs[x.pslot].procUntil = S.t + p.duration end
       end
     end
     for i = 1, #EPR do if EPR[i].fx.proc.cd then TR.epRoll(EPR[i]) end end
@@ -1114,7 +1125,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local p = x.fx.proc
       if p and p.onCurse and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then
         if p.kind == 'dmg' then trHit(x, p, ti)                 -- sim v238: a hit (Scented Runewood Brooch: a debuff applied rolls it)
-        else trs[x.slot].procUntil = S.t + p.duration end
+        else trs[x.pslot].procUntil = S.t + p.duration end
       end
     end
   end
@@ -1122,7 +1133,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     for i = 1, NTRK do
       local x = TRK[i]
       local p = x.fx.proc
-      if p and p.areaCastPerTarget and p.kind == 'sp' and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then trs[x.slot].procUntil = S.t + p.duration end
+      if p and p.areaCastPerTarget and p.kind == 'sp' and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then trs[x.pslot].procUntil = S.t + p.duration end
     end
   end
   if #TRD > 0 then
@@ -1502,6 +1513,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function periodicTick(key, snap, i, isChannel)
     local s, e = SPELLS[key], tbl[key]
     local amt = (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * liveMult(key, true) * (snap.castMult or 1)
+    if DM.DRG and s.school == 'fire' then amt = amt + DM.fbAdd(s.tickCoef) end   -- sim v250: Flame Buffet's stacks, read at each tick
     if s.ramp then amt = amt * s.ramp[i + 1] end
     amt = amt * vulnMult(s.school, nil, true, key)
     local rvc = (isChannel and TR.revTick) and TR.revTick() or 0   -- a channel tick takes Revelation (crits) and spends it (sim v214)
@@ -1539,6 +1551,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if Rhit() * 100 >= (TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1
       else
         local amt = (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * (ti > 1 and liveMultX(key, ti, true) or liveMult(key, true))
+        if DM.DRG and ti == 1 and s.school == 'fire' then amt = amt + DM.fbAdd(s.tickCoef) end   -- sim v250: on the boss only
         amt = amt * vulnMult(s.school, ti, false, key)
         local cx = Rcrit() * 100
         local crit = CHC[key] or cx < e.critPct + rvc + (TRX and TR.crit(key, ti) or 0)
@@ -1582,6 +1595,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       amt = amt * addOp0(key, tv('decimation', 'dmgPct'))
       if execute then buffs.decimation = S.t + 10 end   -- sim v230: the damage at any boss health, the Soul Fire buff only below the execute line
     end
+    if DM.DRG and s.school == 'fire' then amt = amt + DM.fbAdd(s.coef) end   -- sim v250: Flame Buffet's stacks on the boss
     amt = amt * vulnMult(s.school, nil, false, key)
     local cx = Rcrit() * 100
     local crit = CHC[key] or cx < e.critPct + (rev and TR.revPct or 0) + (TRX and TR.crit(key) or 0)   -- Revelation: taken at the cast
@@ -1678,6 +1692,108 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       end
     end
     return false
+  end
+
+  -- ---------- Arcanite Dragonling (sim v250) [A147] ----------
+  -- The Engineering consumable with a `guardian` (DM.DRG): used once a fight at the first decision (a placed time on the
+  -- custom timeline holds it), 1 s item global cooldown. The guardian (DM.DG) swings, casts Flame Buffet and Flame Breath at
+  -- the boss on its own timers and dice (DM.Rdrg) and is gone after `duration` s. Its rows: item:<key> (melee) and
+  -- item:<key>:flameBuffet / :flameBreath; not your demon's, not copied by Bane of Havoc, no threat of yours (DM.GRD in deal).
+  -- Flame Buffet's stacks on the boss (up to 5, 45 s from the last one, outliving the dragonling) add perStack x the spell's
+  -- coefficient a stack to every Fire hit and tick on the boss (DM.fbAdd), after its own amount and before Curse of the
+  -- Elements' roll, resists and the crit; the Imp's Fire Demonic Brand counts it as spell power (brandProc).
+  for i = 1, #conList do if not DM.DRG and conList[i].guardian then DM.DRG = conList[i] end end
+  if DM.DRG then
+    DM.DRK = 'item:' .. DM.DRG.key; DM.FBK = DM.DRG.guardian.flameBuffet.perStack
+    DM.GRD = { [DM.DRK] = true, [DM.DRK .. ':flameBuffet'] = true, [DM.DRK .. ':flameBreath'] = true }
+    DM.Rdrg = makeRng(xorSeed(seed0, 0x7FEB352D))          -- its own dice: the rest of the fight keeps its rolls
+    DM.drgRes = {}                                         -- [curse up?]: the boss's Fire resistance against it
+    DM.drgU = function(a, b) return a + (b - a) * DM.Rdrg() end
+    DM.drgStacks = function()
+      local G = DM.DG
+      return (G and G.stacks > 0 and G.stackUntil > S.t + EPS) and G.stacks or 0
+    end
+    DM.fbAdd = function(coef)                              -- a Fire hit / tick on the boss
+      local n = DM.drgStacks()
+      if n == 0 then return 0 end
+      return n * DM.FBK * coef * (buff('coe') and 1 + coePct / 100 or 1)
+    end
+    DM.drgSwingAt = function(t) if t < DM.DG.untilT - EPS then push({ t = t, o = 0, type = 'drgSwing', gen = DM.DG.sg }) end end
+    -- The next cast: Flame Buffet first when both are due; Flame Breath right after a Flame Buffet waits `afterBuffet` s.
+    DM.drgNextCast = function(afterFb)
+      local g, G = DM.DRG.guardian, DM.DG
+      local t = min(max(S.t, G.fbDue), max(S.t + (afterFb and g.flameBreath.afterBuffet or 0), G.brDue))
+      if t < G.untilT - EPS then push({ t = t, o = 0, type = 'drgCast' }) end
+    end
+    DM.useDragonling = function()
+      if DM.DG or S.t >= dur - EPS or slotGate(DM.DRG.key) == 0 then return false end
+      local g, xg, r = DM.DRG.guardian, cb.minGcd, row(DM.DRK)
+      slotUsed(DM.DRG.key)
+      local fbDue = S.t + DM.drgU(g.flameBuffet.firstMin, g.flameBuffet.firstMax)
+      DM.DG = { untilT = S.t + g.duration, sg = 0, casting = nil, stacks = 0, stackUntil = -1,
+                fbDue = fbDue, brDue = S.t + DM.drgU(g.flameBreath.firstMin, g.flameBreath.firstMax) }
+      r.casts = r.casts + 1; r.castTime = r.castTime + xg
+      S.busyUntil = S.t; S.gcdReady = S.t + xg
+      DM.drgSwingAt(S.t + g.first)                         -- it walks in: the first swing `first` s after the use (assumed)
+      DM.drgNextCast(false)
+      scheduleDecide(S.gcdReady)
+      return true
+    end
+    DM.drgCast = function()                                -- a cast starts: its swings stop until it ends
+      local G = DM.DG
+      if G.casting or S.t >= G.untilT - EPS then return end
+      local fb = G.fbDue <= S.t + EPS
+      if not fb and G.brDue > S.t + EPS then DM.drgNextCast(false); return end
+      local sp = fb and DM.DRG.guardian.flameBuffet or DM.DRG.guardian.flameBreath
+      G.casting = fb and 'fb' or 'br'; G.sg = G.sg + 1
+      if S.t + sp.cast <= G.untilT + EPS then push({ t = S.t + sp.cast, o = 0, type = 'drgLand' }) end   -- else it is gone before the cast ends
+    end
+    DM.drgResRoll = function(pr)                           -- petResRoll on its own dice
+      local d = pr.dist
+      local n = #d
+      if n < 2 and d[1].pct == 0 then return 1 end
+      local x, acc = DM.Rdrg(), 0
+      for i = 1, n do acc = acc + d[i].p; if x < acc or i == n then return 1 + d[i].pct / 100 end end
+      return 1
+    end
+    DM.drgLand = function()                                -- the cast ends: its hit, then the swing timer starts again
+      local g, G = DM.DRG.guardian, DM.DG
+      local fb = G.casting == 'fb'
+      local sp = fb and g.flameBuffet or g.flameBreath
+      local key = DM.DRK .. (fb and ':flameBuffet' or ':flameBreath')
+      local r = row(key)
+      G.casting = nil; r.casts = r.casts + 1
+      if DM.Rdrg() * 100 >= cb.baseHitPct then r.misses = r.misses + 1   -- a level-60 creature's spell hit against the boss
+      else
+        r.landed = r.landed + 1
+        local st = DM.drgStacks()
+        local amt = (fb and DM.drgU(sp.min, sp.max) or sp.dmg) + st * DM.FBK   -- coefficient 1: + perStack a stack, priced on the stacks before it
+        local coe = buff('coe')
+        if coe then amt = amt * (1 + coePct / 100) end
+        local pr = DM.drgRes[coe]
+        if not pr then pr = WL.petResist(cfg, 'fire', coe, 'dragonling'); DM.drgRes[coe] = pr end
+        amt = amt * DM.drgResRoll(pr)                      -- the boss's resistance after Curse of the Elements, partial resists
+        deal(key, amt, false, false)
+        if fb then G.stacks = min(sp.maxStacks, st + 1); G.stackUntil = S.t + sp.stackS end
+      end
+      if fb then G.fbDue = S.t + DM.drgU(sp.waitMin, sp.waitMax) else G.brDue = S.t + DM.drgU(sp.waitMin, sp.waitMax) end
+      DM.drgSwingAt(S.t + g.swing.every)
+      DM.drgNextCast(fb)
+    end
+    DM.drgSwing = function(gen)                            -- one swing: its own one-roll table, Physical, the boss's armor
+      local G = DM.DG
+      if gen ~= G.sg or G.casting or S.t >= G.untilT - EPS then return end
+      local w, r = DM.DRG.guardian.swing, row(DM.DRK)
+      local roll = DM.Rdrg() * 100
+      if roll < w.missPct + w.dodgePct then r.misses = r.misses + 1
+      else
+        r.landed = r.landed + 1
+        local amt = w.dmg * (1 - armorRed)
+        if roll < w.missPct + w.dodgePct + w.glancePct then amt = amt * w.glanceDmgPct / 100; r.glances = r.glances + 1 end
+        deal(DM.DRK, amt, false, false)
+      end
+      DM.drgSwingAt(S.t + w.every)
+    end
   end
 
   -- ---------- casting ----------
@@ -1921,6 +2037,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     -- Sim v237: Blood Fury multiplies the Shadow-only part as well (before: warlockSpNow() + Shadow spell power unscaled)
     local bsp = stats.sp + (stats.schoolSp.shadow or 0) + potSp() + (TRX and TR.sp(nil) or 0)
     if FURY and buff('bloodFury') then bsp = bsp * (1 + FURY / 100) end
+    if DM.DRG and school == 'fire' then bsp = bsp + DM.drgStacks() * DM.FBK end   -- sim v250: Flame Buffet's stacks count as spell power of its school
     local amt = ((db.baseMin + db.baseMax) / 2 + db.shadowSpCoef * bsp) * m
     amt = amt * petResRoll(petRes(school, 'brand'))            -- partial resists
     deal('pet:brand', amt, false, false)
@@ -1939,6 +2056,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local base = sp.base * (sp.key == 'lashOfPain' and 1 + tv('improvedSayaad', 'lashPct') / 100 or 1)
     local amt = (base + sp.coef * petSp()) * petMult(sp.school)
     if sp.key == 'firebolt' then amt = amt * (1 + tv('improvedImp', 'firebolt') / 100) end
+    if DM.DRG and sp.school == 'fire' then amt = amt + DM.fbAdd(sp.coef) end   -- sim v250: Flame Buffet's stacks at the spell's coefficient
     amt = amt * petResRoll(ppr)                                 -- Lash of Pain: partial resists
     local cx = Rpet() * 100
     local crit = CHC[key] or cx < petCritPct(false)             -- the demon's spell crit (sim v209, cfg.petCrit)
@@ -2520,6 +2638,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     useManaItems()
     if NTRK > 0 then TR.useMana(); TR.lowMana() end            -- and a set bonus below some mana
     if DM.SH and S.t >= DM.SH.next - EPS and not isMoving(S.t) and DM.inRange('drainSoul') and DM.harvestCast() then return end   -- sim v248: Drain Soul on a dying add (Soul Harvesting)
+    if DM.DRG and not DM.DG and DM.useDragonling() then return end   -- sim v250: the Arcanite Dragonling at the pull
     if #explosives > 0 and useExplosive() then return end
     if TL and not TL.turn and timelineStep() then return end
     if DM.PDOWN and DM.resummonStep() then return end      -- sim v248: summon a dead demon again
@@ -2657,6 +2776,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if ev.token == decideToken then decide() end
     elseif ty == 'trShot' then TR.shot(ev.slot)                -- a summoned helper's shot (Cannonball Runner)
     elseif ty == 'trSwing' then TR.swing(ev.slot)              -- a summoned fighter's swing (Book of the Dead, sim v224)
+    elseif ty == 'drgSwing' then DM.drgSwing(ev.gen)           -- sim v250: the Arcanite Dragonling
+    elseif ty == 'drgCast' then DM.drgCast()
+    elseif ty == 'drgLand' then DM.drgLand()
     elseif ty == 'dotTick' then
       local d = dots[ev.key]
       if d and d.inst == ev.inst then                      -- else: refreshed or consumed

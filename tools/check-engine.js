@@ -550,7 +550,57 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     ['professions.engineering', true], ['consumables.goblinSapper.on', true], ['consumables.thoriumGrenade.on', true]],
     { builds: ['wrack_ds', 'destro_incin_ds'], races: ['orc'], mod: b => { b.talents.soulHarvesting = 2; b.talents.grimReach = 2; b.talents.destructiveReach = 2; }, vs: [['fight.distance', 0]],
       has: ['noSpell', 'vsDiff'], hasNot: ['havocHit', 'harvest', 'row:item:goblinSapper', 'row:item:thoriumGrenade', 'manaCast:precast'] }),
+  // sim v250: Spirit regeneration per 2 s (WL.spiritRegen2s): Spirit / 2 up to 50 Spirit, 12.5 + Spirit / 4 above, for the
+  // 5-second rule and Innervate's ticks. 'spiLow' / 'spiHigh': a character at or under / over 50 Spirit; 'spiritMana': mana
+  // from the 5-second rule; 'innervate': mana from Innervate's ticks. vs combat.spiritRegenLowSpi 0 = without the part up to
+  // 50 (12.5 + Spirit / 4 at any Spirit); vs spiritRegenBase 8 as well = the old rate (8 + Spirit / 4, before v250).
+  S('v250 Spirit under 50: the 5-second rule', [['buffs.*.on', false], ['gear.spi', -80], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp'], races: ['human', 'undead'], vs: [['combat.spiritRegenLowSpi', 0]], has: ['spiLow', 'spiritMana', 'vsDiff'], hasNot: ['spiHigh'] }),
+  S('v250 Spirit over 50: the 5-second rule (the part up to 50 does not count)', [['gear.spi', 120], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp'], races: ['human', 'orc'], vs: [['combat.spiritRegenLowSpi', 0]], has: ['spiHigh', 'spiritMana', 'vsSame'], hasNot: ['spiLow', 'vsDiff'] }),
+  S('v250 Spirit over 50: the 5-second rule against the old rate', [['gear.spi', 120], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
+    { builds: ['wrack_ds', 'aff_succ_sb'], races: ['gnome', 'troll'], vs: [['combat.spiritRegenBase', 8], ['combat.spiritRegenLowSpi', 0]], has: ['spiHigh', 'spiritMana', 'vsDiff'], hasNot: ['spiLow'] }),
+  S('v250 Spirit under 50: Innervate (no Spirit regeneration in combat besides)', [['buffs.*.on', false], ['buffs.innervate.on', true], ['combat.fsrSeconds', 0], ['gear.spi', -80], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
+    { builds: ['wrack_ds', 'demo_pact_fire'], races: ['orc', 'undead'], vs: [['combat.spiritRegenLowSpi', 0]], has: ['spiLow', 'innervate', 'vsDiff'], hasNot: ['spiHigh', 'spiritMana'] }),
+  S('v250 Spirit under 50: Innervate and the 5-second rule, two Druids', [['buffs.*.on', false], ['buffs.innervate.on', true], ['buffs.innervate.count', 2], ['gear.spi', -80], ['gear.int', 20], ['gear.mp5', 8], ['fight.duration', 300]],
+    { builds: ['sm_ruin_classic', 'destro_incin_ds'], races: ['gnome', 'human'], vs: [['combat.spiritRegenLowSpi', 0]], has: ['spiLow', 'innervate', 'spiritMana', 'vsDiff'] }),
+  S('v250 Spirit over 50: Innervate against the old rate', [['buffs.*.on', false], ['buffs.innervate.on', true], ['combat.fsrSeconds', 0], ['gear.spi', 100], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
+    { builds: ['wrack_ds', 'demo_pact_fire'], races: ['human', 'troll'], vs: [['combat.spiritRegenBase', 8], ['combat.spiritRegenLowSpi', 0]], has: ['spiHigh', 'innervate', 'vsDiff'], hasNot: ['spiLow', 'spiritMana'] }),
+  // sim v250: two Draconic Infused Emblems (oneBuff) roll on their own but share one buff that a proc of either renews.
+  // vsFx: the same fights in the sim with the Emblem's oneBuff switched (each copy its own buff, as before v250).
+  S('v250 two Draconic Infused Emblems share one buff (Dragonkin, Rain of Fire and multi-DoT on 3 targets, curses)', [['gearBuilder', { on: true, slots: { trinket1: { id: 22268 }, trinket2: { id: 22268 } } }],
+    ['fight.bossType', 'dragonkin'], ['fight.targets', 3], ['fight.multiDot', true]],
+    { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_ds'], races: ['human', 'orc'], rotation: r => r.slice(0, -1).concat(['rainOfFire', r[r.length - 1]]), vsFx: emblemOneBuff,
+      has: ['vsDiff', 'buffX:Draconic Infused Emblem'] }),
+  S('v250 two Draconic Infused Emblems, one target', [['gearBuilder', { on: true, slots: { trinket1: { id: 22268 }, trinket2: { id: 22268 } } }]],
+    { builds: ['demo_pact_fire', 'destro_incin_ds', 'sm_ruin_classic'], races: ['gnome', 'undead'], vsFx: emblemOneBuff, has: ['vsDiff'] }),
+  S('v250 one Draconic Infused Emblem: sharing changes nothing', [['gearBuilder', { on: true, slots: { trinket2: { id: 22268 } } }], ['fight.targets', 2]],
+    { builds: ['destro_incin_imp', 'wrack_ds'], races: ['troll'], vsFx: emblemOneBuff, has: ['vsSame'], hasNot: ['vsDiff'] }),
+  // sim v250: the Arcanite Dragonling (an Engineering consumable, off by default): a guardian for 60 s at the pull - melee,
+  // Flame Buffet (stacks on the boss: + 80 x the coefficient to every Fire hit and tick, Demonic Brand's spell power) and
+  // Flame Breath; not copied by Bane of Havoc, no threat of yours.
+  S('v250 Arcanite Dragonling', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire', 'aff_pact_fire', 'demo_pact_succ_sb', 'wrack_ds'], races: ['human', 'orc', 'undead'], vs: [['consumables.arcaniteDragonling.on', false]],
+      has: ['vsDiff', 'row:item:arcaniteDragonling', 'row:item:arcaniteDragonling:flameBuffet', 'row:item:arcaniteDragonling:flameBreath', 'row:pet:brand', 'row:pet:firebolt'] }),
+  S('v250 Arcanite Dragonling: fire resistance, no Curse of the Elements, 300 s', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true], ['combat.targetResist.fire', 75],
+    ['options.useCurseOfElements', false], ['fight.duration', 300]],
+    { builds: ['destro_incin_imp', 'demo_pact_imp_sb', 'aff_pact_succ_sb'], races: ['gnome', 'troll'], has: ['row:item:arcaniteDragonling:flameBuffet'] }),
+  S('v250 Arcanite Dragonling: Bane of Havoc on 2 targets, Rain of Fire on 3', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true], ['fight.targets', 2]],
+    { builds: ['destro_incin_ds', 'destro_incin_imp', 'destro_incin_succ'], races: ['orc', 'human'], rotation: r => r.slice(0, -1).concat(['rainOfFire', r[r.length - 1]]),
+      has: ['row:item:arcaniteDragonling:flameBuffet', 'row:baneOfHavoc'] }),
+  S('v250 Arcanite Dragonling with Hellfire and Rain of Fire on 3 targets, Bolt\'s Charged Eyeball', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true], ['fight.targets', 3],
+    ['gearBuilder', { on: true, slots: { trinket1: { id: 22268 }, trinket2: { id: 280032 } } }]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire'], races: ['undead', 'gnome'], rotation: r => r.slice(0, -1).concat(['rainOfFire', 'hellfire']), has: ['row:item:arcaniteDragonling', 'row:rainOfFire'] }),
+  S('v250 Arcanite Dragonling held to 30 s by the custom timeline, Goblin Sapper', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true], ['consumables.goblinSapper.on', true],
+    ['options.activesPolicy', 'custom'], ['options.activesTimeline', { arcaniteDragonling: [30], racial: [10] }], ['fight.duration', 75]],
+    { builds: ['demo_pact_fire', 'destro_incin_succ'], races: ['orc', 'human'], vs: [['options.activesTimeline', { racial: [10] }]], has: ['row:item:arcaniteDragonling', 'vsDiff', 'row:item:goblinSapper'] }),
+  S('v250 Arcanite Dragonling: 20 s fights (the boss dies before it leaves)', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true], ['fight.duration', 20]],
+    { builds: ['destro_incin_imp', 'wrack_ds'], races: ['human', 'orc', 'gnome'], fights: 8, has: ['row:item:arcaniteDragonling'] }),
+  S('v250 Arcanite Dragonling without Engineering does not play', [['consumables.arcaniteDragonling.on', true]],
+    { builds: ['destro_incin_imp', 'wrack_ds'], races: ['human'], noRow: 'item:arcaniteDragonling' }),
 ];
+// sim v250: switch the Draconic Infused Emblem's oneBuff in the sim's data (vsFx); returns the undo
+function emblemOneBuff() { const p = WL.TRINKET_FX[22268].proc, was = p.oneBuff; p.oneBuff = !was; return () => { p.oneBuff = was; }; }
 
 const builds = WL.BUILDS.slice();
 (WL.RETIRED_BUILDS || []).forEach(b => builds.push(b));
@@ -666,7 +716,8 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
   const cfg = JSON.parse(JSON.stringify(WL.DEFAULT_CONFIG));
   sc.patch.forEach(p => setPath(cfg, p[0], p[1]));
   // sim v249: opt.vs - the same fights in the sim with these changes on top (vsSame / vsDiff)
-  const cfgVs = sc.vs ? JSON.parse(JSON.stringify(cfg)) : null;
+  // sim v250: opt.vsFx - a change of the sim's data (a function that makes it and returns its undo) for those fights
+  const cfgVs = sc.vs || sc.vsFx ? JSON.parse(JSON.stringify(cfg)) : null;
   if (sc.vs) sc.vs.forEach(p => setPath(cfgVs, p[0], p[1]));
   host.run('CHK.setScene(' + toLua(sc.patch) + ')');
   let sceneFights = 0, sceneBad = 0;
@@ -724,7 +775,11 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
         // sim v248: demon health, Health Funnel, Soul Harvesting, dazes / stuns, Fire Shield (V248 names, check-engine.lua CHK.v248)
         v248Of(r).forEach((x, j) => cmp(V248[j], x, o.v248[j] == null ? null : o.v248[j]));
         noteV248(seen, r);
-        if (cfgVs) { const rv = WL.simulateOnce(b, race, cfgVs, { seed: fp.seed, duration: fp.duration, log: false }); const kv = rv.total === r.total ? 'vsSame' : 'vsDiff'; seen[kv] = (seen[kv] || 0) + 1; }
+        // sim v250: Spirit at or under / over the low-Spirit line, mana from the 5-second rule, from Innervate's ticks
+        seen[stats.spi <= (cfg.combat.spiritRegenLowSpi || 0) ? 'spiLow' : 'spiHigh'] = 1;
+        if (r.manaFromSpirit > 0) seen.spiritMana = (seen.spiritMana || 0) + 1;
+        if (r.manaFromBuffs > 0) seen.innervate = (seen.innervate || 0) + 1;
+        if (cfgVs) { const undo = sc.vsFx ? sc.vsFx() : null, rv = WL.simulateOnce(b, race, cfgVs, { seed: fp.seed, duration: fp.duration, log: false }); if (undo) undo(); const kv = rv.total === r.total ? 'vsSame' : 'vsDiff'; seen[kv] = (seen[kv] || 0) + 1; }
         if (!Object.keys(r.bySpell).some(k => WL.SPELLS[k] && k !== 'lifeTap' && r.bySpell[k].casts > 0)) seen.noSpell = (seen.noSpell || 0) + 1;   // sim v249
         const keys = Object.keys(r.bySpell).filter(k => { const x = r.bySpell[k]; return x.casts || x.dmg || x.misses; });
         const okeys = Object.keys(o.rows).filter(k => { const x = o.rows[k]; return x[0] || x[1] || x[2]; });
