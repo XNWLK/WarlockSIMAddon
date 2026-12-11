@@ -12,6 +12,8 @@ What changed in each version, newest first. Download a version from the
   - Demonheart Raiment 5 pieces: Life Tap gives 20% more mana (on top of Improved Life Tap).
   - Soulrip Staff and Prism of Duality procs.
   - New Boss type: Elf (counts as Humanoid too).
+- From the website (its v252): a settings code made with its new default gear, Phase 1 BiS, is understood like its
+  Pre-BiS codes: the settings load and you keep your own gear numbers.
 - Fixed: an equip effect on a worn neck, ring, feet or other non-trinket, non-weapon item was not found by the sim of
   your own character. Only items the sim knows an effect for were affected.
 

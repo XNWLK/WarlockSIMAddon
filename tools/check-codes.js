@@ -74,14 +74,16 @@ variants.forEach((v, i) => {
   n++;
 }
 
-// a code in the website's Pre-BiS gear mode (its default): no gear numbers in it; the addon keeps its own and says so
-{
-  const pc = norm(WL.pageDefaultConfig()); const snap = norm(WL.settingsSnapshot(pc));
-  assert.strictEqual(snap.gm, 'preBis'); assert(!snap.gear, 'a Pre-BiS code has no gear numbers');
+// a code in one of the website's gear-list modes (Phase 1 BiS, its default since v252; Pre-BiS; Max Pre-BiS): no gear numbers
+// in it; the addon keeps its own and says so
+for (const gm of ['p1Bis', 'preBis', 'maxBis']) {
+  const pc = norm(WL.pageDefaultConfig()); pc.gearMode = gm; const snap = norm(WL.settingsSnapshot(pc));
+  if (gm === 'p1Bis') assert.strictEqual(WL.pageDefaultConfig().gearMode, 'p1Bis', 'the page default is Phase 1 BiS');
+  assert.strictEqual(snap.gm, gm); assert(!snap.gear, 'a ' + gm + ' code has no gear numbers');
   const code = 'WFS1:' + b64(JSON.stringify(snap));
   const back = host.eval('local o = WLX.decodeSettings(' + q(code) + '); local c = WLX.copy(WLX.DEFAULT_CONFIG); c.gear.sp = 345; local u, pb = WLX.applySettings(c, o); return tostring(pb) .. "|" .. #u .. "|" .. c.gear.sp .. "|" .. tostring(c.consumables.wizardOil.on) .. "|" .. WLX.encodeSettings(c)');
   const [pb, unknown, sp, oil, code2] = back.split('|');
-  assert.strictEqual(pb, 'true', 'Pre-BiS code seen'); assert.strictEqual(unknown, '0'); assert.strictEqual(sp, '345', 'gear numbers kept'); assert.strictEqual(oil, 'true', 'Wizard Oil on');
+  assert.strictEqual(pb, 'true', gm + ' code seen'); assert.strictEqual(unknown, '0'); assert.strictEqual(sp, '345', 'gear numbers kept'); assert.strictEqual(oil, 'true', 'Wizard Oil on');
   const snap2 = JSON.parse(unb64(code2.slice(5)));
   assert.strictEqual(snap2.gm, 'custom'); assert.deepStrictEqual(snap2.buffs, snap.buffs); assert.deepStrictEqual(snap2.cons, snap.cons);
   n++;

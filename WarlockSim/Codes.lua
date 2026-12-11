@@ -319,7 +319,7 @@ function WL.applySettings(c, o)
       b.count = (isNum(n) and n > 0) and math.min(b.maxCount or 5, floor(n + 0.5)) or 1
     end
   end
-  return unknown, o.gm == 'preBis' or o.gm == 'maxBis'               -- sim v212: + Max Pre-BiS (each build its own items too)
+  return unknown, o.gm == 'p1Bis' or o.gm == 'preBis' or o.gm == 'maxBis'   -- sim v212: + Max Pre-BiS; v252: + Phase 1 BiS (each build its own items)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------

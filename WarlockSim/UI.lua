@@ -1384,7 +1384,7 @@ local function buildCodesPage(p)
       local c = WL.newConfig()
       local unknown, preBis = WL.applySettings(c, o)
       WL.cfg = c; WL.saveSettings()
-      if preBis then say('Settings loaded' .. (#unknown > 0 and (' (not known here: ' .. table.concat(unknown, ', ') .. ')') or '') .. '. The code uses the website\'s Pre-BiS gear (each build its own items); the addon does not have those lists, so it keeps ' .. (WL.char and 'your character\'s gear numbers.' or 'the gear numbers it had. On the website, switch the gear to Custom to put gear numbers in a code.')); WL.refresh(); return end
+      if preBis then say('Settings loaded' .. (#unknown > 0 and (' (not known here: ' .. table.concat(unknown, ', ') .. ')') or '') .. '. The code uses one of the website\'s gear lists (Phase 1 BiS, Pre-BiS or Max Pre-BiS: each build its own items); the addon does not have those lists, so it keeps ' .. (WL.char and 'your character\'s gear numbers.' or 'the gear numbers it had. On the website, switch the gear to Custom to put gear numbers in a code.')); WL.refresh(); return end
       say('Settings loaded' .. (#unknown > 0 and (' (not known here: ' .. table.concat(unknown, ', ') .. ')') or '') .. (WL.char and '. Your character\'s own gear numbers still win: the code\'s gear is used when no character is read.' or '.'))
     elseif code:sub(1, #WL.BUILD_CODE_PREFIX) == WL.BUILD_CODE_PREFIX then
       local b, err, known = WL.addImportedBuild(code)
