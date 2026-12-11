@@ -599,6 +599,11 @@ do
   names = WL.wornEffectNames(dh5)
   check(#names == 1 and names[1] == 'Demonheart Raiment (set bonus)', 'Demonheart named once: ' .. table.concat(names, ', '))
   check(WL.wornGearBuilder({ items = { [1] = 280887, [3] = 280882, [5] = 280883 } }) == nil, 'Demonheart Raiment 3: nothing in the fight')
+  -- sim v254 (seen in the game by Xn): the crafted Demonheart pieces (Leggings, Gloves, Spaulders, Boots) count toward the set
+  local dhc = { items = { [1] = 280887, [3] = 273942, [5] = 280883, [10] = 273941 } }
+  check(spVs(dhc, 'demon') == 21, 'Demonheart Raiment 4 with 2 crafted pieces: ' .. spVs(dhc, 'demon'))
+  local dhc5 = { items = { [1] = 280887, [3] = 273942, [5] = 280883, [7] = 273940, [8] = 273943 } }
+  check(WL.gearTapPct({ gearBuilder = WL.wornGearBuilder(dhc5) }) == 20, 'Demonheart Raiment 5 with 3 crafted pieces: Life Tap +20%')
   check(WL.fxKey({ gearBuilder = WL.wornGearBuilder(dh) }) ~= WL.fxKey({ gearBuilder = WL.wornGearBuilder(dh5) }), 'the 5th piece in the cache key')
   local sg = { trinket1 = 278476, trinket2 = 17064, items = { [13] = 278476, [14] = 17064 } }
   check(spVs(sg, 'dragonkin') == 53 and spVs({ trinket2 = 17064, items = { [14] = 17064 } }, 'dragonkin') == 0, 'Scale of the Gods 2: ' .. spVs(sg, 'dragonkin'))

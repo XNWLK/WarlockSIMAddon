@@ -3,6 +3,11 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.12
+
+- From the website (its v254, seen in the game): the crafted Demonheart pieces (Leggings, Gloves, Spaulders, Boots)
+  count toward the Demonheart Raiment set bonuses, like the raid piece of their slot.
+
 ## v0.19.11
 
 - From the website (its v251, the new raids' loot):
