@@ -59,6 +59,10 @@ local function initDB()
   -- moved over once; a length set by hand afterwards stays.
   if WL.cfg.fight.duration == 120 and db.options.fightDefault ~= 180 then WL.cfg.fight.duration = WL.DEFAULT_CONFIG.fight.duration end
   db.options.fightDefault = 180
+  -- The boss's level resistance was on by default (sim v118 to v252) and is off since sim v253. The addon has no control for
+  -- it, so saved settings hold the old default: moved over once; one set afterwards by a website code stays.
+  if db.options.levelResistDefault ~= 2 and WL.cfg.combat.levelResist then WL.cfg.combat.levelResist.on = WL.DEFAULT_CONFIG.combat.levelResist.on end
+  db.options.levelResistDefault = 2
   -- Settings saved before the length variation in seconds (sim v237) count as a code made before it (+-%). The addon had
   -- no control for the variation then, so a saved +-10% is the old default: moved over once to the new one (+-5 s).
   -- Another % came from a website code and stays. Saved again, the settings hold the mode and this is not done again.

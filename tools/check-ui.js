@@ -718,6 +718,11 @@ step('the fight: 180 s by default, a saved 120 s of the versions before moves ov
   WLX.cfg.fight.duration = 120; WLX.saveSettings(); WarlockSimDB.options.fightDefault = nil; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.duration == 180, "moved over: " .. tostring(WLX.cfg.fight.duration))
   WLX.cfg.fight.duration = 120; WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.duration == 120, "a choice made afterwards stays")
   WLX.cfg.fight.duration = 180; WLX.saveSettings()`);
+step('the boss\'s level resistance: off by default, a saved "on" of the versions before moves over once', `assert(WLX.cfg.combat.levelResist.on == false, "default: on")
+  WLX.cfg.combat.levelResist.on = true; WLX.saveSettings(); assert(WarlockSimDB.settings.levelResist == true, "saved on")
+  WarlockSimDB.options.levelResistDefault = nil; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.combat.levelResist.on == false, "moved over")
+  WLX.cfg.combat.levelResist.on = true; WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.combat.levelResist.on == true, "a code's choice made afterwards stays")
+  WLX.cfg.combat.levelResist.on = false; WLX.saveSettings()`);
 step('saved settings of the versions before get the new fight settings at their defaults', `WLX.cfg.fight.latencyMs = 80; WLX.cfg.fight.channelEndDelayMs = 0; WLX.cfg.fight.clipReaction = false; WLX.saveSettings()
   local s = WarlockSimDB.settings.fight; assert(s.latencyMs == 80 and s.channelEndDelayMs == 0 and s.clipReaction == false, "saved")
   MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.channelEndDelayMs == 0 and WLX.cfg.fight.clipReaction == false, "a choice of yours stays")

@@ -14,6 +14,9 @@ What changed in each version, newest first. Download a version from the
   - New Boss type: Elf (counts as Humanoid too).
 - From the website (its v252): a settings code made with its new default gear, Phase 1 BiS, is understood like its
   Pre-BiS codes: the settings load and you keep your own gear numbers.
+- From the website (its v253): the boss's extra resistance from being higher level is off by default now (it was on),
+  so results come out a little higher. Settings you saved before are moved over once; a website settings code still
+  sets it on or off.
 - Fixed: an equip effect on a worn neck, ring, feet or other non-trinket, non-weapon item was not found by the sim of
   your own character. Only items the sim knows an effect for were affected.
 
