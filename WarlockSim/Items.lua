@@ -252,7 +252,11 @@ function WL.setChange(before, after)
       end
     end
     local sf = WL.SET_FX and WL.SET_FX[sid]
-    if sf then for k in pairs(sf.at) do local need = tonumber(k); if (n0 >= need) ~= (n1 >= need) then changed, fx = true, true end end end
+    if sf then
+      for _, t in ipairs({ sf.at, sf.equipAt or {}, sf.tapAt or {} }) do   -- sim v251: equipAt (against a kind of enemy), tapAt (Life Tap's mana)
+        for k in pairs(t) do local need = tonumber(k); if (n0 >= need) ~= (n1 >= need) then changed, fx = true, true end end
+      end
+    end
     if changed then names[#names + 1] = string.format('%s %d -> %d of %d', s.name, n0, n1, s.size) end
   end
   if #names == 0 then return nil end

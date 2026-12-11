@@ -1121,14 +1121,77 @@ function WL.fxHolds(cfg, o)
   if o.zones and not (z and z ~= '' and o.zones[z] and o.zones[z] ~= 0) then return false end
   return true
 end
+-- Sim v251 (data/trinkets.js): how many pieces of each set in WL.SET_FX the gear builder wears (on): { [set id] = n }.
+function WL.setPiecesWorn(cfg)
+  local gb, out = cfg and cfg.gearBuilder, {}
+  if type(gb) ~= 'table' or not gb.on or type(gb.slots) ~= 'table' then return out end
+  local worn = {}
+  for _, e in pairs(gb.slots) do
+    local id = type(e) == 'table' and (e.id ~= nil and e.id or (type(e.custom) == 'table' and e.custom.id)) or nil
+    if id ~= nil then worn[tonumber(id) or id] = true end
+  end
+  for sid, s in pairs(WL.SET_FX or {}) do
+    local n = 0
+    for _, id in ipairs(s.pieces) do if worn[id] then n = n + 1 end end
+    out[sid] = n
+  end
+  return out
+end
+local function setIds()                                         -- the sets in id order (the website's Object.keys)
+  if not SET_IDS then
+    SET_IDS = {}
+    for k in pairs(WL.SET_FX or {}) do SET_IDS[#SET_IDS + 1] = k end
+    table.sort(SET_IDS)
+  end
+  return SET_IDS
+end
+local function needsOf(t)                                       -- a bonus table's piece counts, lowest first
+  local needs = {}
+  for k in pairs(t or {}) do needs[#needs + 1] = k end
+  table.sort(needs, function(a, b) return tonumber(a) < tonumber(b) end)
+  return needs
+end
+-- The set bonuses' spell power against a kind of enemy that you wear (WL.SET_FX equipAt: Demonheart Raiment 4, Scale of the
+-- Gods 2): { { name = 'Set (4)', equip = { sp, vs } } }.
+function WL.setEquipFx(cfg)
+  local n, out = WL.setPiecesWorn(cfg), {}
+  if next(n) == nil then return out end
+  for _, sid in ipairs(setIds()) do
+    local s = WL.SET_FX[sid]
+    for _, k in ipairs(needsOf(s.equipAt)) do
+      if (n[sid] or 0) >= tonumber(k) then out[#out + 1] = { name = s.name .. ' (' .. k .. ')', equip = s.equipAt[k] } end
+    end
+  end
+  return out
+end
+-- Life Tap's extra mana in % from the sets you wear (WL.SET_FX tapAt, Demonheart Raiment 5: 20); added to Improved Life Tap's.
+function WL.gearTapPct(cfg)
+  local n, pct = WL.setPiecesWorn(cfg), 0
+  if next(n) == nil then return 0 end
+  for _, sid in ipairs(setIds()) do
+    local t = WL.SET_FX[sid].tapAt
+    for _, k in ipairs(needsOf(t)) do if (n[sid] or 0) >= tonumber(k) then pct = pct + t[k] end end
+  end
+  return pct
+end
+-- A school list = one of them at random each time (sim v251, Prism of Duality: Nature or Arcane); r in [0, 1).
+function WL.pickSchool(s, r)
+  if type(s) ~= 'table' then return s end
+  return s[math.min(#s, math.floor(r * #s) + 1)]
+end
 -- The worn trinkets' equip effects that hold in this fight: { { name, sp, pierce, spellPen, mp5, petMp5, pet } }.
+-- Sim v251: then other worn gear's equip effects (WL.ITEM_FX equip: Eventide Blade, Footwraps of the Fallen Watch, Gharalis'
+-- Nightmare), then the set bonuses' (WL.SET_FX equipAt: Demonheart Raiment 4, Scale of the Gods 2).
 function WL.trinketEquipFx(cfg)
-  local out, t = {}, WL.equippedTrinkets(cfg)
-  for i = 1, #t do
-    local x = t[i]
-    local e = x.fx.equip
+  local all, t, it, se = {}, WL.equippedTrinkets(cfg), WL.equippedItemFx(cfg), WL.setEquipFx(cfg)
+  for i = 1, #t do all[#all + 1] = { name = t[i].fx.name, equip = t[i].fx.equip } end
+  for i = 1, #it do local fx = it[i].fx; if fx.equip and not fx.use then all[#all + 1] = { name = fx.name, equip = fx.equip } end end   -- one with a use is in equippedTrinkets already
+  for i = 1, #se do all[#all + 1] = se[i] end
+  local out = {}
+  for i = 1, #all do
+    local e = all[i].equip
     if e and WL.fxHolds(cfg, e) then
-      out[#out + 1] = { name = x.fx.name, sp = e.sp or 0, pierce = e.pierce or 0, spellPen = e.spellPen or 0, mp5 = e.mp5 or 0, petMp5 = e.petMp5 or 0, pet = e.pet }
+      out[#out + 1] = { name = all[i].name, sp = e.sp or 0, pierce = e.pierce or 0, spellPen = e.spellPen or 0, mp5 = e.mp5 or 0, petMp5 = e.petMp5 or 0, pet = e.pet }
     end
   end
   return out

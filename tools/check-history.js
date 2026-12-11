@@ -159,7 +159,7 @@ step("Headmaster's Charge at the end of the kill: the buff's Intellect counts on
   MOCK.items[13937] = { name = "Headmaster's Charge", loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, api = {}, lines = { "Headmaster's Charge" } }
   MOCK.equipped[16] = 13937; MOCK.auras = WL.copy(keepA); table.insert(MOCK.auras, { name = "Headmaster's Charge", spellId = 18264 })
   T.kill('Ragnaros', 8, 9000); local e = HI.list()[1]; T.wait(35); assert(e.snap.ch.state.prepull == true and e.snap.ch.worn.mainHand == 13937, 'kept with the kill')
-  local function int(e) local cs, got = WL.computeStats, nil; WL.computeStats = function(b, r, cfg) local s = cs(b, r, cfg); if cfg.gearBuilder and cfg.gearBuilder.slots.inv11 then got = cfg.gear.int end; return s end; local ok, err = pcall(HI.view, e); WL.computeStats = cs; assert(ok, err); return got end
+  local function int(e) local cs, got = WL.computeStats, nil; WL.computeStats = function(b, r, cfg) local s = cs(b, r, cfg); if cfg.gearBuilder and cfg.gearBuilder.slots.finger1 then got = cfg.gear.int end; return s end; local ok, err = pcall(HI.view, e); WL.computeStats = cs; assert(ok, err); return got end
   local on = int(WL.copy(e)); local o = WL.copy(e); o.snap.ch.state.prepull = nil; local old = int(o); local x = WL.copy(e); x.snap.ch.state.prepull = 'x'; local y = WL.copy(e); y.snap.ch.worn = 5
   assert(on and old and math.abs(old - on - 20) < 0.01 and int(x) == old, 'gear Intellect ' .. tostring(on) .. ' ' .. tostring(old)); assert(pcall(HI.view, y), 'rubbish worn')
   MOCK.equipped[16], MOCK.auras, MOCK.items[13937] = keepE, keepA, keepI; WL.doReadCharacter()`);

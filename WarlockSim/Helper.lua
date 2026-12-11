@@ -83,7 +83,7 @@ function H.context()
   C.acts = {}
   for i = 1, #C.rot do C.acts[i] = WL.actionOf(C.rot[i], build) end
   for i = 1, #C.rot do local a = C.acts[i]; if a and (a.filler or a.preFiller) then C.hasFill = true end end   -- the opener rule (sim v212)
-  C.tapGain = (C.SPELLS.lifeTap.manaBase + stats.spi) * (1 + WL.talentValue(build, 'improvedLifeTap', 'manaPct') / 100)
+  C.tapGain = (C.SPELLS.lifeTap.manaBase + stats.spi) * (1 + (WL.talentValue(build, 'improvedLifeTap', 'manaPct') + WL.gearTapPct(cfg)) / 100)   -- + Demonheart Raiment 5
   C.lat = max(0, (cfg.fight.latencyMs or 0) / 1000)
   local rc = WL.RACES[race] and WL.RACES[race].racials or {}
   for i = 1, #rc do if rc[i].effect == 'cooldown' then C.racial = rc[i] end end

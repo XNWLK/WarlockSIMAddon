@@ -569,6 +569,46 @@ do
   check(gb ~= nil and WL.gearHp5({ gearBuilder = gb }) == hp5, 'an item with health per 5 sec. counts: ' .. tostring(hp5id))
   check(WL.fxKey({ gearBuilder = gb }) ~= WL.fxKey({ gearBuilder = WL.wornGearBuilder(worn) }) and WL.fxKey({ gearBuilder = gb }):find('hp5:' .. hp5, 1, true), 'its health per 5 sec. in the cache key')
 end
+-- sim v251: spell power against one kind of enemy from worn gear other than trinkets (by its id, in its own slot: neck,
+-- feet, main hand), from set bonuses (Demonheart Raiment 4, Scale of the Gods 2), Life Tap's mana (Demonheart Raiment 5);
+-- named among what you wear, only with that Boss type, in the item panel's words
+do
+  local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = 'v251 items: ' .. what end end
+  local function spVs(worn, boss)
+    local c = WL.copy(WL.DEFAULT_CONFIG); c.gearBuilder = WL.wornGearBuilder(worn); c.fight.bossType = boss
+    local s = 0; for _, x in ipairs(WL.trinketEquipFx(c)) do s = s + x.sp end
+    return s
+  end
+  local und = { mainHand = 278221, items = { [2] = 278504, [8] = 278254, [16] = 278221 } }
+  local gb = WL.wornGearBuilder(und)
+  check(gb and gb.slots.neck and gb.slots.neck.id == 278504 and gb.slots.feet and gb.slots.feet.id == 278254, 'neck and feet under their own names')
+  check(spVs(und, 'undead') == 23 + 19 + 12 and spVs(und, '') == 0 and spVs(und, 'demon') == 0, 'Undead gear: ' .. spVs(und, 'undead') .. ' / ' .. spVs(und, ''))
+  check(WL.wornGearBuilder({ items = { [2] = 278504 } }) ~= nil, "Gharalis' Nightmare alone has an effect")
+  local names = table.concat(WL.wornEffectNames(und), ', ')
+  check(names:find("Gharalis' Nightmare", 1, true) and names:find('Footwraps of the Fallen Watch', 1, true) and names:find('Eventide Blade', 1, true), 'named: ' .. names)
+  local c = WL.copy(WL.DEFAULT_CONFIG)
+  local t = WL.fxCountedText(WL.ITEM_FX[278504], c)
+  check(t and t:find('only against Undead', 1, true) and t:find('adds nothing', 1, true), "Gharalis' Nightmare in words: " .. tostring(t))
+  c.fight.bossType = 'undead'; t = WL.fxCountedText(WL.ITEM_FX[278504], c)
+  check(t and not t:find('adds nothing', 1, true), "Gharalis' Nightmare against Undead: " .. tostring(t))
+  local dh = { items = { [1] = 280887, [3] = 280882, [5] = 280883, [10] = 280888 } }
+  check(spVs(dh, 'demon') == 21 and spVs(dh, 'satyr') == 21 and spVs(dh, 'undead') == 0, 'Demonheart Raiment 4: ' .. spVs(dh, 'demon'))
+  check(WL.gearTapPct({ gearBuilder = WL.wornGearBuilder(dh) }) == 0, 'Demonheart Raiment 4: no Life Tap bonus')
+  local dh5 = WL.copy(dh); dh5.items[7] = 280886
+  check(WL.gearTapPct({ gearBuilder = WL.wornGearBuilder(dh5) }) == 20, 'Demonheart Raiment 5: Life Tap +20%')
+  names = WL.wornEffectNames(dh5)
+  check(#names == 1 and names[1] == 'Demonheart Raiment (set bonus)', 'Demonheart named once: ' .. table.concat(names, ', '))
+  check(WL.wornGearBuilder({ items = { [1] = 280887, [3] = 280882, [5] = 280883 } }) == nil, 'Demonheart Raiment 3: nothing in the fight')
+  check(WL.fxKey({ gearBuilder = WL.wornGearBuilder(dh) }) ~= WL.fxKey({ gearBuilder = WL.wornGearBuilder(dh5) }), 'the 5th piece in the cache key')
+  local sg = { trinket1 = 278476, trinket2 = 17064, items = { [13] = 278476, [14] = 17064 } }
+  check(spVs(sg, 'dragonkin') == 53 and spVs({ trinket2 = 17064, items = { [14] = 17064 } }, 'dragonkin') == 0, 'Scale of the Gods 2: ' .. spVs(sg, 'dragonkin'))
+  check(spVs({ trinket1 = 278419, items = { [13] = 278419 } }, 'elemental') == 35, 'Old Gloomlurker Eye')
+  -- a fight in it runs (the Life Tap mana itself: check-engine)
+  local cfg = WL.copy(WL.DEFAULT_CONFIG); cfg.gearBuilder = WL.wornGearBuilder(dh5)
+  local b = WL.copy(WL.BUILD_BY_KEY.wrack_ds)
+  local r = WL.simulate(b, 'orc', cfg, { iterations = 2 })
+  check(r and r.dps > 50, 'a fight in Demonheart Raiment')
+end
 -- the hit and crit your talents add, in words (My DPS page)
 do
   local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = 'talent hit / crit: ' .. what end end

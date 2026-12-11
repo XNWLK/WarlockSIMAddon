@@ -1048,7 +1048,7 @@ local function costs(e, sim, scale, C, ups)
         end
       end
     end
-    local gain = ((SPELLS.lifeTap.manaBase or 0) + C.stats.spi) * (1 + WL.talentValue(C.build, 'improvedLifeTap', 'manaPct') / 100)
+    local gain = ((SPELLS.lifeTap.manaBase or 0) + C.stats.spi) * (1 + (WL.talentValue(C.build, 'improvedLifeTap', 'manaPct') + WL.gearTapPct(C.cfg)) / 100)   -- + Demonheart Raiment 5
     local spare = 0
     if e.endMana and gain > 0 then spare = min(floor((e.casts.lifeTap or 0) - (sim.taps or 0) * scale), floor(e.endMana / gain)) end
     if spare >= 1 then

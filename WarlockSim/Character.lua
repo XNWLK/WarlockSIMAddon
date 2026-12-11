@@ -340,6 +340,10 @@ end
 -- worn = { trinket1 = item id, trinket2 = item id, mainHand = item id, offHand = item id, mainEnchant = enchant id,
 --          items = { [inventory slot] = item id } (every worn item: the pieces of sets with a bonus the fight plays) } (Reader.lua).
 WL.FX_SLOTS = { [13] = 'trinket1', [14] = 'trinket2', [16] = 'mainHand', [17] = 'offHand' }   -- inventory slot -> the fight's slot name (off hand: Book of the Dead)
+-- The other inventory slots by the website's gear-builder names (sim v251: WL.ITEM_FX items worn there, Gharalis' Nightmare on
+-- the neck, Footwraps of the Fallen Watch on the feet, are found by that name).
+WL.INV_SLOT_KEYS = { [1] = 'head', [2] = 'neck', [3] = 'shoulder', [4] = 'shirt', [5] = 'chest', [6] = 'waist', [7] = 'legs', [8] = 'feet', [9] = 'wrist',
+  [10] = 'hands', [11] = 'finger1', [12] = 'finger2', [15] = 'back', [18] = 'ranged', [19] = 'tabard' }
 -- The fight's cfg.gearBuilder for what you wear, or nil when nothing of it has an effect the sim knows.
 function WL.wornGearBuilder(worn)
   if type(worn) ~= 'table' then return nil end
@@ -347,9 +351,10 @@ function WL.wornGearBuilder(worn)
   for _, k in ipairs({ 'trinket1', 'trinket2', 'mainHand', 'offHand' }) do if worn[k] then gb.slots[k] = { id = worn[k] } end end
   if not worn.offHand and type(worn.items) == 'table' and worn.items[17] then gb.slots.offHand = { id = worn.items[17] } end   -- read before the off hand was kept on its own
   if worn.mainEnchant then gb.enchants.mainHand = { id = worn.mainEnchant } end
-  if type(worn.items) == 'table' then for inv, id in pairs(worn.items) do if not WL.FX_SLOTS[inv] then gb.slots['inv' .. inv] = { id = id } end end end
+  if type(worn.items) == 'table' then for inv, id in pairs(worn.items) do if not WL.FX_SLOTS[inv] then gb.slots[WL.INV_SLOT_KEYS[inv] or ('inv' .. inv)] = { id = id } end end end
   local c = { gearBuilder = gb }
   if #WL.equippedTrinkets(c) == 0 and #WL.equippedEnchantFx(c) == 0 and #WL.equippedSetFx(c) == 0 and #WL.equippedItemFx(c) == 0
+    and #WL.setEquipFx(c) == 0 and WL.gearTapPct(c) == 0                       -- sim v251: set bonuses against a kind of enemy, Life Tap's mana
     and not (WL.gearHp5 and WL.gearHp5(c) > 0) then return nil end                -- sim v238: health per 5 sec. of worn items regenerates in the fight
   return gb
 end
@@ -396,7 +401,7 @@ function WL.fxCountedText(fx, cfg)
   if not (fx.proc or fx.use or fx.equip) then return nil end
   local p = fx.proc or fx.use or fx.equip
   local t = 'what it does is played in the fight'
-  if p.onlyVs and type(p.vs) == 'table' then
+  if (p.onlyVs or p == fx.equip) and type(p.vs) == 'table' then   -- sim v251: an equip bonus with vs counts only against those too
     local names = {}
     for _, bt in ipairs(WL.BOSS_TYPES or {}) do if bt.key ~= '' and p.vs[bt.key] then names[#names + 1] = bt.name end end
     t = t .. ', only against ' .. table.concat(names, ' or ') .. ' (Boss type in Raid setup)'
@@ -417,6 +422,16 @@ function WL.wornEffectNames(worn, inFight)
   for i = 1, #it do if not it[i].fx.use and not (inFight and it[i].fx.prepull) then out[#out + 1] = it[i].fx.name end end   -- an on-use one (Book of the Dead) is in t already
   local s = WL.equippedSetFx(c)
   for i = 1, #s do out[#out + 1] = s[i].fx.name .. ' (set bonus)' end
+  -- sim v251: set bonuses against a kind of enemy (Demonheart Raiment 4, Scale of the Gods 2) and Life Tap's mana (Demonheart
+  -- Raiment 5): the set's name once
+  local n, had = WL.setPiecesWorn(c), {}
+  for i = 1, #s do had[s[i].fx.name] = true end
+  for sid, cnt in pairs(n) do
+    local sf = WL.SET_FX[sid]
+    for _, t in ipairs({ sf.equipAt or {}, sf.tapAt or {} }) do
+      for k in pairs(t) do if cnt >= tonumber(k) and not had[sf.name] then had[sf.name] = true; out[#out + 1] = sf.name .. ' (set bonus)' end end
+    end
+  end
   return out
 end
 -- A short text of the effects in a config, for cache keys (the settings snapshot leaves them out).
@@ -429,6 +444,10 @@ function WL.fxKey(cfg)
   local sets = WL.equippedSetFx(cfg)
   local sk = ''
   for i = 1, #sets do sk = sk .. ',' .. sets[i].slot end
+  local se, it = WL.setEquipFx(cfg), WL.equippedItemFx(cfg)    -- sim v251: set bonuses against a kind of enemy, Life Tap's mana, other gear's effects
+  for i = 1, #se do sk = sk .. ',' .. se[i].name end
+  for i = 1, #it do sk = sk .. ',i' .. it[i].id end
+  sk = sk .. ',tap' .. WL.gearTapPct(cfg)
   return lv .. '|fx:' .. id(s.trinket1) .. ',' .. id(s.trinket2) .. ',' .. id(s.mainHand) .. ',' .. id(gb.enchants and gb.enchants.mainHand) .. ',' .. id(s.offHand) .. sk ..
     (WL.gearHp5 and ('|hp5:' .. WL.gearHp5(cfg)) or '')                       -- sim v238: health regeneration of worn items
 end

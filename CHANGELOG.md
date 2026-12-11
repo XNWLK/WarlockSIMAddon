@@ -3,6 +3,18 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.11
+
+- From the website (its v251, the new raids' loot):
+  - Gear and set bonuses that add spell damage against one kind of enemy now count when the boss is that kind (Boss
+    type in Raid setup): Eventide Blade, Soulrip Staff, Footwraps of the Fallen Watch, Gharalis' Nightmare (Undead), Old
+    Gloomlurker Eye (Elementals), Demonheart Raiment 4 pieces (Demons), Scale of the Gods (Dragonkin).
+  - Demonheart Raiment 5 pieces: Life Tap gives 20% more mana (on top of Improved Life Tap).
+  - Soulrip Staff and Prism of Duality procs.
+  - New Boss type: Elf (counts as Humanoid too).
+- Fixed: an equip effect on a worn neck, ring, feet or other non-trinket, non-weapon item was not found by the sim of
+  your own character. Only items the sim knows an effect for were affected.
+
 ## v0.19.10
 
 - From the website (its v250, the new raids):

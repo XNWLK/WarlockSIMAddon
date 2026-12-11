@@ -598,7 +598,42 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['destro_incin_imp', 'wrack_ds'], races: ['human', 'orc', 'gnome'], fights: 8, has: ['row:item:arcaniteDragonling'] }),
   S('v250 Arcanite Dragonling without Engineering does not play', [['consumables.arcaniteDragonling.on', true]],
     { builds: ['destro_incin_imp', 'wrack_ds'], races: ['human'], noRow: 'item:arcaniteDragonling' }),
+  // sim v251: spell power against one kind of enemy from any worn gear and set bonuses (equip.vs: WL.ITEM_FX equip, WL.SET_FX
+  // equipAt; WL.trinketEquipFx); vs: the same fights with another boss type (vsDiff: it counted, vsSame: it did not)
+  S("v251 Undead gear against Undead: Gharalis' Nightmare, Footwraps of the Fallen Watch, Eventide Blade", [['gearBuilder', V251_UN()], ['fight.bossType', 'undead']],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp'], races: ['human', 'orc'], vs: [['fight.bossType', '']], has: ['vsDiff'] }),
+  S('v251 Undead gear against Demons: nothing', [['gearBuilder', V251_UN()], ['fight.bossType', 'demon']],
+    { builds: ['wrack_ds', 'destro_incin_ds'], races: ['gnome'], vs: [['fight.bossType', '']], has: ['vsSame'], hasNot: ['vsDiff'] }),
+  S('v251 Old Gloomlurker Eye against an Elemental', [['gearBuilder', { on: true, slots: { trinket1: { id: 278419 } } }], ['fight.bossType', 'elemental']],
+    { builds: ['demo_pact_imp_sb', 'aff_succ_sb'], races: ['undead', 'troll'], vs: [['fight.bossType', 'giant']], has: ['vsDiff'] }),
+  S('v251 Demonheart Raiment 4 against a Satyr (a Demon)', [['gearBuilder', V251_DH(4)], ['fight.bossType', 'satyr']],
+    { builds: ['wrack_ds', 'demo_pact_fire', 'sm_ruin_classic'], races: ['human', 'orc'], vs: [['fight.bossType', 'humanoid']], has: ['vsDiff'] }),
+  S('v251 Scale of the Gods 2 against Dragonkin (one piece: nothing)', [['gearBuilder', { on: true, slots: { trinket1: { id: 278476 }, trinket2: { id: 17064 } } }], ['fight.bossType', 'dragonkin']],
+    { builds: ['destro_incin_imp', 'wrack_ds'], races: ['gnome', 'undead'], vs: [['gearBuilder', { on: true, slots: { trinket2: { id: 17064 } } }]], has: ['vsDiff'] }),
+  // sim v251: Demonheart Raiment 5 = Life Tap + 20% mana, added to Improved Life Tap's; vs: the same fights in 4 pieces
+  S('v251 Demonheart Raiment 5: Life Tap +20% mana, no Improved Life Tap, little mana', [['gearBuilder', V251_DH(5)], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp'], races: ['human', 'undead'], mod: b => { b.talents.improvedLifeTap = 0; }, vs: [['gearBuilder', V251_DH(4)]], has: ['vsDiff'] }),
+  S('v251 Demonheart Raiment 6 with Improved Life Tap 2/2 (x 1.4), Demonic Energies', [['gearBuilder', V251_DH(6)], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
+    { builds: ['wrack_ds', 'aff_succ_sb', 'destro_incin_ds'], races: ['orc', 'gnome'], mod: b => { b.talents.improvedLifeTap = 2; }, vs: [['gearBuilder', V251_DH(4)]], has: ['vsDiff'] }),
+  // sim v251: Soulrip Staff (82-114 Shadow, 2 a minute on cast time, x3 against Undead) and Prism of Duality (123-185 Nature or
+  // Arcane at random - Curse of the Elements only on the Arcane ones -, x3 against Elves, curses roll, once per enemy)
+  S('v251 Soulrip Staff against Undead', [['gearBuilder', { on: true, slots: { mainHand: { id: 278229 } } }], ['fight.bossType', 'undead']],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp', 'sm_ruin_classic'], races: ['human', 'orc'], vs: [['fight.bossType', '']], has: ['row:trinket:278229', 'vsDiff'] }),
+  S('v251 Soulrip Staff, Rain of Fire on 3 targets', [['gearBuilder', { on: true, slots: { mainHand: { id: 278229 } } }], ['fight.targets', 3]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire'], races: ['gnome'], rotation: r => r.slice(0, -1).concat(['rainOfFire', r[r.length - 1]]), has: ['row:trinket:278229'] }),
+  S('v251 Prism of Duality against an Elf, Curse of the Elements', [['gearBuilder', { on: true, slots: { trinket1: { id: 278304 } } }], ['fight.bossType', 'elf']],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp', 'aff_succ_sb'], races: ['human', 'troll'], vs: [['fight.bossType', 'humanoid']], has: ['row:trinket:278304', 'vsDiff', 'curseHit'] }),
+  S('v251 Prism of Duality without Curse of the Elements', [['gearBuilder', { on: true, slots: { trinket2: { id: 278304 } } }], ['options.useCurseOfElements', false]],
+    { builds: ['wrack_ds', 'destro_incin_ds'], races: ['orc', 'undead'], has: ['row:trinket:278304'] }),
+  S('v251 Prism of Duality and Soulrip Staff against an Elf, Havoc, 3 targets multi-DoT, 300 s', [['gearBuilder', { on: true, slots: { trinket1: { id: 278304 }, mainHand: { id: 278229 } } }],
+    ['fight.targets', 3], ['fight.multiDot', true], ['fight.bossType', 'elf'], ['fight.duration', 300]],
+    { builds: ['destro_incin_ds', 'sm_ruin_classic', 'wrack_ds'], fights: 12, has: ['row:trinket:278304', 'row:trinket:278229', 'curseHitX'] }),
+  S("v251 Prism of Duality, another Warlock's Curse of the Elements", [['gearBuilder', { on: true, slots: { trinket1: { id: 278304 } } }], ['debuffs.coeOther.on', true]],
+    { builds: ['demo_pact_succ_sb', 'sm_ruin_classic'], races: ['troll'], has: ['row:trinket:278304'] }),
 ];
+// sim v251: the Undead gear (neck, feet, main hand); Demonheart Raiment with n pieces (head, shoulder, chest, hands, legs, feet)
+function V251_UN() { return { on: true, slots: { neck: { id: 278504 }, feet: { id: 278254 }, mainHand: { id: 278221 } } }; }
+function V251_DH(n) { const s = {}; [['head', 280887], ['shoulder', 280882], ['chest', 280883], ['hands', 280888], ['legs', 280886], ['feet', 280889]].slice(0, n).forEach(x => { s[x[0]] = { id: x[1] }; }); return { on: true, slots: s }; }
 // sim v250: switch the Draconic Infused Emblem's oneBuff in the sim's data (vsFx); returns the undo
 function emblemOneBuff() { const p = WL.TRINKET_FX[22268].proc, was = p.oneBuff; p.oneBuff = !was; return () => { p.oneBuff = was; }; }
 

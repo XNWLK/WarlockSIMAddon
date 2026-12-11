@@ -246,6 +246,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- reach (spell table e.reach: range with Grim Reach / Destructive Reach, Hellfire's radius, Rain of Fire's range + radius) is
   -- at least that: DM.inRange in canCastNow, so the priority falls through to the next action as it does for movement. 0 = off.
   DM.DIST = WL.fightDistance(cfg)
+  -- Life Tap's mana factor (sim v251: Improved Life Tap's % + the sets' tapAt %, Demonheart Raiment 5, added together)
+  DM.TAP = 1 + (tv('improvedLifeTap', 'manaPct') + WL.gearTapPct(cfg)) / 100
   DM.inRange = function(k)
     if DM.DIST == 0 then return true end
     local e = tbl[k]
@@ -987,11 +989,13 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if Rhit() * 100 >= hitNow() then r.misses = r.misses + 1; return end
     r.landed = r.landed + 1
     local amt = (u.min + (u.max - u.min) * Rproc()) * trMult(u)  -- x boss type / zone
+    local sc = u.school
+    if type(sc) == 'table' then sc = WL.pickSchool(sc, Rproc()) end   -- sim v251: Prism of Duality - Nature or Arcane at random
     local xt = (ti or 0) > 1
     local coe
     if xt then coe = xDebLeft(ti, 'coe') > 0 else coe = buff('coe') end
-    if coe and COE_SCHOOLS[u.school or 'fire'] then amt = amt * (1 + coePct / 100) end   -- not on Holy / Nature
-    if u.school == 'physical' then amt = amt * (1 - armorRed) end   -- Everlook Pathcarver: the boss's armor after debuffs
+    if coe and COE_SCHOOLS[sc or 'fire'] then amt = amt * (1 + coePct / 100) end   -- not on Holy / Nature
+    if sc == 'physical' then amt = amt * (1 - armorRed) end   -- Everlook Pathcarver: the boss's armor after debuffs
     local crit = Rcrit() * 100 < stats.critPct
     if crit then amt = amt * cb.critMultiplier end
     deal(key, amt, crit, false, xt and ti or nil)
@@ -1905,7 +1909,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function lifeTap(moving)
     if not canTap() then resHealth.blocked = resHealth.blocked + 0.1; res.idle = res.idle + 0.1; scheduleDecide(S.t + 0.1); return end
     loseHealth(HL.tapHp, 'tap')
-    local gain = (SPELLS.lifeTap.manaBase + stats.spi + (TRX and TR.spi() or 0)) * (1 + tv('improvedLifeTap', 'manaPct') / 100)
+    local gain = (SPELLS.lifeTap.manaBase + stats.spi + (TRX and TR.spi() or 0)) * DM.TAP
     local before = S.mana
     S.mana = min(stats.maxMana, S.mana + gain)
     res.lifeTaps = res.lifeTaps + 1; res.manaFromTaps = res.manaFromTaps + (S.mana - before)
@@ -1967,7 +1971,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- 6 s have no rate yet (the opening DoTs): everything counts as needed.
   S.manaStart = stats.maxMana; S.tapMana = 0
   S.manaNeedLeft = function() if S.t < 6 then return huge end; return max(0, (S.manaStart - S.mana + S.tapMana) / S.t) * S.remaining end
-  S.tapGain = function() return (SPELLS.lifeTap.manaBase + stats.spi + (TRX and TR.spi() or 0)) * (1 + tv('improvedLifeTap', 'manaPct') / 100) end
+  S.tapGain = function() return (SPELLS.lifeTap.manaBase + stats.spi + (TRX and TR.spi() or 0)) * DM.TAP end
   S.maxMana = stats.maxMana
   local petAct, petSpellHit, petSwing
   do

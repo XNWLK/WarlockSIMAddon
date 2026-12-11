@@ -181,6 +181,29 @@ do
   same(clash(19325, { 'Unique' }, 1003, {}), 'false', "Don Julio's Band and a plain ring")
   same(clash(19325, { 'Unique' }, nil, nil), 'false', 'an empty slot')
 end
+-- sim v251: spell power against one kind of enemy. Its line ("Increases damage done to Undead by magical spells ...") is no
+-- plain stat (the fight adds it from the item's id, WL.ITEM_FX / WL.TRINKET_FX equip, only with that Boss type): Footwraps of
+-- the Fallen Watch have 19 plain and 19 against Undead -> 19 counted once, the Undead line not as a stat; the set's line
+-- (Demonheart Raiment 4, against Demons) is the set's; the set changes say when such a bonus starts or ends.
+do
+  local st, unk = WL.itemStats(nil, { 'Footwraps of the Fallen Watch', '+20 Stamina', '+14 Spirit', 'Equip: Increases damage and healing done by magical spells and effects by up to 19.',
+    'Equip: Increases damage done to Undead by magical spells and effects by up to 19.' }, S, pct)
+  check('Footwraps: the plain 19 once', { sp = st.sp, spi = st.spi }, { sp = 19, spi = 14 })
+  n = n + 1; if #unk ~= 1 or not unk[1]:find('Undead', 1, true) then bad[#bad + 1] = 'Footwraps: the Undead line left to the fight: ' .. table.concat(unk, ' / ') end
+  st = WL.itemStats(nil, { "Gharalis' Nightmare", 'Equip: +42 Attack Power against Undead.', 'Equip: Increases damage done to Undead by magical spells and effects by up to 23.' }, S, pct)
+  check("Gharalis' Nightmare: no plain stat", st, {})
+  st = WL.itemStats(nil, { 'Old Gloomlurker Eye', 'Equip: Increases damage done to Elementals by magical spells and effects by up to 35.' }, S, pct)
+  check('Old Gloomlurker Eye: no plain stat', st, {})
+  st = WL.itemStats(nil, { 'Demonheart Boots', 'Equip: Increases damage and healing done by magical spells and effects by up to 18.', '(4) Set: Increases damage done by your spells and effects by up to 21 when fighting Demons.',
+    '(4) Set: Increases damage and healing done by magical spells and effects by up to 14.', '(5) Set: Your Life Tap generates 20% more Mana at no additional Health cost.' }, S, pct)
+  check('Demonheart Boots: the set lines are the set\\'s', st, { sp = 18 })
+  local dh = { [1] = 280887, [3] = 280882, [5] = 280883, [10] = 280888 }
+  local dh5 = WL.copy(dh); dh5[7] = 280886
+  local sc = WL.setChange(dh, dh5)
+  n = n + 1; if not (sc and sc.fx and sc.names[1]:find('4 -> 5', 1, true)) then bad[#bad + 1] = 'Demonheart Raiment 4 -> 5 (Life Tap): no set change' end
+  sc = WL.setChange({ [13] = 17064 }, { [13] = 17064, [14] = 278476 })
+  n = n + 1; if not (sc and sc.fx) then bad[#bad + 1] = 'Scale of the Gods 1 -> 2: no set change' end
+end
 -- every equip location maps to slots that exist
 for loc, slots in pairs(WL.ITEM_SLOTS) do n = n + 1; for _, s in ipairs(slots) do if s < 1 or s > 18 then bad[#bad + 1] = loc .. ' slot ' .. s end end end
 return n .. '|' .. table.concat(bad, '\\n')
