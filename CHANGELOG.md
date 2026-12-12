@@ -11,6 +11,8 @@ What changed in each version, newest first. Download a version from the
   Divine Spirit up nothing changes; without them the Owl's Intellect and the Sages' Spirit are no longer added.
 - The Mongoose on your character is found and its crit counted once. Settings saved with both the Owl and the Sages on
   count the Owl, as on the website.
+- From the website (its v261): the Full buffs preset gives Wizard Oil instead of Brilliant Wizard Oil and no Spirit of
+  Zanza (neither is in the game).
 
 ## v0.19.13
 
