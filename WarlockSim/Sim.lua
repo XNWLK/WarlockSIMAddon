@@ -1232,6 +1232,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local u, st = x.fx.use, trs[x.slot]
     if not u or not ready('tr:' .. x.slot) or S.t >= dur - EPS or not WL.fxOn(cfg, u) then return false end   -- an onlyVs effect is not used where it does nothing
     if u.range and not WL.inReach(cfg, u.range) then return false end   -- sim v249: the Everlook Pathcarver's 8 yd at your distance
+    if WL.itemSummonOff(cfg, u) then return false end          -- sim v257: a summon (Book of the Dead's Skeleton ...) only with cfg.itemSummons on
     cds['tr:' .. x.slot] = S.t + u.cd
     if u.duration then st.upTo = S.t + u.duration * (u.durZones and trMult({ zones = u.durZones }) or 1); st.n = 0 end   -- Golden Banana: longer in Forest areas
     local r = row('trinket:' .. x.id)
@@ -1282,6 +1283,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local u = x.fx.use
     return u ~= nil and u.kind ~= 'mana' and (TRU[x.slot] or 'cds') ~= 'never' and ready('tr:' .. x.slot) and S.t < dur - EPS and WL.fxOn(cfg, u)
       and (u.range == nil or WL.inReach(cfg, u.range))             -- sim v249: out of its range at your distance: never used
+      and not WL.itemSummonOff(cfg, u)                             -- sim v257: a summon only with cfg.itemSummons on
   end
   S.trinketReady = function()
     for i = 1, NTRK do if trAplOk(TRK[i]) then return true end end

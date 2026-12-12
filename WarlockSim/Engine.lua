@@ -989,6 +989,11 @@ function WL.equippedTrinkets(cfg)
   for i = 1, #it do if it[i].fx.use then out[#out + 1] = it[i] end end
   return out
 end
+-- Sim v257 (data/trinkets.js): an on-use that summons a creature (use.summon: Book of the Dead's and Ancient Cornerstone
+-- Grimoire's Summoned Skeleton, Zarla's Snack Pouch's Black Dragon Whelp, Cannonball Runner's Scarlet Cannon) is only used
+-- with cfg.itemSummons on. Off (the default; a config without the setting too): the item brings its stats, never its creature.
+function WL.itemSummonsOn(cfg) return (cfg and cfg.itemSummons) and true or false end
+function WL.itemSummonOff(cfg, u) return (u and u.summon) and not WL.itemSummonsOn(cfg) or false end
 -- The item in a gear-builder slot entry, or nil: a custom item ({ custom = { slot, ... } }), else WL.ITEMS[id] when the
 -- item list is loaded (the website's WL.gearItem; the addon has no item list, so an entry by id alone is unknown here).
 function WL.gearItem(entry)

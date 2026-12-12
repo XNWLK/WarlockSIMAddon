@@ -400,6 +400,15 @@ function WL.fxCountedText(fx, cfg)
   if fx.prepull then return WL.prepullText(fx) end
   if not (fx.proc or fx.use or fx.equip) then return nil end
   local p = fx.proc or fx.use or fx.equip
+  local u = fx.use
+  if u and u.summon and not fx.proc and not fx.equip then         -- sim v257: a summon counts only with Count item summons on
+    if WL.itemSummonOff(cfg, u) then
+      local d = WL.ITEM_SUMMON_DPS and WL.ITEM_SUMMON_DPS[fx.name]
+      return 'its stats only. Its ' .. u.summon .. ' is not counted (Count item summons is off, Raid setup)' ..
+        (d and ('; it would add about ' .. d .. ' DPS in a 3 minute fight') or '')
+    end
+    return 'what it does is played in the fight (its ' .. u.summon .. ': Count item summons is on, Raid setup)'
+  end
   local t = 'what it does is played in the fight'
   if (p.onlyVs or p == fx.equip) and type(p.vs) == 'table' then   -- sim v251: an equip bonus with vs counts only against those too
     local names = {}
@@ -410,13 +419,18 @@ function WL.fxCountedText(fx, cfg)
   return t
 end
 -- The names of what counts in the fight beyond plain stats, e.g. { 'The Black Book', 'Revelation' }. inFight: without the
--- items that are used before the pull only.
-function WL.wornEffectNames(worn, inFight)
-  local gb, out = WL.wornGearBuilder(worn), {}
-  if not gb then return out end
+-- items that are used before the pull only, and without an item whose only effect is a summon while Count item summons is
+-- off in cfg (default: your settings; sim v257) - those come as a second list, e.g. { "Book of the Dead's Summoned Skeleton" }.
+function WL.wornEffectNames(worn, inFight, cfg)
+  local gb, out, off = WL.wornGearBuilder(worn), {}, {}
+  if not gb then return out, off end
   local c = { gearBuilder = gb }
   local t, e = WL.equippedTrinkets(c), WL.equippedEnchantFx(c)
-  for i = 1, #t do out[#out + 1] = t[i].fx.name end
+  for i = 1, #t do
+    local fx = t[i].fx
+    if inFight and not fx.proc and not fx.equip and WL.itemSummonOff(cfg or WL.cfg, fx.use) then off[#off + 1] = fx.name .. "'s " .. fx.use.summon
+    else out[#out + 1] = fx.name end
+  end
   for i = 1, #e do out[#out + 1] = e[i].fx.name end
   local it = WL.equippedItemFx(c)
   for i = 1, #it do if not it[i].fx.use and not (inFight and it[i].fx.prepull) then out[#out + 1] = it[i].fx.name end end   -- an on-use one (Book of the Dead) is in t already
@@ -432,7 +446,7 @@ function WL.wornEffectNames(worn, inFight)
       for k in pairs(t) do if cnt >= tonumber(k) and not had[sf.name] then had[sf.name] = true; out[#out + 1] = sf.name .. ' (set bonus)' end end
     end
   end
-  return out
+  return out, off
 end
 -- A short text of the effects in a config, for cache keys (the settings snapshot leaves them out).
 function WL.fxKey(cfg)

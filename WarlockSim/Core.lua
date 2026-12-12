@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.19.12'
+WL.VERSION = '0.19.13'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -55,6 +55,9 @@ local function initDB()
   WL.db = db
   WL.cfg = WL.newConfig()
   if type(db.settings) == 'table' then pcall(WL.applySettings, WL.cfg, copy(db.settings)) end
+  -- Count item summons (sim v257) is off by default. A website code from before it opens with it on (it counted the summons
+  -- then), but settings saved here before it had no say in it: they get the default. Saved again, they hold it.
+  if type(db.settings) == 'table' and type(db.settings.itemSummons) ~= 'boolean' then WL.cfg.itemSummons = WL.DEFAULT_CONFIG.itemSummons end
   -- The default fight was 120 s (v0.6 to v0.9.6); it is 180 s now. Saved settings always hold the length, so a saved 120 is
   -- moved over once; a length set by hand afterwards stays.
   if WL.cfg.fight.duration == 120 and db.options.fightDefault ~= 180 then WL.cfg.fight.duration = WL.DEFAULT_CONFIG.fight.duration end

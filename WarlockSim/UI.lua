@@ -482,8 +482,9 @@ local function characterTip()
       ((ch.state and ch.state.prepull == true) and ' It was on you while you were read, so it was taken off your numbers: it counts once.' or '')
   end
   if ch.weaponEffect then lines[#lines + 1] = 'Your weapon has a temporary effect (stone or oil): its bonus is in your numbers.' end
-  local fx = WL.wornEffectNames(ch.worn, true)
+  local fx, fxOff = WL.wornEffectNames(ch.worn, true, WL.cfg)
   if #fx > 0 then lines[#lines + 1] = 'What these do counts in the fight: ' .. table.concat(fx, ', ') .. ' (when trinkets are used: Raid setup).' end
+  if #fxOff > 0 then lines[#lines + 1] = 'Not counted, only the item\'s stats: ' .. table.concat(fxOff, ', ') .. ' (Count item summons is off: Raid setup).' end
   if #lines == 1 then lines[#lines + 1] = 'Nothing besides your numbers.' end
   return table.concat(lines, '\n')
 end
@@ -1288,6 +1289,10 @@ local function buildRaidPage(p)
   r = row(24, 'fight')
   place(r, keep(Check(r, 'Keep Curse of the Elements up', function() return WL.cfg.options.useCurseOfElements end, function(v) WL.cfg.options.useCurseOfElements = v end,
     'Your Curse of the Elements on the boss. It comes first in every ready build, because the other casters of the raid need it at once, and it is cast again when 3 seconds or less are left.\n\nOff: you never cast it. If another Warlock keeps it up, tick it under "On the boss" instead.')), 6)
+  -- Count item summons (sim v257; the website's Options, right after Keep Curse of the Elements up)
+  r = row(24, 'fight')
+  place(r, keep(Check(r, 'Count item summons (Book of the Dead, Zarla\'s Snack Pouch)', function() return WL.cfg.itemSummons == true end, function(v) WL.cfg.itemSummons = v end,
+    'On: items whose use summons a creature use it in the fight: Book of the Dead and Ancient Cornerstone Grimoire (a Summoned Skeleton), Zarla\'s Snack Pouch (a Black Dragon Whelp) and Cannonball Runner (a Scarlet Cannon).\n\nOff: they bring only their stats; the item panel says how much the creature would add. Off is the sim\'s setting, because you often cannot use them in a raid.\n\nA settings code from the website made before this choice existed turns it on: the creatures counted then.')), 6)
   header('fightMore', 'More fight settings', 'Precast, your distance to the boss, movement, hits taken, the Imp\'s Fire Shield on the tank, adds for Soul Harvesting, latency, your reaction after a channel, what your leech spells heal, your Demon Armor.')
   r = row(24, 'fightMore')
   label(r, 'Precast', 8)

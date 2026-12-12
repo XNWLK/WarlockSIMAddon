@@ -598,6 +598,35 @@ step('sim v249: Raid setup - your distance to the boss (after Precast, before Mo
   W.saveSettings(); MOCK.fire('ADDON_LOADED', 'WarlockSim'); assert(F().distance == 20, 'kept over a reload')
   MOCK.click("Back to the sim's settings"); assert(F().distance == 0, 'back to 0')
   return 'distance row ok'`);
+step('sim v257: Raid setup - Count item summons (after Keep Curse of the Elements up), saved settings, codes, the worn-effect texts', `local W = WLX
+  W.selectPage('raid'); W.refresh()
+  local l = MOCK.find('FontString', "Count item summons (Book of the Dead, Zarla's Snack Pouch)"); local b
+  for _, f in ipairs(MOCK.frames) do if f.parent == l.parent and f.__kind == 'CheckButton' then b = f end end
+  assert(b, 'no check box'); assert(b.checked == false and W.cfg.itemSummons == false, 'off at first (the sim\\'s setting)')
+  local function y(o) return o.points[1][5] end
+  local coe = MOCK.find('FontString', 'Keep Curse of the Elements up').parent
+  assert(y(coe) > y(l.parent), 'below Keep Curse of the Elements up')
+  b.scripts.OnEnter(b); local tip = GameTooltip.text; b.scripts.OnLeave(b)
+  for _, n in ipairs({ 'Book of the Dead', 'Ancient Cornerstone Grimoire', "Zarla's Snack Pouch", 'Cannonball Runner' }) do assert(tip:find(n, 1, true), 'the tip names ' .. n .. ': ' .. tip) end
+  assert(not tip:find('%[A%d') and not tip:find('round %d') and not tip:find('%.js') and not tip:find('%.lua') and not tip:find('itemSummons', 1, true), 'nothing internal: ' .. tip)
+  b:SetChecked(true); b.scripts.OnClick(b); assert(W.cfg.itemSummons == true, 'ticked')
+  assert(W.characterConfig().itemSummons == true, 'your character is simmed with it')
+  assert(W.settingsSnapshot(W.cfg).itemSummons == true, 'in the settings code')
+  W.saveSettings(); MOCK.fire('ADDON_LOADED', 'WarlockSim'); assert(W.cfg.itemSummons == true, 'kept over a reload')
+  W.db.settings.itemSummons = nil; MOCK.fire('ADDON_LOADED', 'WarlockSim'); assert(W.cfg.itemSummons == false, 'settings saved before it: the default (off)')
+  local snap = W.settingsSnapshot(W.cfg); snap.itemSummons = nil; W.applySettings(W.cfg, snap); assert(W.cfg.itemSummons == true, 'a website code from before it: on')
+  snap.itemSummons = false; W.applySettings(W.cfg, snap); assert(W.cfg.itemSummons == false, 'a code with it off')
+  -- what the character page and the item panel say about a summon
+  local worn = { offHand = 13353, trinket1 = 276744 }
+  local on, off = W.wornEffectNames(worn, true, W.cfg)
+  assert(#on == 0 and #off == 2 and table.concat(off, ','):find("Book of the Dead's Summoned Skeleton", 1, true), 'off: not in what counts: ' .. table.concat(on, ',') .. ' / ' .. table.concat(off, ','))
+  local t = W.fxCountedText(W.ITEM_FX[13353], W.cfg); assert(t:find('not counted', 1, true) and t:find('12 DPS', 1, true), t)
+  W.cfg.itemSummons = true
+  on, off = W.wornEffectNames(worn, true, W.cfg); assert(#on == 2 and #off == 0, 'on: counted')
+  assert(#W.wornEffectNames(worn) == 2, 'the sheet numbers still see both items')
+  local t2 = W.fxCountedText(W.TRINKET_FX[276744], W.cfg); assert(t2:find('played in the fight', 1, true) and t2:find('Black Dragon Whelp', 1, true), t2)
+  MOCK.click("Back to the sim's settings"); assert(W.cfg.itemSummons == false and b.checked == false, 'back to off')
+  return 'item summons row ok; ' .. t`);
 step('what if: +10 spell power gains, a typed change, nothing entered', `WLX.db.options.fights = 30; MOCK.click("+10 SP"); assert(WLX.jobRunning(), "no sim"); ${pump}
   local r = WLX.lastResult; assert(r.kind == "whatif" and r.diff > 0 and r.err >= 0, "kind / diff: " .. tostring(r.kind) .. " " .. tostring(r.diff))
   assert(MOCK.findLike("FontString", "What if %+10 spell power"), "what changed is shown"); assert(MOCK.findLike("FontString", "DPS for each 1 spell power"), "per point")

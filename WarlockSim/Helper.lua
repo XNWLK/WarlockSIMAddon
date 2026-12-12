@@ -404,7 +404,7 @@ function H.extras(C, P, S, key, idx)
     local x = C.trinkets[i]
     local u = x.fx.use
     local pol = ((C.cfg.options.trinketUse or {})[x.slot]) or 'cds'
-    if u and u.kind ~= 'mana' and pol ~= 'never' and not ((P.cds['tr:' .. x.slot] or 0) > P.t + EPS) then
+    if u and u.kind ~= 'mana' and pol ~= 'never' and not WL.itemSummonOff(C.cfg, u) and not ((P.cds['tr:' .. x.slot] or 0) > P.t + EPS) then   -- a summon: only with Count item summons on, as the sim
       local ok = pol == 'ready' or (pol == 'cds' and may(u.cd, u.duration)) or (pol == 'execute' and S.targetHpPct < C.cfg.fight.executePct)
       if ok then out[#out + 1] = { item = x.id, label = x.fx.name } end
     end

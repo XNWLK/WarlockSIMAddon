@@ -182,6 +182,27 @@ for (const gm of ['p1Bis', 'preBis', 'maxBis']) {
   });
 }
 
+// sim v257: Count item summons (itemSummons, off by default). A code without it (made before) opens with it on, whatever is
+// set now, on both sides; a code with it keeps its value both ways.
+{
+  const oldSnap = norm(WL.settingsSnapshot(norm(WL.DEFAULT_CONFIG))); delete oldSnap.itemSummons;
+  assert.strictEqual(WL.DEFAULT_CONFIG.itemSummons, false, 'off by default');
+  const withIt = v => { const s = norm(oldSnap); s.itemSummons = v; return s; };
+  [[oldSnap, true, false], [oldSnap, true, true], [withIt(true), true, false], [withIt(false), false, true]].forEach(([s, want, now]) => {
+    const code = 'WFS1:' + b64(JSON.stringify(s));
+    const back = host.eval('local o = WLX.decodeSettings(' + q(code) + '); local c = WLX.copy(WLX.DEFAULT_CONFIG); c.itemSummons = ' + now + '; local u = WLX.applySettings(c, o); ' +
+      'return #u .. "|" .. tostring(c.itemSummons) .. "|" .. WLX.encodeSettings(c)').split('|');
+    assert.strictEqual(back[0], '0', 'unknown settings with item summons');
+    assert.strictEqual(back[1], String(want), 'item summons out of ' + JSON.stringify(s.itemSummons));
+    const c2 = norm(WL.DEFAULT_CONFIG); c2.itemSummons = now; WL.applySettings(c2, WL.decodeSettings(code));
+    assert.strictEqual(c2.itemSummons, want, 'the page does the same');
+    assert.strictEqual(JSON.parse(unb64(back[2].slice(5))).itemSummons, want, 'in the addon\'s code');
+    const c3 = norm(WL.DEFAULT_CONFIG); assert.strictEqual(WL.applySettings(c3, WL.decodeSettings(back[2])).length, 0);
+    assert.strictEqual(c3.itemSummons, want, 'the page reads the addon\'s code');
+    n++;
+  });
+}
+
 // sim v238: a build's spell ranks (build.ranks, "rk" in the code): page -> addon -> page, the same cleaning on both sides,
 // a code without them has none, and the addon's own code with ranks reads on the page
 {

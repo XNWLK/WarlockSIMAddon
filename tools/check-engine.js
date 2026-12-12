@@ -322,7 +322,7 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
   S('cooldowns before Doom: 192 s, not the length of the single fight', [['fight.duration', 192], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 21891 }, trinket2: { id: 21473 } } }]], { has: ['early:Shard of the Fallen Star'], builds: ['destro_incin_succ', 'sm_ruin_classic'], races: ['orc', 'troll'] }),
   S('cooldowns before Doom: 200 s, every race', [['fight.duration', 200], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['gearBuilder', { on: true, slots: { trinket1: { id: 272438 }, trinket2: { id: 19957 } } }]], { has: ["early:Hazza'rah's Charm of Destruction", 'early:Major Spellblasting Potion', 'early:Power Infusion', 'early:Berserking'], builds: ['destro_incin_succ'] }),
   S('cooldowns before Doom: 240 s, two Priests', [['fight.duration', 240], ['buffs.powerInfusion.on', true], ['consumables.majorSpellblasting.on', true], ['buffs.powerInfusion.count', 2], ['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 272439 } } }]], { has: ['early:Talisman of Ephemeral Power', 'early:Power Infusion', 'early:Berserking'], builds: ['destro_incin_succ'], races: ['orc', 'troll'] }),
-  S('cooldowns before Doom: Book of the Dead, 100 s', [['fight.duration', 100], ['consumables.elementalPurging.on', true], ['fight.bossType', 'elemental'],
+  S('cooldowns before Doom: Book of the Dead, 100 s', [['fight.duration', 100], ['consumables.elementalPurging.on', true], ['fight.bossType', 'elemental'], ['itemSummons', true],   // sim v257: its Skeleton only with Count item summons on
     ['gearBuilder', { on: true, slots: { offHand: { id: 13353 }, trinket1: { id: 274615 } } }]], { has: ['early:Book of the Dead'], builds: ['destro_incin_succ'], races: ['orc', 'troll'] }),
   S('cooldowns before Doom: Elemental Purging, 160 s', [['fight.duration', 160], ['consumables.elementalPurging.on', true], ['fight.bossType', 'elemental'],
     ['gearBuilder', { on: true, slots: { offHand: { id: 13353 }, trinket1: { id: 274615 } } }]], { has: ['early:Potion of Elemental Purging', 'early:Blood Fury'], builds: ['destro_incin_succ'], races: ['orc', 'troll'] }),
@@ -630,7 +630,32 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['destro_incin_ds', 'sm_ruin_classic', 'wrack_ds'], fights: 12, has: ['row:trinket:278304', 'row:trinket:278229', 'curseHitX'] }),
   S("v251 Prism of Duality, another Warlock's Curse of the Elements", [['gearBuilder', { on: true, slots: { trinket1: { id: 278304 } } }], ['debuffs.coeOther.on', true]],
     { builds: ['demo_pact_succ_sb', 'sm_ruin_classic'], races: ['troll'], has: ['row:trinket:278304'] }),
+  // sim v257: Count item summons (cfg.itemSummons, off by default) - the items whose use summons a creature (Book of the Dead and
+  // Ancient Cornerstone Grimoire: Summoned Skeleton; Zarla's Snack Pouch: Black Dragon Whelp; Cannonball Runner: Scarlet Cannon)
+  // only use it with it on. Off: the same fights with it on differ (vsDiff), no summon row; on: the rows are there.
+  S('v257 item summons off: Book of the Dead and Zarlas Snack Pouch, differs from on', [['gearBuilder', { on: true, slots: { offHand: { id: 13353 }, trinket1: { id: 276744 } } }],
+    ['options.trinketUse', { trinket1: 'ready', offHand: 'ready' }], ['itemSummons', false]],
+    { builds: ['demo_pact_succ_sb', 'wrack_ds', 'destro_incin_imp'], races: ['orc', 'human'], vs: [['itemSummons', true]], has: ['vsDiff'], hasNot: ['row:trinket:13353', 'row:trinket:276744'] }),
+  S('v257 item summons off: Cannonball Runner vs undead, Activate trinket', [['gearBuilder', { on: true, slots: { trinket1: { id: 13382 }, trinket2: { id: 18820 } } }], ['fight.bossType', 'undead'], ['itemSummons', false]],
+    { vs: [['itemSummons', true]], has: ['vsDiff', 'use:Talisman of Ephemeral Power'], hasNot: ['row:trinket:13382'] }),
+  S('v257 item summons on: Ancient Cornerstone Grimoire, Cannonball Runner', [['gearBuilder', { on: true, slots: { offHand: { id: 17067 }, trinket1: { id: 13382 } } }], ['itemSummons', true]],
+    { has: ['row:trinket:17067', 'row:trinket:13382'] }),
+  S('v257 item summons off: Ancient Cornerstone Grimoire', [['gearBuilder', { on: true, slots: { offHand: { id: 17067 } } }], ['itemSummons', false]],
+    { builds: ['demo_pact_succ_sb', 'wrack_ds'], vs: [['itemSummons', true]], has: ['vsDiff'], hasNot: ['row:trinket:17067'] }),
 ];
+// sim v257: every older scene that wears a summon item (and does not set the switch itself) is played once more with Count item
+// summons on, so that the summons keep their coverage; the scene itself (off, the default) must not show their rows.
+{
+  const SUMMON_IDS = [13353, 17067, 13382, 276744];
+  const worn = sc => { const gb = (sc.patch.find(p => p[0] === 'gearBuilder') || [])[1]; if (!gb || !gb.on) return [];
+    return Object.keys(gb.slots || {}).map(k => { const e = gb.slots[k]; return e.id != null ? e.id : e.custom && e.custom.id; }).filter(id => SUMMON_IDS.indexOf(id) >= 0); };
+  scenes.slice().forEach(sc => {
+    const ids = worn(sc);
+    if (!ids.length || sc.patch.some(p => p[0] === 'itemSummons')) return;
+    if (!sc.noRow) sc.hasNot = (sc.hasNot || []).concat(ids.map(id => 'row:trinket:' + id));
+    scenes.push(Object.assign({}, sc, { name: sc.name + ' (item summons on)', patch: sc.patch.concat([['itemSummons', true]]), hasNot: (sc.hasNot || []).filter(k => !/^row:trinket:/.test(k) || ids.indexOf(+k.slice(12)) < 0) }));
+  });
+}
 // sim v251: the Undead gear (neck, feet, main hand); Demonheart Raiment with n pieces (head, shoulder, chest, hands, legs, feet)
 function V251_UN() { return { on: true, slots: { neck: { id: 278504 }, feet: { id: 278254 }, mainHand: { id: 278221 } } }; }
 function V251_DH(n) { const s = {}; [['head', 280887], ['shoulder', 280882], ['chest', 280883], ['hands', 280888], ['legs', 280886], ['feet', 280889]].slice(0, n).forEach(x => { s[x[0]] = { id: x[1] }; }); return { on: true, slots: s }; }

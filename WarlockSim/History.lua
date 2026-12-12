@@ -109,6 +109,8 @@ local function buildContext(snap)
   ch.gear = WL.gearFromSheet(ch.sheet, ch.state, ch.worn)
   local base = WL.newConfig()
   WL.applySettings(base, copy(snap.set))
+  -- a kill saved before Count item summons (sim v257): the addon's own settings then had no say in it, so the default (as Core.lua)
+  if type(snap.set) == 'table' and type(snap.set.itemSummons) ~= 'boolean' then base.itemSummons = WL.DEFAULT_CONFIG.itemSummons end
   local given
   if snap.tpl then given = WL.decodeBuild(snap.tpl); if given then given.key = o.template or 'import' end end
   local build, notes, tpl = WL.characterBuildNow(ch, o, given, base)

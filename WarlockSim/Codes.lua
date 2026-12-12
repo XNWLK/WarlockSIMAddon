@@ -220,7 +220,8 @@ function WL.settingsSnapshot(c)
     bossArmor = c.combat.bossArmor,
     resist = c.combat.targetResist, levelResist = (c.combat.levelResist and c.combat.levelResist.on) and true or false,
     resModel = c.combat.resistModel or 'classic',
-    gm = 'custom',                                            -- the website's gear mode: the addon always fights in its own gear numbers
+    itemSummons = c.itemSummons and true or false,            -- sim v257: Count item summons
+    gm = 'custom',                                           -- the website's gear mode: the addon always fights in its own gear numbers
   }
 end
 -- Gear codes ("WFG1:", the website's gear builder): the addon only makes them, from what you wear (ItemUI.lua, WL.gearCode).
@@ -313,6 +314,9 @@ function WL.applySettings(c, o)
   end
   if type(o.levelResist) == 'boolean' and c.combat.levelResist then c.combat.levelResist.on = o.levelResist end
   if o.resModel == 'fitted' or o.resModel == 'classic' then c.combat.resistModel = o.resModel end   -- a code without it keeps yours
+  -- Sim v257: Count item summons is off by default; a code from before it counted the items' summoned creatures (Book of the
+  -- Dead, Zarla's Snack Pouch, Cannonball Runner), so it opens with it on. (Saved settings from before: Core.lua, the default.)
+  if type(o.itemSummons) == 'boolean' then c.itemSummons = o.itemSummons else c.itemSummons = true end
   for k, b in pairs(c.buffs or {}) do                         -- counts: a code without them sets 1
     if b.count ~= nil then
       local n = type(o.counts) == 'table' and o.counts[k]
