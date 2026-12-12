@@ -436,7 +436,7 @@ do
   n = n + 1
   if #WL.equippedTrinkets({ gearBuilder = { on = true, slots = { mainHand = { custom = { id = 2, slot = 'twoHand' } }, offHand = { id = 13353 } } } }) ~= 0 then bad[#bad + 1] = 'Book of the Dead under a two-hander' end
 end
--- consumables on you: those of state.consumables are taken off and come back as the sim's own (Elixir of the Owl and of Sages
+-- consumables on you: those of state.consumables are taken off and come back as the sim's own (Elixir of the Owl, of Sages, of the Mongoose
 -- with their one crit bonus, Arcane Intellect over the Owl's Intellect); any other stays in the numbers
 do
   local function sheetOf(build, race, cfg)
@@ -451,7 +451,8 @@ do
     cfg.gear = WL.copy(gear); cfg.gear.critIncludesAll = false
     return cfg
   end
-  local sets = { { 'elixirOwl' }, { 'elixirSages' }, { 'elixirOwl', 'elixirSages' }, { 'cerebralCortex' }, { 'elixirOwl', 'elixirSages', 'cerebralCortex' } }
+  local sets = { { 'elixirOwl' }, { 'elixirSages' }, { 'elixirOwl', 'elixirSages' }, { 'cerebralCortex' }, { 'elixirOwl', 'elixirSages', 'cerebralCortex' },
+    { 'elixirMongoose' }, { 'elixirMongoose', 'elixirOwl' }, { 'elixirSages', 'elixirMongoose' }, { 'elixirOwl', 'elixirSages', 'elixirMongoose', 'cerebralCortex' } }
   for _, bk in ipairs({ 'wrack_ds', 'destro_incin_succ' }) do
     local build = WL.copy(WL.BUILD_BY_KEY[bk]); build.oil = 'none'
     for _, race in ipairs({ 'human', 'gnome' }) do
@@ -480,6 +481,24 @@ do
   local function read(buffs, cons) return WL.computeStats(build, 'human', config(g, buffs, cons)) end
   same(read({}, { elixirOwl = true, elixirSages = true }).critPct, both.critPct, 'Sages ticked, the Owl on you')
   same(read({ arcaneIntellect = true }, { elixirOwl = true }).int, stats({ arcaneIntellect = true }, {}).int, 'Arcane Intellect ticked, the Owl on you')
+  -- sim v260: Owl, Sages and Elixir of the Mongoose are one slot ('critElixir'), one crit bonus ('elixirCrit'); the Mongoose's
+  -- Agility is nothing for a Warlock (not in the data, not in the spell crit read off the sheet)
+  local mongoose = stats({}, { elixirMongoose = true })
+  same(mongoose.critPct - none.critPct, 2, 'the crit of the Mongoose'); same(mongoose.int, none.int, 'the Mongoose: no Intellect'); same(mongoose.spi, none.spi, 'the Mongoose: no Spirit')
+  same(stats({}, { elixirMongoose = true, elixirOwl = true }).critPct, owl.critPct, 'the crit of the Mongoose and the Owl adds up')
+  for _, k in ipairs({ 'elixirOwl', 'elixirSages', 'elixirMongoose' }) do
+    local c = WL.DEFAULT_CONFIG.consumables[k]
+    n = n + 1; if not c or c.group ~= 'critElixir' or c.critGroup ~= 'elixirCrit' or c.critPct ~= 2 then bad[#bad + 1] = k .. ': not in the crit elixir slot with its 2% crit' end
+  end
+  n = n + 1; if WL.DEFAULT_CONFIG.consumables.elixirMongoose.agi or WL.DEFAULT_CONFIG.consumables.elixirMongoose.elixirStats then bad[#bad + 1] = 'the Mongoose has stats the sim does not give it' end
+  local all3 = config(gears[2], {}, { elixirOwl = true, elixirSages = true, elixirMongoose = true })
+  n = n + 1; local act = 0; for _, c in ipairs(WL.activeConsumables(all3)) do if c.group == 'critElixir' then act = act + 1; if c.key ~= 'elixirOwl' then bad[#bad + 1] = 'old settings with several crit elixirs: ' .. c.key .. ' counts, not the first (the Owl)' end end end
+  if act ~= 1 then bad[#bad + 1] = 'old settings with several crit elixirs: ' .. act .. ' of them count' end
+  -- read with the Mongoose on you, simmed with the Owl ticked instead (or the Mongoose): its crit is not counted twice
+  local gm = WL.gearFromSheet(sheetOf(build, 'human', config(gears[2], {}, { elixirMongoose = true })), { raceKey = 'human', talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = {}, consumables = { elixirMongoose = true } })
+  same(gm.critPct, gears[2].critPct, 'the Mongoose on you: its crit taken off the sheet')
+  same(WL.computeStats(build, 'human', config(gm, {}, { elixirOwl = true })).critPct, owl.critPct, 'the Owl ticked, the Mongoose on you')
+  same(WL.computeStats(build, 'human', config(gm, {}, { elixirMongoose = true })).critPct, mongoose.critPct, 'the Mongoose ticked and on you')
   -- a flask is no elixir of this kind: it stays in the numbers; what is not a table there is nothing
   local flask = sheetOf(build, 'human', config(gears[2], {}, { flaskSupremePower = true }))
   for _, c in ipairs({ {}, { flaskSupremePower = 'yes' }, 'rubbish', 5 }) do

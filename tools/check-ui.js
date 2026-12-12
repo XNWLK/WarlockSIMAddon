@@ -404,7 +404,7 @@ step('the character is kept over a reload', `local e = WarlockSimDB.chars["Teste
   SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and not WLX.char.restored and WarlockSimDB.chars["Tester-Mock"].char)
   WarlockSimDB.chars["Tester-Mock"].char.simCommit = "old"; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char == nil and WarlockSimDB.chars["Tester-Mock"].char == nil, "a character read under older game rules is kept")
   SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and WarlockSimDB.chars["Tester-Mock"].char.simCommit == WLX.SIM_COMMIT)`);
-step('consumables on you when you are read count once', `assert(MOCK.loaded[13512] and MOCK.loaded[250337] and not MOCK.loaded[13444] and not MOCK.loaded[13603], "asked the game for the items")
+step('consumables on you when you are read count once', `assert(MOCK.loaded[13512] and MOCK.loaded[250337] and MOCK.loaded[13452] and not MOCK.loaded[13444] and not MOCK.loaded[13603], "asked the game for the items")
   local W, C, o = WLX, WLX.cfg.consumables, WLX.db.options
   local keep = { MOCK.auras, GetSpellBonusDamage, UnitStat, GetSpellCritChance, C_Item.GetWeaponEnchantInfo, W.copy(C), W.copy(W.cfg.buffs), o.stone, MOCK.itemSpells }
   local add = { sp = 0, int = 0, spi = 0, crit = 0 }
@@ -437,7 +437,7 @@ step('consumables on you when you are read count once', `assert(MOCK.loaded[1351
   tick('flaskNaturalSwiftness'); s, cfg, notes = sim(); same(s.sp, 862, 'another flask ticked'); same(s.hastePct, h0, 'another flask added'); assert(not cfg.consumables.flaskNaturalSwiftness.on and W.cfg.consumables.flaskNaturalSwiftness.on and has(notes, KIND .. 'Flask of Natural Swiftness.') and not has(notes, AGAIN))
   tick('flaskSupremePower', 'greaterArcaneElixir'); s = sim(); same(s.sp, 897, 'the elixir that is not on you is added')
   -- by the item's spell, when the game knows it (Forever can have other ids); in other words: by its name
-  MOCK.itemSpells = { [13454] = { 'Arkanes', 991 }, [13512] = { 'Hoechste Macht', 992 }, [250337] = { 'Elixir of the Owl', 993 }, [250338] = { 'Elixir of Sages', 994 } }
+  MOCK.itemSpells = { [13454] = { 'Arkanes', 991 }, [13512] = { 'Hoechste Macht', 992 }, [250337] = { 'Elixir of the Owl', 993 }, [250338] = { 'Elixir of Sages', 994 }, [13452] = { 'Elixir of the Mongoose', 995 } }
   on({ { name = 'Arkanes', spellId = 5 }, { name = 'x', spellId = 992 } }, { sp = 185 }); s, cfg, notes = sim(); same(s.sp, 897, 'both on you'); assert(has(notes, AGAIN .. 'Flask of Supreme Power, Greater Arcane Elixir.'), table.concat(notes, ' '))
   -- food: which one cannot be seen
   for _, k in ipairs({ 'bakedSalmon', 'soaringPamplona', 'hotSmokedBass' }) do
@@ -454,9 +454,17 @@ step('consumables on you when you are read count once', `assert(MOCK.loaded[1351
   on({}); tick(); local none = sim()
   on({ owl }, { crit = 2 }); s, cfg, notes = sim(); plain(notes); assert(W.char.state.consumables.elixirOwl and cfg.consumables.elixirOwl.on and not W.cfg.consumables.elixirOwl.on); same(s.int, none.int, 'the Owl under Arcane Intellect'); same(s.critPct, none.critPct + 2, 'the crit of the Owl')
   tick('elixirOwl'); s, cfg, notes = sim(); plain(notes); same(s.critPct, none.critPct + 2, 'the Owl ticked and on you')
-  tick('elixirSages'); same(sim().critPct, none.critPct + 2, 'the Owl on you, Sages ticked: one crit bonus'); same(sim().spi, none.spi + 25 * 1.1, 'the Spirit of Sages')
+  -- sim v260: Owl, Sages and Mongoose are one slot (crit elixir): Sages ticked while the Owl is on you is another of its kind
+  tick('elixirSages'); s, cfg, notes = sim(); same(s.critPct, none.critPct + 2, 'the Owl on you, Sages ticked: one crit bonus'); same(s.spi, none.spi, 'Sages ticked, the Owl on you: not added')
+  assert(not cfg.consumables.elixirSages.on and has(notes, KIND .. 'Elixir of Sages.'), table.concat(notes, ' '))
   tick(); W.cfg.buffs.arcaneIntellect.on = false; same(sim().int, none.int - 31 * 1.1 + 25 * 1.1, 'Arcane Intellect not ticked: the Owl counts'); W.cfg.buffs.arcaneIntellect.on = true
   on({ owl, sages }, { crit = 2, spi = 27.5 }); s = sim(); same(s.critPct, none.critPct + 2, 'both on you'); same(s.spi, none.spi + 27.5, 'Sages on you')
+  -- Elixir of the Mongoose: its crit is taken off the sheet and added by the sim; its Agility is not on a Warlock's spell crit
+  local mongoose = { name = 'Elixir of the Mongoose', spellId = 995 }
+  on({ mongoose }, { crit = 2 }); tick(); s, cfg, notes = sim(); plain(notes); assert(W.char.state.consumables.elixirMongoose and cfg.consumables.elixirMongoose.on and not W.cfg.consumables.elixirMongoose.on); same(s.critPct, none.critPct + 2, 'the crit of the Mongoose'); same(s.int, none.int, 'the Mongoose: no Intellect'); same(s.spi, none.spi, 'the Mongoose: no Spirit')
+  tick('elixirMongoose'); s, cfg, notes = sim(); plain(notes); same(s.critPct, none.critPct + 2, 'the Mongoose ticked and on you')
+  tick('elixirOwl'); s, cfg, notes = sim(); same(s.critPct, none.critPct + 2, 'the Mongoose on you, the Owl ticked: one crit bonus'); assert(not cfg.consumables.elixirOwl.on and has(notes, KIND .. 'Elixir of the Owl.'), table.concat(notes, ' '))
+  on({ { name = 'x', spellId = 17538 } }, { crit = 2 }); MOCK.itemSpells[13452] = nil; tick(); s = sim(); assert(W.char.cons[1] == 'elixirMongoose', 'the Mongoose by its buff'); same(s.critPct, none.critPct + 2, 'the Mongoose by its buff'); MOCK.itemSpells[13452] = { 'Elixir of the Mongoose', 995 }
   MOCK.itemSpells = nil
   -- what the game hides, what is not there
   on({ { name = MOCK.secret(), spellId = 17628 }, { name = 'Supreme Power', spellId = MOCK.secret() } }); C_Item.GetItemSpell, keep.spell = function() return 'x', MOCK.secret() end, C_Item.GetItemSpell; C_Item.GetWeaponEnchantInfo, keep.info = function() return true, 1, 1, MOCK.secret() end, C_Item.GetWeaponEnchantInfo
@@ -520,6 +528,31 @@ step('sim v238: the spell ranks you know - the sim casts no higher one (level 60
   W.selectPage('codes'); box:SetText(W.encodeBuild(t)); MOCK.click('Load the code')
   assert(MOCK.findLike('FontString', 'Spell ranks: Shadow Bolt Rank 3, Shadow Bolt on Shadow Trance Rank 2%.'), 'the loaded ranks named')
   local slot = W.imported[#W.imported].slot; W.removeImportedBuild(slot); W.db.options.template = nil; W.refresh()`);
+step('sim v260: Raid setup - one crit elixir slot (Owl, Sages, Mongoose), the Mongoose in the presets; old settings with Owl and Sages', `local W = WLX
+  local C = W.cfg.consumables; local keep = W.copy(C)
+  local D = W.DEFAULT_CONFIG.consumables
+  assert(W.consumableGroupText('elixirMongoose'):find('Crit elixir: one at a time. Ticking it unticks Elixir of the Owl and Elixir of Sages.', 1, true), W.consumableGroupText('elixirMongoose'))
+  assert(W.consumableGroupText('elixirOwl'):find('Crit elixir: one at a time. Ticking it unticks Elixir of Sages and Elixir of the Mongoose.', 1, true), W.consumableGroupText('elixirOwl'))
+  local function box(name) for _, f in ipairs(MOCK.frames) do if f.__kind == 'CheckButton' and f.label and f.label.text == name then return f end end; error('no check box ' .. name) end
+  local fold = W.db.options.fold.consumables; W.selectPage('raid'); W.db.options.fold.consumables = false; W.refresh()
+  local owl, sages, mon = box(D.elixirOwl.name), box(D.elixirSages.name), box(D.elixirMongoose.name)
+  -- settings from before (saved, or a code): Owl and Sages both on. The fight counts the Owl (the first), as the website
+  -- does; the list shows only the Owl ticked; the settings keep both, as the website's codes do
+  for k in pairs(C) do C[k].on = false end
+  local unknown = W.applySettings(W.cfg, { cons = { 'elixirOwl', 'elixirSages' } }); assert(#unknown == 0)
+  assert(C.elixirOwl.on and C.elixirSages.on and not C.elixirMongoose.on, 'applied as they are')
+  local n = 0; for _, c in ipairs(W.activeConsumables(W.cfg)) do if c.group == 'critElixir' then n = n + 1; assert(c.key == 'elixirOwl') end end; assert(n == 1, 'one crit elixir counts')
+  W.refresh(); assert(owl:GetChecked() and not sages:GetChecked() and not mon:GetChecked(), 'shown: the Owl alone')
+  local code = W.decodeSettings(W.encodeSettings(W.cfg)); local has = {}; for _, k in ipairs(code.cons) do has[k] = true end
+  assert(has.elixirOwl and has.elixirSages, 'the code holds what the settings hold')
+  owl:SetChecked(false); owl.scripts.OnClick(owl); assert(not C.elixirOwl.on and not C.elixirSages.on and not C.elixirMongoose.on, 'unticked: none of the slot left')
+  assert(not owl:GetChecked() and not sages:GetChecked(), 'none shown')
+  C.elixirOwl.on, C.elixirSages.on = true, true; mon:SetChecked(true); mon.scripts.OnClick(mon)
+  assert(C.elixirMongoose.on and not C.elixirOwl.on and not C.elixirSages.on and mon:GetChecked() and not owl:GetChecked(), 'the Mongoose ticked: the others off')
+  sages:SetChecked(true); sages.scripts.OnClick(sages); assert(C.elixirSages.on and not C.elixirMongoose.on and not C.elixirOwl.on, 'Sages ticked: the others off')
+  MOCK.click('Full buffs'); assert(C.elixirMongoose.on and not C.elixirOwl.on and not C.elixirSages.on, 'Full buffs: the Mongoose')
+  C.elixirOwl.on = true; MOCK.click('Default'); assert(C.elixirMongoose.on and not C.elixirOwl.on and not C.elixirSages.on, 'Default: the Mongoose')
+  for k, x in pairs(keep) do C[k].on = x.on end; W.db.options.fold.consumables = fold; W.refresh()`);
 step('sim v238: Raid setup - a consumable names the others of its slot; the leech setting', `local W = WLX
   local t = W.consumableGroupText('cerebralCortex')
   assert(t:find('Blasted Lands: one at a time. Ticking it unticks Gizzard Gum and Lung Juice Cocktail.', 1, true), t)

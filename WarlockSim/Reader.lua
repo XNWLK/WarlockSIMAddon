@@ -77,8 +77,9 @@ end
 local function onSheet(c) return not (c.manaRestore or c.spPotion or c.explosive or c.group == 'stone' or c.vs) end
 local OIL_BY_ENCHANT = { [2627] = 'wizardOil', [2628] = 'brilliantWizardOil', [2685] = 'blessedWizardOil' }
 -- The buff of an item the game does not say the spell of (GetItemSpell is empty until the game has loaded the item).
+-- Elixir of the Mongoose: the classic spell id of its buff (not seen in Forever yet; its buff carries the item's name too).
 local CONSUMABLE_BUFF = { flaskSupremePower = 17628, greaterArcaneElixir = 17539, shadowPower = 11474, firePower = 7844, spiritOfZanza = 24382,
-                          cerebralCortex = 10692, kreegsStout = 22790 }
+                          cerebralCortex = 10692, kreegsStout = 22790, elixirMongoose = 17538 }
 -- The same for buffs whose name is not the item's and whose spell id the sim does not list: their name (the classic names of
 -- the Blasted Lands buffs; not seen in Forever yet). The Rumsey Rums' buffs carry the item's name, which is looked for anyway.
 local CONSUMABLE_BUFF_NAME = { cerebralCortex = 'Infallible Mind', gizzardGum = 'Spiritual Domination', lungJuiceCocktail = 'Spirit of Boar' }
@@ -335,7 +336,8 @@ function WL.readCharacter()
 
   -- The consumables on you are in your numbers. They stay there (WL.characterConfig adds none a second time), except for the
   -- elixirs that do not add up with a raid buff or with one another: those are taken off, and the sim adds them itself
-  -- (Elixir of the Owl, Elixir of Sages). Since sim v238 Cerebral Cortex Compound adds up with everything, as the other
+  -- (Elixir of the Owl, Elixir of Sages, Elixir of the Mongoose: their 2% crit; the Mongoose's Agility is not in the spell
+  -- crit read above, and the sim has no Agility). Since sim v238 Cerebral Cortex Compound adds up with everything, as the other
   -- Blasted Lands items and the Rumsey Rums do: it stays in your numbers like a flask.
   c.cons = WL.consumablesOnYou(auras)
   local takenOff = {}

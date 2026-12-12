@@ -3,6 +3,15 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.14
+
+- From the website (its v260): Elixir of the Owl, Elixir of the Sages and the new Elixir of the Mongoose (+2% crit) are
+  one "Crit elixir" on the Raid setup page: one at a time, ticking one unticks the others. The website's Default and
+  Full buffs presets now give the Mongoose instead of the Owl and the Sages. With the raid's Arcane Intellect and
+  Divine Spirit up nothing changes; without them the Owl's Intellect and the Sages' Spirit are no longer added.
+- The Mongoose on your character is found and its crit counted once. Settings saved with both the Owl and the Sages on
+  count the Owl, as on the website.
+
 ## v0.19.13
 
 - From the website (its v257):

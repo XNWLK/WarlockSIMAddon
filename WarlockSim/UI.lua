@@ -1105,10 +1105,21 @@ end
 local COUNT_WHO = { innervate = 'Druids', powerInfusion = 'Priests' }
 -- The website's names for its consumable slots (one of each at a time; its app.js CON_GROUPS)
 local CON_GROUPS = { flask = 'Flask', spElixir = 'Spell power elixir', shadowElixir = 'Shadow elixir', fireElixir = 'Fire elixir',
-  intElixir = 'Intellect elixir', spiElixir = 'Spirit elixir', manaElixir = 'Mana regeneration elixir', zanza = 'Zanza', blastedLands = 'Blasted Lands',
+  critElixir = 'Crit elixir', manaElixir = 'Mana regeneration elixir', zanza = 'Zanza', blastedLands = 'Blasted Lands',
   food = 'Food (well fed)', drink = 'Drink', rum = 'Rumsey Rum', stone = 'Weapon stone (stacks with an oil)', weapon = 'Weapon oil',
   potion = 'Potion (shared cooldown)', rune = 'Rune (own cooldown)', sapper = 'Engineering: Sapper', explosive = 'Engineering: explosive (shared cooldown)',
   dragonling = 'Engineering: Arcanite Dragonling' }
+-- Is this ticked consumable the one of its slot that counts? Settings can hold two of one slot (saved or from a code made
+-- before the slots changed - sim v260: Owl and Sages, then two slots, are one now): the fight takes the first in the
+-- list (WL.activeConsumables), and the website shows only that one. The list shows the same.
+function WL.consumableCounts(cfg, key)
+  local C = cfg.consumables
+  local g = C[key] and C[key].group
+  for _, k in ipairs(WL.CONSUMABLE_ORDER) do
+    if C[k] and C[k].on and C[k].group == g then return k == key end
+  end
+  return false
+end
 -- The line under a consumable's tip that names the others of its slot: only one of them can be ticked. '' when it is alone.
 function WL.consumableGroupText(key)
   local C = WL.DEFAULT_CONFIG.consumables
@@ -1199,9 +1210,13 @@ local function buildRaidPage(p)
   local function item(tbl, key, section, others)
     local e = WL.DEFAULT_CONFIG[tbl][key]
     local r = row(20, section)
-    local cb = Check(r, e.name, function() return WL.cfg[tbl][key] and WL.cfg[tbl][key].on end, function(v)
+    local cb = Check(r, e.name, function() return WL.cfg[tbl][key] and WL.cfg[tbl][key].on and (tbl ~= 'consumables' or WL.consumableCounts(WL.cfg, key)) end, function(v)
       WL.cfg[tbl][key].on = v
-      if v then others(key) end
+      if v then others(key)
+      elseif tbl == 'consumables' then                           -- the one shown ticked of its slot: none of the slot stays on
+        local g = WL.cfg.consumables[key].group
+        for _, x in pairs(WL.cfg.consumables) do if x.group == g then x.on = false end end
+      end
     end, e.name .. '\n' .. (e.desc or '') .. (tbl == 'consumables' and WL.consumableGroupText(key) or ''))
     cb:SetPoint('TOPLEFT', 8, 0)
     cb.label:SetPoint('RIGHT', r, 'RIGHT', e.count ~= nil and -100 or -4, 0)

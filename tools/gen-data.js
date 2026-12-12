@@ -148,7 +148,7 @@ out.push('WL.PROFESSION_ORDER = ' + order(WL.DEFAULT_CONFIG.professions));
   const app = fs.readFileSync(path.join(SIM, 'app', 'app.js'), 'utf8');
   const m = app.match(/var MAX_CONS = (\[[^\]]*\]);/);
   if (!m) throw new Error('MAX_CONS not found in the website\'s app/app.js: the presets changed there, look again');
-  const MAX_CONS = JSON.parse(m[1].replace(/'/g, '"'));
+  const MAX_CONS = JSON.parse(m[1].replace(/\/\/[^\n]*/g, '').replace(/'/g, '"').replace(/,\s*\]$/, ']'));   // comments inside the list since sim v260
   const onKeys = o => Object.keys(o).filter(k => o[k].on);
   const page = WL.pageDefaultConfig();
   const full = WL.pageDefaultConfig();

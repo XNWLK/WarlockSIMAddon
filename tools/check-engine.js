@@ -86,6 +86,10 @@ S('elixirs alone: Owl + Cerebral Cortex + Sages + Zanza', [['buffs.*.on', false]
 ['consumables.elixirSages.on', true], ['consumables.spiritOfZanza.on', true]]),
 S('elixirs under Arcane Intellect, Divine Spirit, Fortitude', [['consumables.elixirOwl.on', true], ['consumables.cerebralCortex.on', true],
 ['consumables.elixirSages.on', true], ['consumables.spiritOfZanza.on', true]]),
+// sim v260: Owl, Sages and Mongoose one slot - the scenes above with both are old settings (the Owl counts); Sages's Spirit
+// beside Zanza, and the Mongoose, on their own
+S('v260 crit elixir: Sages + Zanza, no buffs', [['buffs.*.on', false], ['consumables.elixirSages.on', true], ['consumables.spiritOfZanza.on', true]]),
+S('v260 crit elixir: the Mongoose, no buffs', [['buffs.*.on', false], ['consumables.elixirMongoose.on', true]]),
 // sim v213: Spell Pierce beyond the resistance gives no bonus under a 1% share (5 points at level 60: none, 6: a bonus)
 S('spell pierce 5 beyond zero resistance', [['gear.pierce', 5], ['combat.targetResist.shadow', 0], ['combat.targetResist.fire', 0]]),
 S('spell pierce 6 beyond zero resistance', [['gear.pierce', 6], ['combat.targetResist.shadow', 0], ['combat.targetResist.fire', 0]]),
