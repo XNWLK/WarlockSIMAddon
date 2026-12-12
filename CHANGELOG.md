@@ -13,6 +13,8 @@ What changed in each version, newest first. Download a version from the
   - My DPS and the item panel say when a worn item's creature is not counted, and about how much it would add.
   - The helper bar does not suggest those items while the box is off.
   - Drain Life ranks 1 to 4 deal 20% more, rank 5 9% more (an official patch); rank 6 unchanged.
+- From the website (its v258): the Fire Demo build uses its trinkets by the Trinkets setting (Raid setup) like the
+  other builds, instead of only after the first minute.
 
 ## v0.19.12
 
