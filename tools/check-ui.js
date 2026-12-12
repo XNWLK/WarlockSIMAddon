@@ -166,7 +166,7 @@ step('the website\'s presets; settings widgets write through; a loaded build rem
   assert(WLX.cfg.debuffs.sunderArmor.on and WLX.cfg.debuffs.faerieFire.on and not WLX.cfg.debuffs.judgementOfWisdom.on, "Self-buffed: Sunder Armor and Faerie Fire only")
   WLX.refresh(); assert(MOCK.findLike("FontString", "^Now: Self%-buffed"), "the preset is named")
   MOCK.click("Default"); assert(WLX.cfg.buffs.arcaneIntellect.on and WLX.cfg.consumables.flaskSupremePower.on and WLX.presetNow().key == "default", "Default")
-  MOCK.click("Full buffs"); assert(WLX.cfg.buffs.powerInfusion.on and WLX.cfg.consumables.brilliantWizardOil.on and not WLX.cfg.consumables.wizardOil.on and WLX.presetNow().key == "full", "Full buffs")
+  MOCK.click("Full buffs"); assert(WLX.cfg.buffs.powerInfusion.on and WLX.cfg.consumables.wizardOil.on and not WLX.cfg.consumables.brilliantWizardOil.on and not WLX.cfg.consumables.spiritOfZanza.on and WLX.presetNow().key == "full", "Full buffs (sim v261: Wizard Oil, no Brilliant Wizard Oil, no Spirit of Zanza)")
   WLX.cfg.buffs.powerInfusion.on = false; WLX.refresh(); assert(WLX.presetNow() == nil and MOCK.findLike("FontString", "^Now: your own choice"), "a change of yours")
   local folds = 0; for _, f in ipairs(MOCK.frames) do if f.__kind == "Button" and f.icon and type(f.text) == "table" and f.scripts.OnClick and f.parent and f.parent.parent then folds = folds + 1; f.scripts.OnClick(f); f.scripts.OnClick(f) end end
   assert(folds >= 5, "the lists open and close: " .. folds)
