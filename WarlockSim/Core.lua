@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.19.15'
+WL.VERSION = '0.19.16'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -312,7 +312,8 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- jobs: fights are played inside a coroutine that hands the game back every few milliseconds
 -- ---------------------------------------------------------------------------------------------------------------------
-local BUDGET = { smooth = 8, fast = 30, fastest = 100 }     -- milliseconds of simulating per frame
+-- milliseconds of simulating per frame; background: the numbers on the character sheet (half the gentle speed)
+local BUDGET = { smooth = 8, fast = 30, fastest = 100, background = 4 }
 -- 'auto': quick while you are out of combat (you are waiting for the result), gentle while you fight
 local function budget()
   local s = WL.db.options.speed
@@ -327,8 +328,10 @@ WL.onTick = function()
   if job and now() > deadline then coroutine.yield() end
 end
 -- A job is either one you started (a sim from the window, an item sim) or background work (the numbers on the character
--- sheet). Background work never shows in the window, always runs at the gentle speed, and gives way at once when you
--- start something yourself.
+-- sheet). Background work never shows in the window, always runs at its own slow speed (BUDGET.background), gives way at
+-- once when you start something yourself, and rests while WL.backgroundWait() says so (the character sheet closed, or
+-- you are fighting: SheetUI.lua): it is not fed then, but keeps its place. The driver stays shown while it rests, so the
+-- work goes on by itself afterwards; the check once a frame costs nothing worth counting.
 function WL.jobRunning() return job ~= nil and not job.background end
 function WL.backgroundRunning() return job ~= nil and job.background == true end
 function WL.jobProgress()
@@ -349,7 +352,8 @@ end
 driver:SetScript('OnUpdate', function()
   if not job then driver:Hide(); return end
   local j = job
-  deadline = now() + (j.background and BUDGET.smooth or budget())
+  if j.background and WL.backgroundWait and WL.backgroundWait() then return end
+  deadline = now() + (j.background and BUDGET.background or budget())
   local t0 = now()
   local ok, err = coroutine.resume(j.co)
   j.cpu = j.cpu + (now() - t0)

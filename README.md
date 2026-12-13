@@ -88,10 +88,13 @@ Open your character sheet: over every item you wear there is a small number, the
 your character as it is against the same character with that slot empty — and above the weapon slots the **DPS your
 character sims at**. One glance shows which pieces carry you and which slot is weak.
 
-The numbers are worked out in the background when you open the sheet, one item after the other (a few seconds each
-round), and again when your items, talents or the sim's settings change. A sim you start yourself always goes first.
+The numbers are worked out in the background, a little each frame, one item after the other, only while the sheet is
+open and you are not fighting (closed or in combat the work waits and goes on later), and again when your items,
+talents or the sim's settings change. A sim you start yourself always goes first. A demon that is away for a moment
+(dead, or sent away) does not start the work again: the numbers for your usual setup stay.
 Green is a real contribution; grey means the item gives nothing the sim counts, or less than the run can tell apart.
-The Items page switches them off, or only the numbers over the items (the total stays).
+The small **sim: on / sim: off** beside the total on the sheet switches them off and on; the Items page does too, or
+switches off only the numbers over the items (the total stays).
 
 ### Sim an item
 

@@ -397,6 +397,64 @@ step('character sheet: the numbers are kept over a reload, nothing is simmed aga
   e.sheet.base = 1234.4; MOCK.fire("PLAYER_LOGIN"); assert(WLX.sheetState().base == 1234.4, "not put back at login")
   for i = 1, 25 do MOCK.frame() end; assert(not WLX.backgroundRunning(), "simmed again although nothing changed"); assert(MOCK.findLike("FontString", "1234 DPS"), "the kept total is shown")
   MOCK.equipped[11] = 1001; ${bg}; assert(WLX.sheetState().base ~= 1234.4, "a changed item works it out again"); MOCK.equipped[11] = 1002; ${bg}; PaperDollFrame.shown = false`);
+step('character sheet: the work rests while the sheet is closed or you fight, and goes on where it was', `WLX.db.options.itemFights = 40; PaperDollFrame.shown = true; ${bg}
+  local resumes, reads, resume, read = 0, 0, coroutine.resume, WLX.doReadCharacter
+  coroutine.resume = function(...) resumes = resumes + 1; return resume(...) end
+  WLX.doReadCharacter = function(...) reads = reads + 1; return read(...) end
+  local ok, err = pcall(function()
+    MOCK.equipped[11] = 1001; local n = 0; repeat MOCK.frame(); n = n + 1 until WLX.backgroundRunning() or n > 100
+    assert(WLX.backgroundRunning(), "the work did not start for the new item")
+    PaperDollFrame.shown = false; resumes, reads = 0, 0
+    local function seen() local s = WLX.sheetState(); return tostring(s.base) .. tostring(s.worth[11] and s.worth[11].link) end
+    local had = seen(); for i = 1, 300 do MOCK.frame() end
+    assert(WLX.backgroundRunning(), "the work did not rest while the sheet was closed (dropped or finished)"); assert(resumes == 0, "fed while the sheet is closed: " .. resumes); assert(seen() == had, "it went on while the sheet was closed")
+    PaperDollFrame.shown = true; MOCK.combat = true; for i = 1, 300 do MOCK.frame() end
+    assert(WLX.backgroundRunning(), "the work was dropped in combat"); assert(resumes == 0, "fed in combat: " .. resumes); assert(seen() == had, "it went on in combat")
+    MOCK.combat = false; ${bg}
+    assert(resumes > 0 and reads == 0, "not taken up where it was (fed " .. resumes .. " times, started again " .. reads .. " times)")
+    local ring = tonumber(MOCK.sheetText(11)); assert(ring and WLX.sheetState().worth[11].link == MOCK.link(1001), "the new ring has no number: " .. tostring(MOCK.sheetText(11)))
+  end)
+  coroutine.resume, WLX.doReadCharacter, MOCK.combat = resume, read, false
+  if not ok then error(err, 0) end
+  MOCK.equipped[11] = 1002; ${bg}; PaperDollFrame.shown = false`);
+step('character sheet: the "sim: on / off" button on the sheet turns the numbers off and on', `PaperDollFrame.shown = true; ${bg}
+  local label = MOCK.findLike("FontString", "^sim: on$"); assert(label and label.parent and label.parent.__kind == "Button", "no on / off button on the sheet")
+  local b, fs = label.parent; assert(b.parent == PaperDollFrame, "the button is not a frame of its own on the sheet")
+  for _, f in ipairs(MOCK.frames) do if f.__kind == "FontString" and f.anchor == CharacterFinger0Slot then fs = f end end
+  local box; for _, f in ipairs(MOCK.frames) do if f.__kind == "CheckButton" and f.label and f.label.text:find("^Numbers on your character sheet") then box = f end end
+  assert(box, "no box on the Items page")
+  b.scripts.OnEnter(b); b.scripts.OnClick(b, "LeftButton"); b.scripts.OnLeave(b)
+  assert(WLX.db.options.sheetNumbers == false and label.text == "sim: off", "not turned off"); assert(box.checked == false, "the Items page's box does not follow")
+  for i = 1, 40 do MOCK.frame() end
+  assert(not fs.parent.shown, "the numbers still show"); assert(not WLX.backgroundRunning(), "work while off"); assert(b:IsVisible() and label.text == "sim: off", "the button is gone: nothing to turn them on with")
+  b.scripts.OnClick(b, "LeftButton"); assert(WLX.db.options.sheetNumbers == true and label.text == "sim: on" and box.checked == true, "not turned on again")
+  ${bg}; assert(fs.parent.shown and tonumber(MOCK.sheetText(11)), "the numbers are not back")
+  box:SetChecked(false); box.scripts.OnClick(box); for i = 1, 25 do MOCK.frame() end; assert(label.text == "sim: off", "the button does not follow the Items page")
+  box:SetChecked(true); box.scripts.OnClick(box); ${bg}; assert(label.text == "sim: on" and tonumber(MOCK.sheetText(11)), "back on from the Items page"); PaperDollFrame.shown = false`);
+step('character sheet: your demon away (dead, sent away) starts no new sim; the numbers stay', `PaperDollFrame.shown = true; ${bg}
+  local s = WLX.sheetState(); assert(s.pet or s.sacrifice, "the demon the numbers were worked out with is not kept"); local before = s.base
+  local pet, k = MOCK.pet; for i, a in ipairs(MOCK.auras) do if a.spellId == 18791 then k = i end end; local aura = table.remove(MOCK.auras, k)
+  local ok, err = pcall(function()
+    MOCK.pet = nil; SlashCmdList.WARLOCKSIM("read"); assert(WLX.char.pet == nil and WLX.char.sacrifice == nil, "the demon is still read")
+    for i = 1, 60 do MOCK.frame() end
+    assert(not WLX.backgroundRunning(), "simmed again because the demon is away"); assert(WLX.sheetState().base == before, "other numbers")
+    assert(MOCK.findLike("FontString", "%d DPS|r$") and MOCK.findLike("FontString", "with your demon"), "the total, and the line under it saying it is with your demon")
+    -- a number not done yet (the work gave way to a sim of yours): it waits for the demon; then only that one is worked out
+    WLX.sheetState().worth[11] = nil; MOCK.time = 1000; for i = 1, 60 do MOCK.frame() end
+    assert(not WLX.backgroundRunning(), "the missing number was started without the demon")
+    MOCK.pet = pet; table.insert(MOCK.auras, k, aura); for i = 1, 60 do MOCK.frame() end
+    assert(not WLX.backgroundRunning(), "the character was read again sooner than every 5 s")
+    MOCK.time = 1006; local n = 0; repeat MOCK.frame(); n = n + 1 until WLX.backgroundRunning() or n > 100
+    assert(WLX.backgroundRunning(), "the demon is back, the missing number is not worked out"); ${bg}
+    assert(tonumber(MOCK.sheetText(11)) and WLX.sheetState().base == before, "the missing number with the same total")
+    SlashCmdList.WARLOCKSIM("read"); for i = 1, 60 do MOCK.frame() end; assert(not WLX.backgroundRunning() and WLX.sheetState().base == before, "simmed again with the demon back")
+    -- the demon away and an item changed too: the work is done as you are now
+    MOCK.pet = nil; table.remove(MOCK.auras, k); SlashCmdList.WARLOCKSIM("read"); MOCK.equipped[11] = 1001; ${bg}
+    s = WLX.sheetState(); assert(s.pet == nil and s.sacrifice == nil and s.worth[11].link == MOCK.link(1001), "not worked out as you are")
+  end)
+  MOCK.pet, MOCK.time = pet, nil; local has; for _, a in ipairs(MOCK.auras) do if a.spellId == 18791 then has = true end end; if not has then table.insert(MOCK.auras, k, aura) end
+  if not ok then error(err, 0) end
+  SlashCmdList.WARLOCKSIM("read"); MOCK.equipped[11] = 1002; ${bg}; PaperDollFrame.shown = false; WLX.db.options.itemFights = 150`);
 step('the character is kept over a reload', `local e = WarlockSimDB.chars["Tester-Mock"]; assert(e and e.char and e.char.raw == nil, "the character is saved without the raw game data")
   local gear = WLX.char.gear.sp; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char and WLX.char.restored, "not put back"); assert(WLX.char.gear.sp == gear, "other gear numbers")
   WLX.refresh(); assert(MOCK.findLike("FontString", "kept over the reload"), "My DPS does not say so")

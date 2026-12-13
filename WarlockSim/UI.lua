@@ -683,7 +683,7 @@ local function buildItemsPage(p)
   local y = -18 - ITEM_ROWS * 18 - 12
   local h1 = Text(p, 'GameFontNormal', 'On your character sheet'); h1:SetPoint('TOPLEFT', 0, y)
   keep(Check(p, 'Numbers on your character sheet: the DPS your character sims at', function() return opts().sheetNumbers ~= false end, function(v) opts().sheetNumbers = v end,
-    'Over your character (above the weapons), the DPS it sims at.\n\nWorked out in the background when you open the character sheet, and again when your items, talents or the sim\'s settings change. A sim you start yourself always goes first.')):SetPoint('TOPLEFT', -2, y - 18)
+    'Over your character (above the weapons), the DPS it sims at.\n\nWorked out a little at a time in the background, only while the character sheet is open and you are not fighting, and again when your items, talents or the sim\'s settings change. A sim you start yourself always goes first. While your demon is away (dead or sent away) the numbers stay as they are.\n\nThe small "sim: on" / "sim: off" beside the total on the character sheet switches this too.')):SetPoint('TOPLEFT', -2, y - 18)
   keep(Check(p, 'Also over each item you wear: the DPS it is worth to you', function() return opts().sheetItems ~= false end, function(v) opts().sheetItems = v end,
     'Over every item you wear, the DPS that item is worth to you: your character as it is against the same character with that slot empty.\n\nOff: only the total over your character, and no fights are played for the items. Needs the box above.')):SetPoint('TOPLEFT', 18, y - 40)
   y = y - 72

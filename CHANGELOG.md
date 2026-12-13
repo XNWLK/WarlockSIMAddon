@@ -3,6 +3,17 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.16
+
+- The numbers on your character sheet cost far less. They are now worked out only while the character sheet is
+  open and you are not fighting: close it or pull, and the work waits and goes on later. Before, a run went on after
+  the sheet was closed and through fights, which could lower your frame rate for half a minute.
+- That work takes half as much of each frame as before (it takes a little longer to finish).
+- Your demon being away for a moment (dead, dismissed, or the Demonic Sacrifice buff gone after a death) no longer
+  makes the addon sim all your items again: the numbers for your usual setup stay.
+- A small "sim: on" / "sim: off" beside the total on the character sheet turns the numbers off and on. The Items
+  page still has the same switch.
+
 ## v0.19.15
 
 - From the website (its v262, the December hotfixes): Health Funnel heals your demon 238.75 a second instead of 191,
