@@ -3,6 +3,12 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.15
+
+- From the website (its v262, the December hotfixes): Health Funnel heals your demon 238.75 a second instead of 191,
+  and the Voidwalker's Sacrifice shield absorbs 2428.75 instead of 1943 (both +25%). The health Health Funnel costs
+  you is the same. Your damage does not change.
+
 ## v0.19.14
 
 - From the website (its v260): Elixir of the Owl, Elixir of the Sages and the new Elixir of the Mongoose (+2% crit) are
