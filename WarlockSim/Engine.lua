@@ -211,8 +211,10 @@ function WL.activeConsumables(cfg)
     local c = C[k]
     if c and c.on and not seen[c.group] and not (c.requires and not prof[c.requires]) then
       seen[c.group] = true
-      c.key = k
-      out[#out + 1] = c
+      local o = {}                                          -- a copy: the settings stay as they were (sim v264)
+      for f, v in pairs(c) do o[f] = v end
+      o.key = k
+      out[#out + 1] = o
     end
   end
   return out
