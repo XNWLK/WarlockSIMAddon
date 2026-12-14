@@ -155,6 +155,7 @@ out.push('WL.PROFESSION_ORDER = ' + order(WL.DEFAULT_CONFIG.professions));
   const seenB = {}, seenX = {};
   Object.keys(full.buffs).forEach(k => {
     const b = full.buffs[k], x = WL.buffExcl(b);
+    if (b.notMax) { b.on = false; return; }   // sim v263: never part of the website's "max" (Headmaster's Charge (party member))
     b.on = !(b.group && seenB[b.group]) && !x.some(t => seenX[t]);
     if (b.on && b.group) seenB[b.group] = 1;
     if (b.on) x.forEach(t => { seenX[t] = 1; });

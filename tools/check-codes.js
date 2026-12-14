@@ -21,7 +21,7 @@ const variants = [c => {}, c => { Object.keys(c.buffs).forEach(k => { c.buffs[k]
   c => { Object.keys(c.buffs).forEach(k => { c.buffs[k].on = false; }); Object.keys(c.debuffs).forEach(k => { c.debuffs[k].on = false; }); Object.keys(c.consumables).forEach(k => { c.consumables[k].on = false; });
          c.options.activesPolicy = 'custom'; c.options.activesTimeline = { racial: [10, 'exec'], pi: ['doom'] }; c.combat.targetResist.fire = 15; c.combat.levelResist.on = false; c.petSpPct = 12.5; c.fight.seed = 4000000000; },
   c => { c.buffs.innervate.on = true; c.buffs.innervate.count = 3; c.buffs.powerInfusion.on = true; c.buffs.powerInfusion.count = 2; c.buffs.atieshWarlock.on = true; c.options.weightStats = ['sp', 'spi', 'mp5']; c.options.weightPrecision = 2; },
-  c => { c.options.cheat = { hit: { shadowBolt: true, 'pet:melee': true }, crit: { immolate: true } }; c.options.trinketUse = { trinket1: 'ready', trinket2: 'never' }; c.buffs.darkInspiration.on = true; c.combat.revelationChancePct = 25; }];
+  c => { c.options.cheat = { hit: { shadowBolt: true, 'pet:melee': true }, crit: { immolate: true } }; c.options.trinketUse = { trinket1: 'ready', trinket2: 'never' }; c.buffs.darkInspiration.on = true; c.buffs.headmastersCharge.on = true; c.combat.revelationChancePct = 25; }];   // sim v263: Headmaster's Charge (party member)
 variants.forEach((v, i) => {
   const cfg = norm(WL.DEFAULT_CONFIG); v(cfg);
   const snap = norm(WL.settingsSnapshot(cfg));

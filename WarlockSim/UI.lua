@@ -480,6 +480,8 @@ local function characterTip()
   if pp then
     lines[#lines + 1] = pp.fx.name .. ': ' .. WL.prepullText(pp.fx) .. ', up the whole fight.' ..
       ((ch.state and ch.state.prepull == true) and ' It was on you while you were read, so it was taken off your numbers: it counts once.' or '')
+    local rep = WL.prepullReplaced(WL.cfg)[pp.id]                -- the same buff from a party member is ticked: they do not stack
+    if rep then lines[#lines] = lines[#lines] .. ' ' .. rep.name .. ' is on (Raid setup), so your own Use adds nothing: the two do not stack.' end
   end
   if ch.weaponEffect then lines[#lines + 1] = 'Your weapon has a temporary effect (stone or oil): its bonus is in your numbers.' end
   local fx, fxOff = WL.wornEffectNames(ch.worn, true, WL.cfg)

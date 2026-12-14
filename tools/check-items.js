@@ -152,6 +152,13 @@ do
   local twice = WL.prepullTwice({ state = { prepull = true }, worn = worn }, on)
   local s2 = stats(on, (WL.gearWithSwap(cfg.gear, {}, { twice }, cfg)))
   check('counts once', { int = s2.int - s0.int, crit = s2.critPct - s0.critPct, mana = s2.maxMana - s0.maxMana }, {})
+  -- sim v263: with Headmaster's Charge (party member) ticked the staff's Use adds nothing, and the item panel says so
+  local fx, off, onc = WL.ITEM_FX[STAFF], WL.copy(cfg), WL.copy(cfg)
+  onc.buffs.headmastersCharge.on = true
+  n = n + 1; if WL.fxCountedText(fx, off) ~= '+20 Intellect, used before the pull' or WL.fxCountedText(fx, nil) ~= '+20 Intellect, used before the pull' then bad[#bad + 1] = 'its words, the party buff off: ' .. tostring(WL.fxCountedText(fx, off)) end
+  n = n + 1; if WL.fxCountedText(fx, onc) ~= "+20 Intellect, used before the pull, but not with the same buff from Headmaster's Charge (party member), which is on (Raid setup): your own Use adds nothing" then bad[#bad + 1] = 'its words, the party buff on: ' .. tostring(WL.fxCountedText(fx, onc)) end
+  local function statsOn(worn) local c = WL.copy(onc); c.gearBuilder = WL.wornGearBuilder(worn); return WL.computeStats(b, 'gnome', c) end
+  check('the party buff on: swapped in adds nothing', { int = statsOn(on).int - statsOn(worn).int }, {})
 end
 -- sim v237: unique items. What the tooltip says (the Forever client's words if present, else the English ones built in),
 -- Don Julio's Band and Don Rodrigo's Band one category although their tooltips say only "Unique"; which two clash

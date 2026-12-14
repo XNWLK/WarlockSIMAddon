@@ -3,6 +3,15 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.17
+
+- From the website (its v263): a new raid buff on the Raid setup page, "Headmaster's Charge (party member)" (+20
+  Intellect, off by default, not in Full buffs): another party member uses Headmaster's Charge before the pull. It does
+  not stack with your own: with it ticked, the Use of the Headmaster's Charge you wear adds nothing (the staff's stats
+  still count).
+- Read from your character: that buff on you while you do not wear the staff is a party member's, and is now taken off
+  your numbers like Arcane Intellect; the box on the Raid setup page decides whether the sim counts it.
+
 ## v0.19.16
 
 - The numbers on your character sheet cost far less. They are now worked out only while the character sheet is

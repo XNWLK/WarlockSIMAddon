@@ -646,6 +646,20 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { has: ['row:trinket:17067', 'row:trinket:13382'] }),
   S('v257 item summons off: Ancient Cornerstone Grimoire', [['gearBuilder', { on: true, slots: { offHand: { id: 17067 } } }], ['itemSummons', false]],
     { builds: ['demo_pact_succ_sb', 'wrack_ds'], vs: [['itemSummons', true]], has: ['vsDiff'], hasNot: ['row:trinket:17067'] }),
+  // sim v263: Headmaster's Charge (party member) (buffs.headmastersCharge, off by default, samePrepull 13937): +20 Intellect as
+  // a raid buff, worn staff or not; with the staff worn its own Use adds nothing (WL.prepullReplaced): the same fights as the
+  // staff alone (vsSame), no pre-pull buff. Without the staff: +20 (vsDiff against it off). The staff without it: as before.
+  S('v263 Headmaster\'s Charge (party member) with the staff worn: the Use adds nothing', [['buffs.headmastersCharge.on', true], ['gearBuilder', { on: true, slots: { mainHand: { id: 13937 } } }]],
+    { builds: ['demo_pact_succ_sb', 'wrack_ds', 'destro_incin_imp'], races: ['orc', 'gnome'], stats: true, vs: [['buffs.headmastersCharge.on', false]], has: ['vsSame'], hasNot: ['prepull', 'vsDiff'] }),
+  S('v263 Headmaster\'s Charge (party member), the staff, Kings, Arcane Intellect, Elixir of the Owl', [['buffs.headmastersCharge.on', true], ['buffs.blessingOfKings.on', true], ['buffs.arcaneIntellect.on', true],
+    ['consumables.elixirOwl.on', true], ['gearBuilder', { on: true, slots: { mainHand: { custom: { id: 13937, name: "Headmaster's Charge", slot: 'twoHand', stats: {} } }, trinket1: { id: 18820 } } }]],
+    { builds: ['sm_ruin_classic'], races: RACES_ALL, stats: true, vs: [['buffs.headmastersCharge.on', false]], has: ['vsSame'], hasNot: ['prepull', 'vsDiff'] }),
+  S('v263 Headmaster\'s Charge (party member) without the staff: +20 Intellect', [['buffs.headmastersCharge.on', true], ['gearBuilder', { on: true, slots: { mainHand: { id: 20220 } } }]],
+    { builds: ['demo_pact_succ_sb', 'wrack_ds'], races: ['human', 'troll'], stats: true, vs: [['buffs.headmastersCharge.on', false]], has: ['vsDiff'], hasNot: ['prepull'] }),
+  S('v263 Headmaster\'s Charge (party member), the worn items off', [['buffs.*.on', false], ['buffs.headmastersCharge.on', true], ['gearBuilder', { on: false, slots: { mainHand: { id: 13937 } } }]],
+    { builds: ['destro_incin_succ'], races: RACES_ALL, statsOnly: true, stats: true, hasNot: ['prepull'] }),
+  S('v263 the staff without Headmaster\'s Charge (party member): its Use as before', [['buffs.headmastersCharge.on', false], ['gearBuilder', { on: true, slots: { mainHand: { id: 13937 } } }]],
+    { builds: ['wrack_ds', 'destro_incin_ds'], races: ['undead'], stats: true, vs: [['buffs.headmastersCharge.on', true]], has: ['prepull', 'vsSame'], hasNot: ['vsDiff'] }),
 ];
 // sim v257: every older scene that wears a summon item (and does not set the switch itself) is played once more with Count item
 // summons on, so that the summons keep their coverage; the scene itself (off, the default) must not show their rows.

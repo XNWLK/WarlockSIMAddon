@@ -16,8 +16,9 @@ local function round4(x) return math.floor(x * 10000 + 0.5) / 10000 end
 -- itself; any other that was on you stays in the numbers), prepull = true (an item's buff put up before the pull was on
 -- you), hitHasSuppression } - as it was while reading.
 -- worn: what you wore while reading (WL.wornGearBuilder below). The buff of a worn item that is used before the pull is taken
--- off too when it was on you: the sim adds it itself for whoever wears the item. Not worn: it stays in the numbers, as any
--- buff the sim does not know.
+-- off too when it was on you: the sim adds it itself for whoever wears the item. Not worn: a party member's; since sim v263
+-- the reader puts it in buffs as Headmaster's Charge (party member) (taken off here, Raid setup decides); a state read before
+-- that has prepull = true without the item, and the buff stays in the numbers, as any buff the sim does not know.
 function WL.gearFromSheet(sheet, state, worn)
   local cfg = copy(WL.DEFAULT_CONFIG)
   for k, b in pairs(cfg.buffs) do b.on = state.buffs and state.buffs[k] and true or false end
@@ -397,7 +398,11 @@ end
 -- (Raid setup, cfg) is one of them.
 function WL.fxCountedText(fx, cfg)
   if type(fx) ~= 'table' then return nil end
-  if fx.prepull then return WL.prepullText(fx) end
+  if fx.prepull then                                           -- sim v263: the same buff from a party member ticked: it adds nothing
+    local rep
+    for id, x in pairs(WL.ITEM_FX or {}) do if x == fx then rep = WL.prepullReplaced(cfg)[tonumber(id)] end end
+    return WL.prepullText(fx) .. (rep and (', but not with the same buff from ' .. rep.name .. ', which is on (Raid setup): your own Use adds nothing') or '')
+  end
   if not (fx.proc or fx.use or fx.equip) then return nil end
   local p = fx.proc or fx.use or fx.equip
   local u = fx.use

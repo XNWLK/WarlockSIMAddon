@@ -329,6 +329,17 @@ function WL.computeStats(build, raceKey, cfg)
     for i = 1, #list do if list[i] ~= skip then t[#t + 1] = list[i].name end end
     return table.concat(t, ', ')
   end
+  -- Sim v263: a buff that is the same as a worn item's pre-pull Use (Headmaster's Charge (party member)) says so: the item's
+  -- own Use then adds nothing (WL.prepullFx leaves it out).
+  local wornFx = WL.equippedItemFx(cfg)
+  local function sameNote(b)
+    if b.samePrepull == nil then return '' end
+    local id = tonumber(b.samePrepull)
+    for i = 1, #wornFx do
+      if wornFx[i].id == id then return ' (your own ' .. wornFx[i].fx.name .. ' Use does not stack with it: adds nothing)' end
+    end
+    return ''
+  end
   local function buffStat(s)
     local sum, best, ow = 0, {}, overwriter(s)
     local gone = ow and names(elixirsOf(s)) or ''
@@ -339,7 +350,7 @@ function WL.computeStats(build, raceKey, cfg)
     for i = 1, #act do
       local b = act[i]
       if b[s] and b[s] ~= 0 and (not b.group or best[b.group] == b) then
-        sum = sum + add(s, b.name .. ((b == ow and gone ~= '') and (' (replaces ' .. gone .. ')') or ''), b[s])
+        sum = sum + add(s, b.name .. ((b == ow and gone ~= '') and (' (replaces ' .. gone .. ')') or '') .. sameNote(b), b[s])
       end
     end
     return sum
@@ -1051,11 +1062,21 @@ function WL.demonArmorOf(cfg, build)
 end
 -- The pre-pull buffs of the worn items (sim v234, WL.ITEM_FX prepull: Headmaster's Charge): { { name, int, spi, sta } }, only
 -- while the worn items count (gearBuilder.on). WL.computeStats adds them with your buffs.
+-- Sim v263: a raid buff with samePrepull (Headmaster's Charge (party member)) is the same buff as that item's own Use; while
+-- it is on, the worn item's Use adds nothing (the staff counts its stats only). -> { [item id] = the buff } of the active
+-- ones (cfg: settings with .buffs; none without).
+function WL.prepullReplaced(cfg)
+  local B, o = cfg and cfg.buffs, {}
+  if type(B) ~= 'table' then return o end
+  local act = WL.activeBuffs(cfg)
+  for i = 1, #act do local b = act[i]; if b.samePrepull ~= nil then o[tonumber(b.samePrepull)] = b end end
+  return o
+end
 function WL.prepullFx(cfg)
-  local out, it = {}, WL.equippedItemFx(cfg)
+  local out, it, rep = {}, WL.equippedItemFx(cfg), WL.prepullReplaced(cfg)
   for i = 1, #it do
     local p = it[i].fx.prepull
-    if p then out[#out + 1] = { name = it[i].fx.name, int = p.int or 0, spi = p.spi or 0, sta = p.sta or 0 } end
+    if p and not rep[it[i].id] then out[#out + 1] = { name = it[i].fx.name, int = p.int or 0, spi = p.spi or 0, sta = p.sta or 0 } end
   end
   return out
 end

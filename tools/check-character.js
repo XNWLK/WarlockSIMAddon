@@ -391,6 +391,84 @@ do
   check(#WL.prepullFx({ gearBuilder = WL.wornGearBuilder(w2) }) == 1 and #WL.prepullFx({ gearBuilder = WL.wornGearBuilder(WL.wornSwap(w2, 16, nil)) }) == 0, 'taken off')
   check(WL.wornGearBuilder(WL.wornSwap(worn, 16, nil)) == nil and WL.wornGearBuilder(WL.wornSwap(worn, 16, 18873)) == nil, 'another weapon')
 end
+-- sim v263: Headmaster's Charge (party member) (buffs.headmastersCharge, samePrepull 13937): +20 Intellect as a raid buff; with
+-- the staff worn its own Use adds nothing. Read off the sheet: a party member's (staff not worn) is taken off like Arcane
+-- Intellect (state.buffs, Raid setup decides); with the staff worn the Use is taken off (state.prepull): +20 once, never twice.
+do
+  local STAFF, K = 13937, 'headmastersCharge'
+  local function check(ok, what) n = n + 1; if not ok then bad[#bad + 1] = "Headmaster's Charge (party member): " .. what end end
+  local hb = WL.DEFAULT_CONFIG.buffs[K]
+  check(hb and hb.int == 20 and tonumber(hb.samePrepull) == STAFF and hb.notMax == true and not hb.on, 'the data')
+  check(WL.indexOf(WL.BUFF_ORDER, K) ~= nil, 'a Raid setup row')
+  for _, pre in ipairs(WL.BUFF_PRESETS) do check(WL.indexOf(pre.buffs, K) == nil, 'not in the preset ' .. pre.key) end
+  local full
+  for _, pre in ipairs(WL.BUFF_PRESETS) do if pre.key == 'full' then full = pre end end
+  check(full and #full.buffs >= 15, 'Full buffs still has the other raid buffs')
+  local function config(gear, buffs, gb)
+    local cfg = WL.copy(WL.DEFAULT_CONFIG)
+    for k, x in pairs(cfg.buffs) do x.on = buffs[k] and true or false end
+    for _, x in pairs(cfg.consumables) do x.on = false end
+    cfg.gear = WL.copy(gear); cfg.gear.critIncludesAll = false; cfg.gearBuilder = gb
+    return cfg
+  end
+  local worn = { mainHand = STAFF, items = { [16] = STAFF } }
+  local other = { mainHand = 1, items = { [16] = 1 } }
+  local gb = WL.wornGearBuilder(worn)
+  local on = { [K] = true }
+  check(next(WL.prepullReplaced(nil)) == nil and next(WL.prepullReplaced({})) == nil and next(WL.prepullReplaced(config(gears[2], {}, gb))) == nil, 'nothing replaced with it off')
+  check(WL.prepullReplaced(config(gears[2], on, gb))[STAFF] ~= nil and #WL.prepullFx(config(gears[2], on, gb)) == 0 and #WL.prepullFx(config(gears[2], {}, gb)) == 1, "the staff's Use left out with it on")
+  -- the stats: +20 once
+  local build = WL.copy(WL.BUILD_BY_KEY.wrack_ds); build.oil = 'none'
+  local G = gears[2]
+  for bi = 1, #buffSets do
+    local B = WL.copy(buffSets[bi])
+    local Bon = WL.copy(B); Bon[K] = true
+    local base = WL.computeStats(build, 'gnome', config(G, B, nil)).int
+    local staff = WL.computeStats(build, 'gnome', config(G, B, gb)).int
+    local both = WL.computeStats(build, 'gnome', config(G, Bon, gb)).int
+    local party = WL.computeStats(build, 'gnome', config(G, Bon, nil)).int
+    local kings = B.blessingOfKings and 1.1 or 1
+    check(math.abs(staff - base - 20 * kings) < 1e-6 and math.abs(both - staff) < 1e-6 and math.abs(party - staff) < 1e-6, 'buffs ' .. bi .. ': +20 once: ' .. base .. ' ' .. staff .. ' ' .. both .. ' ' .. party)
+  end
+  -- the words: its own line says the staff's Use does not stack; no line for the Use
+  local function lines(cfg)
+    local t = {}
+    for _, x in ipairs(WL.computeStats(build, 'gnome', cfg).breakdown) do if x.stat == 'int' and x.source:find("Headmaster's Charge", 1, true) then t[#t + 1] = x.source end end
+    return t
+  end
+  local l1, l2, l3 = lines(config(G, on, gb)), lines(config(G, on, nil)), lines(config(G, {}, gb))
+  check(#l1 == 1 and l1[1] == "Headmaster's Charge (party member) (your own Headmaster's Charge Use does not stack with it: adds nothing)", 'the line with the staff: ' .. table.concat(l1, ' | '))
+  check(#l2 == 1 and l2[1] == "Headmaster's Charge (party member)", 'the line without the staff: ' .. table.concat(l2, ' | '))
+  check(#l3 == 1 and l3[1] == "Headmaster's Charge (used before the pull)", 'the staff alone: ' .. table.concat(l3, ' | '))
+  -- read off the sheet (the reader: a party member's aura without the staff -> state.buffs; with the staff -> state.prepull)
+  local function sheetOf(cfg)
+    local s = WL.computeStats(build, 'gnome', cfg)
+    return { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire,
+      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5, pierce = s.pierce, spellPen = s.spellPen }, s
+  end
+  local st = function(buffs, pp) return { raceKey = 'gnome', talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = buffs, prepull = pp } end
+  local sheetParty = sheetOf(config(G, on, nil))                -- a party member's aura on you, no staff: the sheet has +20
+  local sheetStaff = sheetOf(config(G, {}, gb))                 -- the staff worn and used: the sheet has +20
+  local sheetNone = sheetOf(config(G, {}, nil))
+  local cases = {
+    -- sheet, state, worn, the fight's buffs, its gear builder, Intellect over the plain gear in the fight, what
+    { sheetParty, st(on), other, on, nil, 20, "a party member's, ticked" },
+    { sheetParty, st(on), other, {}, nil, 0, "a party member's, not ticked (Raid setup decides)" },
+    { sheetStaff, st({}, true), worn, on, gb, 20, 'the staff on you, the party buff ticked' },
+    { sheetStaff, st({}, true), worn, {}, gb, 20, 'the staff on you, not ticked' },
+    { sheetNone, st({}), worn, on, gb, 20, 'the staff not used, ticked' },
+    { sheetNone, st({}), other, on, nil, 20, 'nothing on you, ticked' },
+  }
+  local plainInt = WL.computeStats(build, 'gnome', config(G, {}, nil)).int
+  for _, c in ipairs(cases) do
+    local g = WL.gearFromSheet(c[1], c[2], c[3])
+    check(math.abs(g.int - G.int) < 0.001, c[7] .. ': gear Int ' .. g.int .. ' instead of ' .. G.int)
+    local s = WL.computeStats(build, 'gnome', config(g, c[4], c[5]))
+    check(math.abs(s.int - plainInt - c[6]) < 0.01, c[7] .. ': Int in the fight ' .. s.int .. ', +' .. (s.int - plainInt) .. ' instead of +' .. c[6])
+  end
+  -- an item sim of the staff with a party member's buff taken off (not in your numbers): nothing to leave out
+  check(WL.prepullTwice({ state = st(on), worn = other }, worn) == nil, 'item sim: not left out twice')
+end
 -- a character without any talents can still be simulated with every template
 for bi = 1, #WL.BUILDS do
   local cb, notes = WL.characterBuild({ talents = {}, pet = nil, sacrifice = 'imp', oil = 'none' }, WL.BUILDS[bi])

@@ -297,17 +297,22 @@ function WL.readCharacter()
     end
   end
   c.buffsOnYou = buffs
-  -- the buff of an item used before the pull: in the sheet's numbers while it is on you; with the item worn the sim adds it
-  -- itself, so it is taken off (WL.gearFromSheet)
+  -- the buff of an item used before the pull: in the sheet's numbers while it is on you. With the item worn the sim adds it
+  -- itself (its Use), so it is taken off (WL.gearFromSheet). Not worn, it is a party member's: when the sim has that as a raid
+  -- buff (samePrepull: Headmaster's Charge (party member), sim v263) it is taken off like Arcane Intellect and Raid setup
+  -- decides; without one it stays in your numbers.
   local itemID = num((try(GetInventoryItemID, 'player', 16)))
   local prepull
   for id, sid in pairs(PREPULL_AURA) do
     local own = spellName(sid)
+    local party
+    for k, b in pairs(WL.DEFAULT_CONFIG.buffs) do if tonumber(b.samePrepull) == id then party = k end end
     for i = 1, #auras do
       local a = auras[i]
       if a.id == sid or (own and a.name == own) then
-        prepull = true
-        if itemID == id then used[i] = true end
+        if itemID == id then prepull = true; used[i] = true
+        elseif party then buffs[party] = true; used[i] = true
+        else prepull = true end
       end
     end
   end

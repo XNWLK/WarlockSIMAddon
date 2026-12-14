@@ -167,6 +167,14 @@ step('the website\'s presets; settings widgets write through; a loaded build rem
   WLX.refresh(); assert(MOCK.findLike("FontString", "^Now: Self%-buffed"), "the preset is named")
   MOCK.click("Default"); assert(WLX.cfg.buffs.arcaneIntellect.on and WLX.cfg.consumables.flaskSupremePower.on and WLX.presetNow().key == "default", "Default")
   MOCK.click("Full buffs"); assert(WLX.cfg.buffs.powerInfusion.on and WLX.cfg.consumables.wizardOil.on and not WLX.cfg.consumables.brilliantWizardOil.on and not WLX.cfg.consumables.spiritOfZanza.on and WLX.presetNow().key == "full", "Full buffs (sim v261: Wizard Oil, no Brilliant Wizard Oil, no Spirit of Zanza)")
+  -- sim v263: Headmaster's Charge (party member) is never part of the "max" buffs; its own Raid setup row, with its words
+  assert(not WLX.cfg.buffs.headmastersCharge.on, "Full buffs leaves Headmaster's Charge (party member) off")
+  local hm; for _, f in ipairs(MOCK.frames) do if f.__kind == "CheckButton" and type(f.label) == "table" and f.label.text == "Headmaster's Charge (party member)" then hm = f end end
+  assert(hm and hm.scripts.OnEnter, "its Raid setup row"); hm.scripts.OnEnter(hm)
+  assert(GameTooltip.text:find("your own Headmaster's Charge Use then adds nothing: it does not stack", 1, true), "its tooltip: " .. tostring(GameTooltip.text))
+  hm:SetChecked(true); hm.scripts.OnClick(hm); assert(WLX.cfg.buffs.headmastersCharge.on and WLX.cfg.buffs.arcaneIntellect.on and WLX.presetNow() == nil, "ticked: beside the other buffs, no preset any more")
+  local o = WLX.decodeSettings(WLX.encodeSettings(WLX.cfg)); local seen = false; for _, k in ipairs(o.buffs) do if k == "headmastersCharge" then seen = true end end; assert(seen, "a settings code carries it")
+  hm:SetChecked(false); hm.scripts.OnClick(hm); assert(not WLX.cfg.buffs.headmastersCharge.on and WLX.presetNow().key == "full", "unticked: Full buffs again")
   WLX.cfg.buffs.powerInfusion.on = false; WLX.refresh(); assert(WLX.presetNow() == nil and MOCK.findLike("FontString", "^Now: your own choice"), "a change of yours")
   local folds = 0; for _, f in ipairs(MOCK.frames) do if f.__kind == "Button" and f.icon and type(f.text) == "table" and f.scripts.OnClick and f.parent and f.parent.parent then folds = folds + 1; f.scripts.OnClick(f); f.scripts.OnClick(f) end end
   assert(folds >= 5, "the lists open and close: " .. folds)
@@ -919,13 +927,25 @@ step("Headmaster's Charge: its buff on you while you are read counts once, kept 
   local function change() local me = WLX.computeStats(WLX.characterBuildNow(), 'orc', WLX.characterConfig()).int; return math.floor((ints[#ints] - me) * 100 / use + 0.5) end
   MOCK.equipped[16], MOCK.equipped[17] = 1011, nil
   local other = aura(); assert(WLX.char.state.prepull == nil, 'nothing on you')
-  assert(aura(ON) == other and WLX.char.state.prepull == true and WLX.characterConfig().gearBuilder == nil, "somebody else's stays in the numbers")
-  local listed = false; for _, x in ipairs(WLX.char.otherAuras) do if x == ON.name then listed = true end end; assert(listed, 'and is named among what is on you')
-  -- the staff put on in an item sim: nothing more from its use, as it is in the numbers; the same stats, so about the same
+  -- somebody else's (the staff not worn): since sim v263 the sim has it as a raid buff, Headmaster's Charge (party member):
+  -- taken off your numbers like Arcane Intellect, Raid setup decides
+  local party = aura(ON)
+  assert(math.abs(other - party - 20) < 0.01 and WLX.char.state.prepull == nil and WLX.char.buffsOnYou.headmastersCharge == true and WLX.char.state.buffs.headmastersCharge == true and WLX.characterConfig().gearBuilder == nil, "somebody else's: taken off like a raid buff " .. other .. ' ' .. party)
+  for _, x in ipairs(WLX.char.otherAuras) do assert(x ~= ON.name, 'not among the unknown buffs') end
+  WLX.refresh(); local told = false
+  for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.height == 14 and f.scripts.OnEnter and not f.scripts.OnClick then f.scripts.OnEnter(f); if GameTooltip.text:find("Taken off your numbers %(Raid setup decides%): [^%.]*Headmaster's Charge %(party member%)") then told = true end end end
+  assert(told, 'named on My DPS as taken off')
+  -- the staff put on in an item sim: its use counts (the party member's buff is not ticked)
   ItemRefTooltip.shown = true; MOCK.refItem = 13937; ${frames}; MOCK.click('Sim this item'); ${pump}; ${frames}
   local t = WarlockSimItemPanel.text.text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
-  local d = change(); assert(d == 0, 'its use counts twice: ' .. d .. ' ' .. t)
-  assert(not t:find('Not counted', 1, true) and t:find("Counted on Headmaster's Charge: +20 Intellect, used before the pull", 1, true), 'its words: ' .. t)
+  local d = change(); assert(d == 100, 'its use, the party buff not ticked: ' .. d .. ' ' .. t)
+  assert(not t:find('Not counted', 1, true) and t:find("Counted on Headmaster's Charge: +20 Intellect, used before the pull", 1, true) and not t:find('adds nothing', 1, true), 'its words: ' .. t)
+  -- the party member's buff ticked: +20 from it, the staff's use adds nothing, and the panel says so
+  WLX.cfg.buffs.headmastersCharge.on = true; MOCK.click('Sim this item'); ${pump}; ${frames}
+  t = WarlockSimItemPanel.text.text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
+  d = change(); assert(d == 0, 'its use with the party buff ticked: ' .. d .. ' ' .. t)
+  assert(t:find("but not with the same buff from Headmaster's Charge (party member), which is on (Raid setup): your own Use adds nothing", 1, true), 'its words, ticked: ' .. t)
+  WLX.cfg.buffs.headmastersCharge.on = false
   aura(); ${frames}; MOCK.click('Sim this item'); ${pump}; ${frames}
   t = WarlockSimItemPanel.text.text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
   local up = change(); assert(up == 100, 'without the buff its use counts: ' .. t)
@@ -940,6 +960,14 @@ step("Headmaster's Charge: its buff on you while you are read counts once, kept 
   WLX.refresh(); local said = false
   for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.height == 14 and f.scripts.OnEnter and not f.scripts.OnClick then f.scripts.OnEnter(f); if GameTooltip.text:find("Headmaster's Charge: +20 Intellect, used before the pull, up the whole fight. It was on you while you were read", 1, true) then said = true end end end
   assert(said, 'not told on My DPS (hover)')
+  -- worn, the buff on you, the party member's buff ticked as well: +20 once
+  local function myInt() return WLX.computeStats(WLX.characterBuildNow(), 'orc', WLX.characterConfig()).int end
+  local i0 = myInt(); WLX.cfg.buffs.headmastersCharge.on = true; local i1 = myInt()
+  assert(math.abs(i0 - i1) < 1e-6 and #WLX.prepullFx(WLX.characterConfig()) == 0 and WLX.char.buffsOnYou.headmastersCharge == nil, 'worn and ticked: +20 once ' .. i0 .. ' ' .. i1)
+  WLX.refresh(); said = false
+  for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.height == 14 and f.scripts.OnEnter and not f.scripts.OnClick then f.scripts.OnEnter(f); if GameTooltip.text:find("Headmaster's Charge (party member) is on (Raid setup), so your own Use adds nothing: the two do not stack.", 1, true) then said = true end end end
+  assert(said, 'worn and ticked: not told on My DPS (hover)')
+  WLX.cfg.buffs.headmastersCharge.on = false
   -- over a reload: the same; without the mark or with rubbish for it: as before it existed
   WLX.char = nil; MOCK.fire('PLAYER_LOGIN'); local c = WLX.char; local store = WLX.charStore(true)
   assert(c and c.restored and c.gear.int == on, 'kept over a reload: ' .. tostring(c and c.gear.int))
