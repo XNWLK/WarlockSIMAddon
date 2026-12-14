@@ -3,6 +3,12 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.19
+
+- From the website (its v265): the Hyjal / Barrow Deeps flasks give what their tooltips say: Flask of Natural Accuracy
+  +30 Stamina and +2% hit, Natural Aggression +30 Stamina and +2% crit, Natural Swiftness +30 Stamina and +2% haste
+  (they were 60 Stamina and 5% / 4% / 5%). They are off unless you tick them.
+
 ## v0.19.18
 
 Faster and lighter in the game:
