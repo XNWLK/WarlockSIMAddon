@@ -859,13 +859,17 @@ local PICK = {
   deathCoil = function(S) return S.ready('deathCoil') and 'deathCoil' or nil end,
   deathCoilFinisher = function(S)
     if not S.ready('deathCoil') then return nil end
-    local rot, f = WL.expandGroups(S.build), nil
-    local i = 1
-    while i <= #rot and not f do
-      local A = WL.actionOf(rot[i], S.build)
-      if A and (A.filler or A.preFiller) then f = A.pick(S) end
-      i = i + 1
+    -- addon-only speedup: the build's fillers (WL.actionOf of each entry) are made once per fight and again whenever
+    -- S.build is replaced (Sim.lua rebuild: pet swap, demon death); the sim makes them at every call. Same actions, same order.
+    local fl = S.fillActs
+    if not fl or S.fillActsOf ~= S.build then
+      fl = {}
+      local rot = WL.expandGroups(S.build)
+      for i = 1, #rot do local A = WL.actionOf(rot[i], S.build); if A and (A.filler or A.preFiller) then fl[#fl + 1] = A end end
+      S.fillActs, S.fillActsOf = fl, S.build
     end
+    local f
+    for i = 1, #fl do f = fl[i].pick(S); if f then break end end
     local sf = f and (S.spells or WL.SPELLS)[f]
     local need
     if not f then need = S.gcd() elseif sf.kind == 'channel' then need = sf.tickEvery else need = max(S.castTime(f), 0.001) end
@@ -1256,6 +1260,7 @@ local function ruleCmp(a, op, b)
 end
 local function vars(b) return (b and type(b.vars) == 'table') and b.vars or {} end
 function WL.ruleNum(v, build, S)
+  if type(v) == 'number' then return v end                   -- addon-only speedup: what tonumber(v) at the end gives
   if type(v) == 'table' and v.var ~= nil then local x = vars(build)[v.var]; return (type(x) == 'table' and type(x.num) == 'number') and x.num or 0 / 0 end
   if type(v) == 'table' and v.cast ~= nil then if not WL.SPELLS[v.cast] then return 0 / 0 end; return S and S.castTime(v.cast) or 1 end   -- S: in a fight; without it a stand-in for the checks
   if type(v) == 'table' and v.exec then return S and S.cfg.fight.executePct or 1 end

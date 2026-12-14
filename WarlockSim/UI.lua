@@ -806,7 +806,9 @@ local function buildHistoryPage(p)
   local function pending() return tonumber((ask('pending'))) or 0 end
   local function inCombat() return InCombatLockdown ~= nil and InCombatLockdown() and true or false end
   local function visible() return main ~= nil and main:IsShown() and p:IsShown() end
-  local function simming() return running and WL.jobRunning() end
+  -- the sim of the kills is on its way: running, or waiting for the end of the fight / for this page (WL.jobPaused)
+  local function simming() return running and (WL.jobRunning() or WL.jobPaused()) end
+  local function wait() return inCombat() or not visible() end   -- the kills are simmed only here, out of combat
   local function oneLine(t) if t.SetWordWrap then t:SetWordWrap(false) end; return t end
 
   -- the top line: the way back, the boss (or what the list is), Sim
@@ -964,7 +966,7 @@ local function buildHistoryPage(p)
     elseif e.waiting and not simmed then par(READ_AGAIN, '|cffaaaaaa')
     elseif simmed then
       if v.dps then par('There are no numbers of this fight to compare.', '|cffaaaaaa') end
-    elseif simming() then par('Simming...', '|cffaaaaaa')
+    elseif simming() then par(inCombat() and 'Simmed after the fight.' or 'Simming...', '|cffaaaaaa')
     elseif pending() == 0 then par('There is no sim of this fight to compare with.', '|cffaaaaaa')
     elseif inCombat() then par('Not simmed yet: it waits until you are out of combat.', '|cffaaaaaa')
     elseif WL.jobRunning() then par('Not simmed yet: another sim is running.', '|cffaaaaaa')
@@ -1050,10 +1052,10 @@ local function buildHistoryPage(p)
     end
     p.back:SetShown(entry ~= nil); p.title:SetShown(entry ~= nil); scroll:SetShown(entry ~= nil)
     p.about:SetShown(entry == nil); p.list:SetShown(entry == nil and any); p.empty:SetShown(entry == nil and not any)
-    p.sim:SetShown(n > 0 and any and not WL.jobRunning())
+    p.sim:SetShown(n > 0 and any and not WL.jobRunning() and not simming())
     if p.sim.SetEnabled then p.sim:SetEnabled(not inCombat()) end
     if not any then p.about:SetText('')
-    elseif simming() then p.about:SetText('Simming your kills...')
+    elseif simming() then p.about:SetText(inCombat() and 'Your kills are simmed after the fight.' or 'Simming your kills...')
     elseif n > 0 then
       p.about:SetText(n .. (n == 1 and ' kill' or ' kills') .. ' not simmed yet' .. (inCombat() and ' (waits until you are out of combat).' or WL.jobRunning() and ' (another sim is running).' or why and ': ' .. tostring(why) or '.'))
     else p.about:SetText('Your last boss kills, newest first. Click one: what it cost you.') end
@@ -1076,7 +1078,7 @@ local function buildHistoryPage(p)
     local n = pending()
     if n == 0 then return end
     busy, why = true, nil
-    local ok, reason = ask('start')
+    local ok, reason = ask('start', wait)
     busy = false
     running, had = WL.jobRunning(), n
     if not running and not ok then why = reason or 'The sim could not start.' end
@@ -1087,7 +1089,10 @@ local function buildHistoryPage(p)
     if not visible() then return end
     p.sync(); auto()
   end
-  p.opened = function() entry, stopped, why = nil, false, nil; p.sync(); auto() end
+  -- a sim of the kills that waited for this page goes on at once
+  p.opened = function() entry, stopped, why = nil, false, nil; WL.wakeJobs(); p.sync(); auto() end
+  -- it gave way to a sim you started: taken up again when that one ends, or when this page is opened
+  p.jobDropped = function() if running then running = false; if visible() then p.sync() end end end
   p.jobEnded = function(res)
     if res and res.kind == 'history' or (not res and running) then
       running = false
@@ -1487,7 +1492,7 @@ local function buildOptionsPage(p)
     'How many fights are played and averaged - with "Stop early" on, the most that are played. More fights = a steadier number and a longer wait. 300 is good for a quick look, 1000 and more to compare close builds.')):SetPoint('TOPLEFT', 110, y)
   label('While simming', 190)
   keep(Dropdown(p, 120, function() return { { value = 'auto', label = 'Automatic' }, { value = 'smooth', label = 'Stay smooth' }, { value = 'fast', label = 'Sim faster' }, { value = 'fastest', label = 'Fastest' } } end,
-    function() return opts().speed end, function(v) opts().speed = v end, 'The game gives addons one processor core, shared with the game itself. "Automatic" sims faster while you are out of combat and stays smooth while you fight. "Stay smooth" sims for 8 ms of every frame: the game runs nearly as usual. "Sim faster" takes 30 ms: about twice as quick, the game stutters a little. "Fastest" takes 100 ms: the sim gets nearly the whole core, the game drops to about 10 frames a second until it is done.')):SetPoint('TOPLEFT', 280, y)
+    function() return opts().speed end, function(v) opts().speed = v end, 'The game gives addons one processor core, shared with the game itself. "Automatic" keeps the game at about 30 frames a second or more while a sim runs, and takes very little while you fight. "Stay smooth" sims for 8 ms of every frame: the game runs nearly as usual. "Sim faster" takes 30 ms: about twice as quick, the game stutters a little. "Fastest" takes 100 ms: the sim gets nearly the whole core, the game drops to about 10 frames a second until it is done. The results are the same at every speed: only the wait changes.')):SetPoint('TOPLEFT', 280, y)
   y = y - 26
   keep(Check(p, 'Stop early when the result is exact enough', function() return opts().stopEarly ~= false end, function(v) opts().stopEarly = v end,
     'Stops a sim as soon as its result is exact enough, instead of always playing every fight: the number of fights set becomes the most that are played (never fewer than 40).\n\nA DPS stops when its +- is 0.5% of it. A comparison (an item, What if, a stat weight, the numbers on the character sheet) plays the same fights on both sides and stops when the +- of the difference is 0.5 DPS or a tenth of the difference - often after a few dozen fights.\n\nOff: every sim plays exactly the number of fights set.')):SetPoint('TOPLEFT', -2, y)
@@ -1620,6 +1625,11 @@ local function createNav()
   end
 end
 
+-- the bar at the bottom shows a sim of yours while it runs; one that waits (the History page's, in combat) only on its page
+local function footBusy()
+  return WL.jobRunning() or (WL.jobPaused() and pages.history ~= nil and pages.history:IsShown()) or false
+end
+local function footShow(busy) foot.progress:SetShown(busy); foot.stop:SetShown(busy); foot.status:SetShown(not busy) end
 local function createFoot()
   local line = main:CreateTexture(nil, 'ARTWORK'); line:SetColorTexture(0.58, 0.51, 0.79, 0.6)
   line:SetPoint('BOTTOMLEFT', PAD, FOOT); line:SetPoint('BOTTOMRIGHT', -PAD, FOOT); line:SetHeight(1)
@@ -1639,8 +1649,14 @@ local function createFoot()
   if foot.tip.SetWordWrap then foot.tip:SetWordWrap(false) end
   foot.fights = Text(main, 'GameFontDisableSmall'); foot.fights:SetPoint('BOTTOMRIGHT', -PAD - 14, 9); foot.fights:SetJustifyH('RIGHT')
   main:SetScript('OnUpdate', function()
-    local done, total, label, secs = WL.jobProgress()
-    if not done then return end
+    local done, total, label, secs, paused = WL.jobProgress()
+    local busy = done ~= nil and footBusy()
+    if busy ~= foot.progress:IsShown() then footShow(busy) end   -- a fight began or ended: the bar follows
+    if not busy then return end
+    if paused then
+      foot.progressText:SetText(string.format('%s: %d of %d fights - goes on after the fight', label, done, total))
+      return
+    end
     foot.progress:SetValue(total > 0 and done / total or 0)
     local left = done > 0 and secs * (total - done) / done or nil
     foot.progressText:SetText(string.format('%s: %d of %d fights%s', label, done, total, left and string.format(' - about %d s left', floor(left + 0.5)) or ''))
@@ -1662,8 +1678,7 @@ end
 function WL.refresh()
   if not main then return end
   for i = 1, #syncers do if syncers[i].sync then syncers[i].sync() end end
-  local running = WL.jobRunning()
-  foot.progress:SetShown(running); foot.stop:SetShown(running); foot.status:SetShown(not running)
+  footShow(footBusy())
   local click = WL.itemClickText()
   foot.tip:SetText(click and ('|cff9482c9Tip:|r ' .. click .. ' any item to sim what it is worth.')
     or 'Item sims are switched off (Items, "Sim an item with").')
@@ -1692,6 +1707,10 @@ WL.onJobEnd = function(res, err)
   end
   WL.refresh()
   if main then pages.history.jobEnded(res) end
+end
+-- a sim that waited (the History page's) gave way to one you started
+WL.onJobDropped = function()
+  if main then pages.history.jobDropped() end
 end
 -- a part of the result is ready (the DPS before the stat weights, the builds one by one): show it while the rest is simmed
 WL.onJobPartial = function(res)

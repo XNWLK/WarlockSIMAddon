@@ -248,6 +248,18 @@ local results = {}                                        -- what was shown for 
 local function itemFights() return math.max(20, math.min(2000, math.floor(tonumber(WL.db.options.itemFights) or 150))) end
 WL.readItemInfo, WL.itemFights = readItem, itemFights     -- also used by the numbers on the character sheet (SheetUI.lua)
 
+-- The run as you are is shared with the numbers on the character sheet (SheetUI.lua): both play
+-- WL.simulate(build, race, cfg, { iterations = n }) with your build, WL.characterConfig(), your race and the item sims'
+-- number of fights, never stopped early (only the other side of a comparison stops), each fight with its fixed seed and
+-- length (WL.fightParams). The key holds all of them, the settings with the gear numbers read off your sheet and the
+-- worn effects included; a run kept under it is the very run the other would play.
+function WL.baseRunKey(build, cfg, race, n) return n .. race .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg) end
+function WL.sharedBaseRun(key) return bases.key == key and bases[''] or nil end
+function WL.keepBaseRun(key, res)
+  if bases.key ~= key then bases = { key = key } end
+  bases[''] = res
+end
+
 -- Spell Penetration on what you wear, items and enchants: the character sheet has no number for it (its "Spell
 -- Piercing" is Spell Pierce), so reading the character adds it up from the items (Reader.lua).
 function WL.wornSpellPen()
@@ -304,7 +316,7 @@ function WL.simItem(link, worn)
   local errs = WL.validateBuild(build, true)
   if #errs > 0 then return false, errs[1] end
   local cfg, race, n = WL.characterConfig(), WL.raceKey(), itemFights()
-  local key = n .. race .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
+  local key = WL.baseRunKey(build, cfg, race, n)
   if bases.key ~= key then bases = { key = key } end
   local B, plan, planned = bases, {}, {}                   -- plan: the runs as you are still to play
   for i = 1, #alts do
@@ -469,6 +481,7 @@ local panel
 local shown                                               -- what the panel is showing: { link, worn, pinned, name }
 local running                                             -- the key of the item whose sim is running
 local lastRefLink                                         -- the item the item link window showed last time we looked
+local panelUpdate                                         -- the panel's own look while it is shown (below)
 local WAIT = '|cffaaaaaaPlaying the fights...|r'
 local function keyOf(link, worn) return link .. (worn and '|worn' or '') end
 
@@ -516,6 +529,7 @@ local function create()
   panel.text:SetWidth(244)
   panel.text:SetJustifyH('LEFT'); panel.text:SetJustifyV('TOP')
   if panel.text.SetSpacing then panel.text:SetSpacing(2) end
+  panel:SetScript('OnUpdate', panelUpdate)                -- runs only while the panel is shown
   panel:Hide()
 end
 -- Shows the panel for an item. anchor = nil: at the mouse (pinned, with the item's name and a close button).
@@ -690,28 +704,47 @@ local function tryAddonRollButton(row, linkFor, on, edges)
   local b = addonRollButtons[row]
   if b then b.link, b.rollID = nil, nil; b:Hide() end
 end
+-- the names of the roll frames, made once (not a new text at every look)
+local GROUP_LOOT, ELV_BARS = {}, {}
+for i = 1, 8 do GROUP_LOOT[i] = 'GroupLootFrame' .. i end
+local function elvBar(i)
+  local name = ELV_BARS[i]
+  if not name then name = 'ElvUI_LootRollFrame' .. i; ELV_BARS[i] = name end
+  return _G[name]
+end
+-- EllesmereUI's rows, handed over as they come (no table made for them); true when one of them is shown
+local function ellesmereRows(on, any, ...)
+  for i = 1, select('#', ...) do
+    local row = (select(i, ...))
+    tryAddonRollButton(row, ellesmereRollLink, on)
+    if row.IsVisible and row:IsVisible() then any = true end
+  end
+  return any
+end
+-- Returns true when a roll bar of these addons is shown.
 local function updateAddonRollButtons(on)
+  local any = false
   -- EllesmereUI QoL pools rows under an anchor. Its preview rows have no roll ID.
   local anchor = _G.EllesmereUILootRolls
-  if anchor and anchor:IsVisible() then
-    for _, row in ipairs({ anchor:GetChildren() }) do
-      tryAddonRollButton(row, ellesmereRollLink, on)
-    end
-  end
+  if anchor and anchor:IsVisible() then any = ellesmereRows(on, any, anchor:GetChildren()) end
   -- ElvUI creates its numbered bars in order up to the user's configured limit.
-  local i, bar = 1, _G.ElvUI_LootRollFrame1
+  local i, bar = 1, elvBar(1)
   while bar do
     tryAddonRollButton(bar, elvRollLink, on, elvRollEdges)
+    if bar.IsVisible and bar:IsVisible() then any = true end
     i = i + 1
-    bar = _G['ElvUI_LootRollFrame' .. i]
+    bar = elvBar(i)
   end
+  return any
 end
 
+-- Returns true while a roll popup or roll bar is shown (the look goes on while there is one).
 local function updateRollButtons()
-  local on = enabled()
+  local on, any = enabled(), false
   for i = 1, 8 do
-    local f = _G['GroupLootFrame' .. i]
+    local f = _G[GROUP_LOOT[i]]
     if not f and not rollButtons[i] then break end
+    if f and f.IsShown and f:IsShown() then any = true end
     local link = on and rollLink(f) or nil
     local b = rollButtons[i]
     if link and not b then b = rollButton(UIParent); rollButtons[i] = b end
@@ -723,32 +756,95 @@ local function updateRollButtons()
       elseif b:IsShown() then b.link = nil; b:Hide() end
     end
   end
-  pcall(updateAddonRollButtons, on)
+  local ok, addons = pcall(updateAddonRollButtons, on)
+  return any or (ok and addons) or false
 end
 
-local watcher, since = CreateFrame('Frame'), 0
-watcher:SetScript('OnUpdate', function(_, elapsed)
-  since = since + (elapsed or 0)
-  if since < 0.2 then return end
-  since = 0
-  updateRollButtons()
+-- Nothing here runs while nothing is to be seen:
+--   the roll buttons are looked at 5 times a second from a loot roll's start (START_LOOT_ROLL and the like) as long as a
+--   roll popup or bar is shown, and at least ROLL_AFTER seconds (other addons make their bars a moment after the event);
+--   in a group also once a second, so that a roll is not missed if the events come in another way;
+--   the panel under the item link window looks at that window only while it is open (a frame of the addon's own on it);
+--   the panel itself shows its progress only while it is shown.
+local ROLL_AFTER = 3
+local rollWatch, rollSince, rollLeft = CreateFrame('Frame'), 0, 0
+rollWatch:Hide()
+rollWatch:SetScript('OnUpdate', function(self, elapsed)
+  rollSince, rollLeft = rollSince + (elapsed or 0), rollLeft - (elapsed or 0)
+  if rollSince < 0.2 then return end
+  rollSince = 0
+  if not updateRollButtons() and rollLeft <= 0 then self:Hide() end
+end)
+local function rollsComing()
+  rollLeft, rollSince = ROLL_AFTER, 1                       -- the first look at the next frame
+  rollWatch:Show()
+end
+local rollSlow, slowSince = CreateFrame('Frame'), 0         -- once a second, shown only while you are in a group
+rollSlow:Hide()
+rollSlow:SetScript('OnUpdate', function(_, elapsed)
+  slowSince = slowSince + (elapsed or 0)
+  if slowSince < 1 then return end
+  slowSince = 0
+  if not rollWatch:IsShown() and updateRollButtons() then rollsComing() end
+end)
+local rollEvents = CreateFrame('Frame')
+rollEvents:RegisterEvent('START_LOOT_ROLL'); rollEvents:RegisterEvent('CANCEL_LOOT_ROLL'); rollEvents:RegisterEvent('CANCEL_ALL_LOOT_ROLLS')
+rollEvents:RegisterEvent('LOOT_ROLLS_COMPLETE'); rollEvents:RegisterEvent('GROUP_ROSTER_UPDATE'); rollEvents:RegisterEvent('PLAYER_ENTERING_WORLD')
+rollEvents:SetScript('OnEvent', function(_, event)
+  if event == 'GROUP_ROSTER_UPDATE' or event == 'PLAYER_ENTERING_WORLD' then
+    rollSlow:SetShown(try(IsInGroup) and true or false)
+  else
+    rollsComing()
+  end
+end)
+
+-- the item link window: its panel follows it; a newly opened link takes the panel over from a pinned item
+local function lookAtRef()
   if not enabled() then
     if panel and panel:IsShown() then panel:Hide() end
     shown = nil
     return
   end
-  -- the item link window: its panel follows it; a newly opened link takes the panel over from a pinned item
   local link = refLink()
   if link ~= lastRefLink then
     lastRefLink = link
     if link then show(link, nil, true)
     elseif shown and not shown.pinned then shown = nil; panel:Hide() end
   end
-  if not shown or not panel then return end
+end
+-- the item link window closed: its panel goes with it (a pinned one stays); the same link opened again brings it back
+local function refClosed()
+  lastRefLink = nil
+  if shown and not shown.pinned then shown = nil; if panel then panel:Hide() end end
+end
+local refWatch, refSince
+local function attachRef()
+  if refWatch or not ItemRefTooltip then return end
+  refWatch, refSince = CreateFrame('Frame', nil, ItemRefTooltip), 0
+  refWatch:SetScript('OnUpdate', function(_, elapsed)
+    refSince = refSince + (elapsed or 0)
+    if refSince < 0.2 then return end
+    refSince = 0
+    lookAtRef()
+  end)
+  refWatch:SetScript('OnShow', function() refSince = 1 end)   -- opened: a look at the next frame
+  refWatch:SetScript('OnHide', refClosed)
+end
+attachRef()
+-- the panel, while it is shown: switched off, its link window closed, the progress of its sim
+local panelSince = 0
+panelUpdate = function(_, elapsed)
+  panelSince = panelSince + (elapsed or 0)
+  if panelSince < 0.2 then return end
+  panelSince = 0
+  if not enabled() then panel:Hide(); shown = nil; return end
+  if (lastRefLink or (shown and not shown.pinned)) and not (ItemRefTooltip and ItemRefTooltip:IsShown()) then refClosed() end
+  if not shown then return end
   local done, total = WL.jobProgress()
-  panel.progress:SetText((done and running == keyOf(shown.link, shown.worn)) and string.format('%d%%', math.floor(total > 0 and 100 * done / total or 0)) or '')
+  local text = (done and running == keyOf(shown.link, shown.worn)) and string.format('%d%%', math.floor(total > 0 and 100 * done / total or 0)) or ''
+  if panel.progress.wlText ~= text then panel.progress.wlText = text; panel.progress:SetText(text) end
   if panel.button.SetEnabled then panel.button:SetEnabled(not WL.jobRunning()) end
-end)
+end
 
 -- The chosen click on an item (bags, character sheet, vendor, loot, quest reward: everything the game sends through its
 -- handler for modified item clicks). Any other click keeps its usual meaning only.
@@ -793,7 +889,7 @@ end
 hookClicks()
 local late = CreateFrame('Frame')                           -- once more at login, in case the game made its functions after this file was read
 late:RegisterEvent('PLAYER_LOGIN')
-late:SetScript('OnEvent', hookClicks)
+late:SetScript('OnEvent', function() hookClicks(); attachRef() end)
 
 -- The last 10 item sims of this character, newest first (WarlockSimDB.chars[...].items): the window's Items page lists
 -- them, a click sims the item again. { link, worn, text } - text is the short answer ("+14.2 DPS", one per ring / trinket).

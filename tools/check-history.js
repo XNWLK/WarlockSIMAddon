@@ -202,6 +202,17 @@ step('Stop in the middle leaves the rest waiting', `T.clear(); for i = 1, 3 do T
   local n = 0; while HI.pending() == 3 do MOCK.frame(); n = n + 1; assert(n < 100000) end; MOCK.frame(); WL.cancelJob(); WL.db.options.speed = 'auto'
   for _, e in ipairs(HI.list()) do assert(not e.noSim) end
   assert(HI.pending() == 2 and HI.list()[1].simDps and not HI.list()[3].simDps and T.err == 'Stopped.', HI.pending()); assert(HI.start()); T.pump(); assert(HI.pending() == 0)`);
+step('a sim of the kills with a wait (the page\'s: in combat, the page not shown) rests and keeps its place; a sim you start takes over, the kills simmed so far stay', `T.clear(); for i = 1, 3 do T.kill('Boss ' .. i, 20, 20000) end; T.wait(35); assert(HI.pending() == 3); WL.db.options.speed = 'smooth'
+  local hold = false; assert(HI.start(function() return hold or MOCK.combat == true end) == true and WL.jobRunning())
+  local n = 0; while HI.pending() == 3 do MOCK.frame(); n = n + 1; assert(n < 100000) end; MOCK.frame()
+  local d = (WL.jobProgress()); MOCK.combat = true; for i = 1, 100 do MOCK.frame() end
+  assert(WL.jobPaused() and not WL.jobRunning() and (WL.jobProgress()) == d and HI.pending() == 2, 'fed in combat')
+  T.calm(); MOCK.frame(); assert(WL.jobRunning() and (WL.jobProgress()) > d, 'not taken up after the fight')
+  hold = true; MOCK.frame(); d = (WL.jobProgress()); for i = 1, 100 do MOCK.frame() end; assert((WL.jobProgress()) == d and HI.pending() == 2, 'fed while the page is not shown')
+  T.result = nil; assert(WL.simCharacter() ~= false and WL.jobRunning(), 'your sim does not take over'); T.pump(); assert(T.result and T.result.kind ~= 'history', 'yours')
+  WL.db.options.speed = 'auto'
+  for _, e in ipairs(HI.list()) do assert(not e.noSim) end
+  assert(HI.pending() == 2 and HI.list()[1].simDps and not HI.list()[2].simDps, 'kept: ' .. HI.pending()); hold = false; assert(HI.start(function() return hold end)); T.pump(); assert(HI.pending() == 0 and T.result.kind == 'history')`);
 step('a sim that stops with an error: said on that kill, the others go on; the same error twice', `T.clear(); for i = 1, 3 do T.kill('Boss ' .. i, 8, 9000) end; T.wait(35); local was, n = WL.simulate, 0
   WL.simulate = function(...) n = n + 1; if n ~= 2 then coroutine.yield(); error('made up', 0) end; return was(...) end; T.result = nil; assert(HI.start()); T.pump(); WL.simulate = was
   local l = HI.list(); assert(HI.pending() == 0 and T.result and n == 3, 'reached ' .. n); assert(l[1].noSim and l[2].simDps and not l[2].noSim and l[3].noSim, 'which'); assert(HI.start() == false)

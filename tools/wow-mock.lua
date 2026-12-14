@@ -100,12 +100,36 @@ SlashCmdList = {}
 function MOCK.fire(event, ...)
   for _, f in ipairs(MOCK.frames) do if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end end
 end
--- one frame of the game: every shown frame's OnUpdate
+-- the game's timers (C_Timer): they run on the frames' clock, MOCK.clock, which every MOCK.frame() moves on
+MOCK.timers, MOCK.clock = {}, 0
+local function newTimer(sec, fn, times)
+  local t = { sec = sec, fn = fn, left = times, due = MOCK.clock + sec }
+  t.Cancel = function(self) self.cancelled = true end
+  t.IsCancelled = function(self) return self.cancelled == true end
+  MOCK.timers[#MOCK.timers + 1] = t
+  return t
+end
+C_Timer = { NewTicker = function(sec, fn, n) return newTimer(sec, fn, n) end, NewTimer = function(sec, fn) return newTimer(sec, fn, 1) end,
+            After = function(sec, fn) newTimer(sec, fn, 1) end }
+function MOCK.liveTimers() local n = 0; for _, t in ipairs(MOCK.timers) do if not t.cancelled then n = n + 1 end end; return n end
+-- one frame of the game: every shown frame's OnUpdate (MOCK.elapsed: the frame's length in seconds, 0.016 if not set),
+-- then the timers that are due
 function MOCK.frame()
+  local e = MOCK.elapsed or 0.016
   for i = 1, #MOCK.frames do
     local f = MOCK.frames[i]
-    if f.shown and f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.016) end
+    if f.shown and f.scripts.OnUpdate and f:IsVisible() then f.scripts.OnUpdate(f, e) end   -- as in the game: only frames that are seen (their parents shown)
   end
+  MOCK.clock = MOCK.clock + e
+  local keep = {}
+  for _, t in ipairs(MOCK.timers) do
+    if not t.cancelled and t.due <= MOCK.clock + 1e-9 then
+      t.fn(t); t.due = t.due + t.sec
+      if t.left then t.left = t.left - 1; if t.left <= 0 then t.cancelled = true end end
+    end
+    if not t.cancelled then keep[#keep + 1] = t end
+  end
+  MOCK.timers = keep
 end
 function MOCK.find(kind, text)
   for _, f in ipairs(MOCK.frames) do if f.__kind == kind and f.text == text then return f end end

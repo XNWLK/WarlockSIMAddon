@@ -3,7 +3,24 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
-## v0.19.17
+## v0.19.18
+
+Faster and lighter in the game:
+
+- Fights play faster: 11 to 55% depending on the build (the Shadow Bolt Wrack / Demonic Sacrifice build the most). The
+  results are exactly the same.
+- Speed "Automatic" now follows your frame rate: while a sim runs out of combat it keeps the game at about 30 FPS or
+  more (before it could drop to about 20), and in combat it takes very little. A sim can take a little longer; "Fast"
+  and "Fastest" are unchanged.
+- The History page sims your kills only while the page is open and you are not fighting; otherwise it waits and goes
+  on later.
+- The character sheet numbers: much less work while the sheet is open (they are only looked at again when your items,
+  talents, demon or settings change); after you change an item the old numbers stay in grey and the changed slot is
+  worked out first; the run of your character as it is is shared with the item click, so that one plays fewer fights.
+- The item link panel and the Sim buttons on loot rolls only look around while an item link window or a roll is shown,
+  instead of five times a second all the time.
+
+Also:
 
 - From the website (its v263): a new raid buff on the Raid setup page, "Headmaster's Charge (party member)" (+20
   Intellect, off by default, not in Full buffs): another party member uses Headmaster's Charge before the pull. It does

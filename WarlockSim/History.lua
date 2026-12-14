@@ -801,7 +801,10 @@ local function simSafe(...)
   HI.lastError = tostring(r)
   return nil, tostring(r)
 end
-function HI.start()
+-- wait: a function, true while the sim is to wait (the History page: while you fight or the page is not shown); it then
+-- keeps its place, and gives way to any sim you start (the kills simmed so far are kept, the one it was on is simmed again
+-- later). Without it the sim runs to the end.
+function HI.start(wait)
   if not WL.db then return false, 'Not ready yet.' end
   if inCombat() then return false, 'You are in combat: your kills are simmed after the fight.' end
   if WL.jobRunning() then return false, 'A sim is running: wait for it or press Stop.' end
@@ -851,7 +854,7 @@ function HI.start()
       j.result.count = j.result.count + 1
       changed()
     end
-  end)
+  end, false, wait)
   if not ok then return false, 'A sim is running: wait for it or press Stop.' end
   return true
 end

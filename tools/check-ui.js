@@ -261,6 +261,7 @@ step('other clicks are left alone', `WarlockSimItemPanel:Hide(); MOCK.button = "
   WLX.db.options.itemClick = "shift-right"; MOCK.keys = {}`);
 step('a loot roll popup: a Sim button beside it sims the item', `GroupLootFrame1 = CreateFrame('Frame', 'GroupLootFrame1'); GroupLootFrame1.rollID = 7
   MOCK.rolls = { [7] = 1001 }; function GetLootRollItemLink(id) local it = MOCK.rolls[id]; return it and MOCK.link(it) or nil end
+  MOCK.fire("START_LOOT_ROLL", 7, 60000)   -- the roll begins: the Sim buttons are looked for from now on
   ${frames}; local b; for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.text == 'Sim' then b = f end end
   assert(b and b:IsShown() and b.anchor == GroupLootFrame1, 'no Sim button beside the roll popup')
   b.scripts.OnClick(b, 'LeftButton'); assert(WarlockSimItemPanel:IsShown() and WLX.jobRunning(), 'no panel or no sim after the click'); assert(WarlockSimItemPanel.title.text == 'Ring of Tests', 'title')
@@ -283,7 +284,7 @@ step('EllesmereUI loot rolls: each live gear row gets its own Sim button', `
     end
     return found
   end
-  ${frames}; ${frames}; local a, b = button(ring), button(staff)
+  MOCK.fire("START_LOOT_ROLL", 10, 60000); ${frames}; ${frames}; local a, b = button(ring), button(staff)
   assert(a and b, 'no Sim buttons beside the EllesmereUI rows')
   assert(not button(bread) and not button(preview), 'bread or preview got a Sim button')
   assert(a:GetPoint() == 'RIGHT', 'Sim normally sits to the left of the row')
@@ -318,7 +319,7 @@ step('ElvUI loot rolls: queued bars, compact rows and the item icon', `
   icon.questIcon = icon:CreateTexture(nil, 'OVERLAY'); icon.questIcon:Hide()
   bar.rollID, icon.rollID, icon.link = 20, 20, MOCK.link(1001)
   bar.GetRight = function() return 1100 end; UIParent.GetRight = function() return 1000 end
-  ${frames}; local b
+  MOCK.fire("START_LOOT_ROLL", 20, 60000); ${frames}; local b
   for _, f in ipairs(MOCK.frames) do
     if f.__kind == 'Button' and f.text == 'Sim' and f.parent == bar and f:IsVisible() then b = f end
   end
@@ -353,6 +354,27 @@ step('ElvUI loot rolls: queued bars, compact rows and the item icon', `
   assert(blizz, 'the standard popup lost its button'); GroupLootFrame1:Hide(); EllesmereUILootRolls = other; ${frames}; assert(not blizz:IsVisible(), 'gone with the popup')
   bar.button = icon; ${frames}; assert(b:IsVisible(), 'back when the row is as before')
   parent:Hide(); UIParent.GetRight = nil`);
+// --- loot rolls cost nothing while there is none (ItemUI.lua) ---
+step('loot rolls: looked at only around a roll, and in a group once a second', `local looks, keep = 0, GroupLootFrame1
+  assert(getmetatable(_G) == nil, "the stand-in game has a metatable on _G")
+  GroupLootFrame1 = nil; setmetatable(_G, { __index = function(_, k) if k == "GroupLootFrame1" then looks = looks + 1 end end })
+  local ok, err = pcall(function()
+    for i = 1, 400 do MOCK.frame() end                       -- 6.4 s: the looks after the last roll are over
+    looks = 0; for i = 1, 300 do MOCK.frame() end; assert(looks == 0, "roll popups looked for " .. looks .. " times with no roll")
+    MOCK.fire("START_LOOT_ROLL", 7, 60000); ${frames}; assert(looks > 0, "not looked for after a roll began")
+    for i = 1, 400 do MOCK.frame() end; looks = 0; for i = 1, 300 do MOCK.frame() end; assert(looks == 0, "still looked for after the roll: " .. looks)
+    IsInGroup = function() return true end; MOCK.fire("GROUP_ROSTER_UPDATE"); looks = 0; for i = 1, 300 do MOCK.frame() end
+    assert(looks >= 3 and looks <= 6, "in a group: once a second, but " .. looks .. " times in 4.8 s")
+    IsInGroup = nil; MOCK.fire("GROUP_ROSTER_UPDATE"); looks = 0; for i = 1, 300 do MOCK.frame() end; assert(looks == 0, "out of the group: " .. looks)
+  end)
+  setmetatable(_G, nil); GroupLootFrame1, IsInGroup = keep, nil
+  if not ok then error(err, 0) end
+  -- in a group, a popup whose event was not seen: its Sim button within about a second
+  IsInGroup = function() return true end; MOCK.fire("GROUP_ROSTER_UPDATE"); GroupLootFrame1.rollID = 7; MOCK.rolls[7] = 1001; GroupLootFrame1:Show()
+  for i = 1, 80 do MOCK.frame() end
+  local b; for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.text == 'Sim' and f.anchor == GroupLootFrame1 and f:IsVisible() then b = f end end
+  assert(b, "no Sim button for a popup whose event was not seen")
+  GroupLootFrame1:Hide(); ${frames}; assert(not b:IsVisible(), "gone with the popup"); IsInGroup = nil; MOCK.fire("GROUP_ROSTER_UPDATE")`);
 step('the click can be chosen; the tip names it', `local bag = MOCK.bagLocation()
   assert(MOCK.findLike("FontString", "Shift %+ right%-click any item"), "the tip line names Shift + right-click")
   WLX.db.options.itemClick = "alt-right"; WLX.refresh(); assert(MOCK.findLike("FontString", "Alt %+ right%-click any item"), "the tip follows the choice")
@@ -463,6 +485,70 @@ step('character sheet: your demon away (dead, sent away) starts no new sim; the 
   MOCK.pet, MOCK.time = pet, nil; local has; for _, a in ipairs(MOCK.auras) do if a.spellId == 18791 then has = true end end; if not has then table.insert(MOCK.auras, k, aura) end
   if not ok then error(err, 0) end
   SlashCmdList.WARLOCKSIM("read"); MOCK.equipped[11] = 1002; ${bg}; PaperDollFrame.shown = false; WLX.db.options.itemFights = 150`);
+// --- the character sheet's numbers cost next to nothing while nothing happens (SheetUI.lua) ---
+step('character sheet: nothing runs while it is closed; opened, the key is made once, then only after a change', `PaperDollFrame.shown = true; ${bg}
+  local w; for _, f in ipairs(MOCK.frames) do if f.parent == PaperDollFrame and f.scripts.OnUpdate and f.scripts.OnShow then w = f end end
+  assert(w, "no watcher of the addon's own on the sheet")
+  local reads, gil = 0, GetInventoryItemLink
+  GetInventoryItemLink = function(...) reads = reads + 1; return gil(...) end
+  local ok, err = pcall(function()
+    MOCK.time = 3000; PaperDollFrame.shown = false; for i = 1, 30 do MOCK.frame() end; reads = 0; collectgarbage("collect"); local closed = collectgarbage("count"); for i = 1, 300 do MOCK.frame() end; closed = collectgarbage("count") - closed
+    assert(reads == 0, "the sheet is closed, yet the items were read " .. reads .. " times")
+    PaperDollFrame.shown = true; w.scripts.OnShow(w); local made = WLX.sheetKeyBuilds
+    collectgarbage("collect"); local kb = collectgarbage("count")
+    for i = 1, 300 do MOCK.frame() end
+    local grown = collectgarbage("count") - kb
+    assert(WLX.sheetKeyBuilds == made + 1, "the key was made " .. (WLX.sheetKeyBuilds - made) .. " times in 5 s with nothing changed (once for the opening)")
+    assert(reads > 0 and not WLX.backgroundRunning(), "the open sheet is not looked at, or simmed again")
+    MOCK.time = 3006; for i = 1, 20 do MOCK.frame() end; assert(WLX.sheetKeyBuilds == made + 2, "not made again after 5 s")
+    MOCK.fire("PLAYER_EQUIPMENT_CHANGED", 11, false); for i = 1, 20 do MOCK.frame() end; assert(WLX.sheetKeyBuilds == made + 3, "not made again after an item change")
+    MOCK.fire("UNIT_PET", "party1"); for i = 1, 20 do MOCK.frame() end; assert(WLX.sheetKeyBuilds == made + 3, "made again for somebody else's demon")
+    MOCK.fire("UNIT_PET", "player"); for i = 1, 20 do MOCK.frame() end; assert(WLX.sheetKeyBuilds == made + 4, "not made again when your demon changed")
+    assert(not WLX.backgroundRunning(), "simmed again although nothing changed")
+    return string.format("garbage in 300 frames (4.8 s) of the whole stand-in game: %.1f KB with the sheet open, %.1f KB with it closed", grown, closed)
+  end)
+  GetInventoryItemLink, MOCK.time = gil, nil
+  if not ok then error(err, 0) end
+  PaperDollFrame.shown = false; return err`);
+step('character sheet: after an item change the numbers of before stay in grey, and the new item is worked out first', `WLX.db.options.itemFights = 40; PaperDollFrame.shown = true; ${bg}
+  local function raw(id) for _, f in ipairs(MOCK.frames) do if f.__kind == "FontString" and f.anchor == _G[MOCK.slotName(id)] then return f.text end end end
+  local loop, base, rawLoop = MOCK.sheetText(12), WLX.sheetState().base, raw(12)
+  assert(tonumber(loop), "no number over the other ring")
+  MOCK.equipped[11] = 1001; local n = 0; repeat MOCK.frame(); n = n + 1 until WLX.backgroundRunning() or n > 100
+  assert(WLX.backgroundRunning(), "no work for the new ring")
+  assert(raw(12) == "|cff999999" .. loop .. "|r", "the other ring's number of before is not shown in grey: " .. tostring(raw(12)) .. " (was " .. tostring(rawLoop) .. ")")
+  assert(MOCK.sheetText(11) == "..", "the new ring shows a number of before: " .. tostring(MOCK.sheetText(11)))
+  assert(MOCK.findLike("FontString", "^|cff999999" .. string.format("%.0f", base) .. " DPS|r$"), "the total of before is not shown in grey")
+  assert(MOCK.findLike("FontString", "^simming the new numbers$"), "no line saying the new numbers are on their way")
+  local first; repeat MOCK.frame(); local w = WLX.sheetState().worth; if next(w) then first = w end until first or not WLX.backgroundRunning()
+  assert(first and first[11] and first[11].link == MOCK.link(1001), "the new ring was not the first item worked out")
+  ${bg}; assert(tonumber(MOCK.sheetText(11)) and not MOCK.findLike("FontString", "^simming the new numbers$") and MOCK.findLike("FontString", "^|cffffd100%d+ DPS|r$"), "the new numbers")
+  MOCK.equipped[11] = 1002; ${bg}; PaperDollFrame.shown = false; WLX.db.options.itemFights = 150`);
+step('the run as you are is played once for the sheet and the item sims', `local sim, runs = WLX.simulate, 0
+  WLX.simulate = function(b, r, c, o) if not (o and o.stop) then runs = runs + 1 end; return sim(b, r, c, o) end
+  local ok, err = pcall(function()
+    assert(WLX.stopEarly(), "stop early is on: only a run as you are plays without a stop")
+    -- the sheet first: an item sim after it plays no plain run as you are of its own
+    WLX.db.options.itemFights = 41; PaperDollFrame.shown = true; runs = 0; ${bg}
+    assert(runs == 1, "the sheet played its run as you are " .. runs .. " times"); PaperDollFrame.shown = false
+    local sheet = WLX.sheetState().base
+    MOCK.refItem = 1001; ItemRefTooltip.shown = true; ${frames}; runs = 0; MOCK.click("Sim this item")
+    local _, total = WLX.jobProgress(); ${pump}; ${frames}
+    assert(total == 3 * 41, "fights planned: " .. tostring(total) .. " (two rings and the run without Old Band's enchant)")
+    assert(runs == 1, "runs as you are the item sim played: " .. runs)
+    assert(WarlockSimItemPanel.text.text:find(string.format("%.1f DPS as you are. ", sheet), 1, true), "not the sheet's number: " .. WarlockSimItemPanel.text.text)
+    -- an item sim first: the sheet then plays no run as you are of its own
+    WLX.db.options.itemFights = 42; runs = 0; MOCK.click("Sim this item"); ${pump}; ${frames}
+    assert(runs == 2, "the item sim's runs as you are: " .. runs)
+    local text = WarlockSimItemPanel.text.text
+    ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}
+    runs = 0; PaperDollFrame.shown = true; ${bg}
+    assert(runs == 0, "the sheet played the run as you are again: " .. runs)
+    assert(text:find(string.format("%.1f DPS as you are. ", WLX.sheetState().base), 1, true) and tonumber(MOCK.sheetText(11)), "the sheet's numbers with the item sim's run")
+  end)
+  WLX.simulate = sim; ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}
+  if not ok then error(err, 0) end
+  PaperDollFrame.shown = false; WLX.db.options.itemFights = 150; return "a run of 41 and one of 42 fights saved"`);
 step('the character is kept over a reload', `local e = WarlockSimDB.chars["Tester-Mock"]; assert(e and e.char and e.char.raw == nil, "the character is saved without the raw game data")
   local gear = WLX.char.gear.sp; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char and WLX.char.restored, "not put back"); assert(WLX.char.gear.sp == gear, "other gear numbers")
   WLX.refresh(); assert(MOCK.findLike("FontString", "kept over the reload"), "My DPS does not say so")
@@ -842,6 +928,64 @@ step('the builds appear one by one; asked again, they are there at once', `WLX.d
 step('the speed: automatic by default, a saved "stay smooth" of the version before moves over once', `assert(WLX.db.options.speed == "auto", "default speed: " .. tostring(WLX.db.options.speed))
   local o = WarlockSimDB.options; o.speed = "smooth"; o.speedDefault = nil; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.db.options.speed == "auto", "moved over")
   WLX.db.options.speed = "smooth"; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.db.options.speed == "smooth", "a choice made afterwards stays"); WLX.db.options.speed = "auto"`);
+// -- the pace of the jobs: "Automatic" follows the game's frame time; a job that waits sleeps (Core.lua)
+step('the speed "Automatic": what is left of a 33 ms frame out of combat (4-30 ms), a quarter of the game\'s share in combat (2-8 ms); the other speeds stay fixed', `local A = WLX.autoBudget
+  for _, ms in ipairs({ 0, 3, 10, 16, 25, 33, 50, 100, 500 }) do local o, c = A(ms, false), A(ms, true); assert(o >= 4 and o <= 30 and c >= 2 and c <= 8, ms .. ' ms: ' .. o .. ' / ' .. c) end
+  assert(A(10, false) == 23 and A(0, false) == 30 and A(40, false) == 4 and A(20, true) == 5 and A(100, true) == 8 and A(4, true) == 2, 'the rule')
+  local o, keep, seen = WLX.db.options, WLX.onItemResult, {}; WLX.onItemResult = nil; WLX.selectPage('dps'); WLX.cancelBackground()
+  assert(WLX.startJob('Pace', 1e9, function(j) while true do j.done = j.done + 1; WLX.onTick() end end), 'no job')
+  local ok, err = pcall(function()
+    for _, combat in ipairs({ false, true }) do
+      MOCK.combat = combat
+      for _, e in ipairs({ 0.004, 0.016, 0.033, 0.05, 0.1, 1 }) do
+        MOCK.elapsed = e
+        for i = 1, 5 do MOCK.frame(); local b = WLX.jobPace(); assert(b >= (combat and 2 or 4) and b <= (combat and 8 or 30), e .. ' s frames' .. (combat and ' in combat' or '') .. ': ' .. b .. ' ms') end
+        local b = WLX.jobPace(); seen[#seen + 1] = string.format('%s%d:%g', combat and 'c' or '', e * 1000, math.floor(b * 10 + 0.5) / 10)
+        if e >= 0.1 then assert(b == (combat and 8 or 4), 'slow frames: ' .. b) end
+        if e <= 0.004 then assert(b == (combat and 2 or 30), 'fast frames: ' .. b) end
+      end
+    end
+    MOCK.combat = false; MOCK.elapsed = 0.1
+    for k, v in pairs({ smooth = 8, fast = 30, fastest = 100 }) do o.speed = k; MOCK.frame(); assert(WLX.jobPace() == v, k .. ': ' .. tostring(WLX.jobPace())) end
+  end)
+  o.speed, MOCK.elapsed, MOCK.combat = 'auto', nil, false; WLX.cancelJob(); WLX.onItemResult = keep
+  if not ok then error(err, 0) end
+  return 'frame ms:budget ' .. table.concat(seen, ' ')`);
+step('a job that waits: the driver is hidden (no work each frame); WL.wakeJobs, the end of a fight and a timer once a second wake it; it gives way to a sim you start', `WLX.selectPage('dps'); WLX.cancelBackground(); MOCK.frame()
+  local keep, dropWas = WLX.onItemResult, WLX.onJobDropped; WLX.onItemResult = nil
+  local cands, before = {}, {}
+  for _, f in ipairs(MOCK.frames) do if f.events.PLAYER_REGEN_ENABLED and f.scripts.OnUpdate and f.scripts.OnEvent and not f.parent then cands[#cands + 1] = f; before[f] = f.shown end end
+  local timers, hold, fed, dropped, d, run = MOCK.liveTimers(), true, 0, 0
+  WLX.onJobDropped = function(...) dropped = dropped + 1; if dropWas then dropWas(...) end end
+  local ok, err = pcall(function()
+    assert(WLX.startJob('Waits', 3, function(j) for i = 1, 3 do fed = fed + 1; j.done = i; coroutine.yield() end; j.result.kind = 'item' end, false, function() return hold end), 'not started')
+    for _, f in ipairs(cands) do if f.shown and not before[f] then d = f end end; assert(d, 'the driver')
+    assert(WLX.jobPaused() and not WLX.jobRunning(), 'a job that waits counts as running')
+    local calls = 0; run = d.scripts.OnUpdate; d.scripts.OnUpdate = function(...) calls = calls + 1; return run(...) end
+    MOCK.frame(); assert(not d.shown and fed == 0 and MOCK.liveTimers() == timers + 1, 'asleep with its timer')
+    calls = 0; for i = 1, 30 do MOCK.frame() end; assert(calls == 0 and fed == 0, 'looked every frame: ' .. calls)
+    WLX.wakeJobs(); assert(d.shown, 'WL.wakeJobs'); MOCK.frame(); assert(not d.shown and fed == 0, 'woken while it still waits: not back to sleep')
+    hold = false; WLX.wakeJobs(); MOCK.frame(); assert(fed == 1 and d.shown and MOCK.liveTimers() <= timers + 1, 'woken: fed')
+    hold = true; MOCK.frame(); assert(not d.shown and fed == 1)
+    hold = false; MOCK.fire('PLAYER_REGEN_ENABLED'); assert(d.shown, 'the end of a fight'); MOCK.frame(); assert(fed == 2)
+    hold = true; MOCK.frame(); assert(not d.shown); hold = false; calls = 0; local n = 0
+    repeat MOCK.frame(); n = n + 1 until fed == 3 or n > 200
+    assert(fed == 3 and n <= 64 and calls <= 2, 'the timer: after ' .. n .. ' frames, ' .. calls .. ' looks')
+    n = 0; while WLX.jobRunning() or WLX.jobPaused() do MOCK.frame(); n = n + 1; assert(n < 10) end
+    for i = 1, 70 do MOCK.frame() end; assert(not d.shown and MOCK.liveTimers() == timers, 'done: hidden, no timer left')
+    -- a job without a wait never waits, also in combat
+    MOCK.combat = true; fed = 0; assert(WLX.startJob('Mine', 3, function(j) for i = 1, 3 do fed = fed + 1; j.done = i; coroutine.yield() end; j.result.kind = 'item' end))
+    assert(WLX.jobRunning()); MOCK.frame(); assert(fed == 1, 'a job without a wait waited'); WLX.cancelJob(); MOCK.combat = false
+    -- giving way: one that waits, to a sim you start; one with a wait that runs, to yours but not to background work
+    hold = true; assert(WLX.startJob('Waits', 3, function() coroutine.yield() end, false, function() return hold end)); MOCK.frame()
+    assert(WLX.startJob('Mine', 3, function() coroutine.yield() end) and dropped == 1 and select(3, WLX.jobProgress()) == 'Mine', 'a job that waits is in the way'); WLX.cancelJob()
+    hold = false; assert(WLX.startJob('Waits', 3, function() coroutine.yield() end, false, function() return hold end)); MOCK.frame()
+    assert(WLX.startJob('Sheet', 3, function() end, true) == false, 'background work took the place of a job of yours')
+    assert(WLX.startJob('Mine', 3, function() coroutine.yield() end) and dropped == 2, 'a job with a wait does not give way to yours'); WLX.cancelJob()
+  end)
+  if d and run then d.scripts.OnUpdate = run end
+  WLX.onJobDropped, WLX.onItemResult, MOCK.combat = dropWas, keep, false; if WLX.jobRunning() or WLX.jobPaused() then WLX.cancelJob() end
+  if not ok then error(err, 0) end`);
 step('the fight: 180 s by default, a saved 120 s of the versions before moves over once', `assert(WLX.cfg.fight.duration == 180, "default fight: " .. tostring(WLX.cfg.fight.duration))
   WLX.cfg.fight.duration = 120; WLX.saveSettings(); WarlockSimDB.options.fightDefault = nil; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.duration == 180, "moved over: " .. tostring(WLX.cfg.fight.duration))
   WLX.cfg.fight.duration = 120; WLX.saveSettings(); MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.cfg.fight.duration == 120, "a choice made afterwards stays")
@@ -1217,6 +1361,41 @@ step('History: the sim of the kills (opens, Stop, closed and opened again, comba
   WLX.onJobPartial({ kind = 'history' }); WLX.showResult({ kind = 'history' }); assert(WLX.lastResult == last)
   for _, k in ipairs({ 'dps', 'whatif', 'builds', 'items' }) do WLX.selectPage(k) end; assert(not head or head.text == before, 'My DPS was touched')
   WLX.history = HT.real; WLX.selectPage('dps'); WarlockSimFrame.scripts.OnSizeChanged(WarlockSimFrame, 660, 520); return starts .. ' sims started'`);
+step('History: the sim of the kills waits in combat and while the page is not shown (it says so), gives way to a sim of yours, and goes on', `local p, f, starts = HT.p, WarlockSimFrame, 0
+  local kills = { { name = 'A', at = 3, seconds = 60, dps = 500 }, { name = 'B', at = 2, seconds = 60, dps = 500 }, { name = 'C', at = 1, seconds = 60, dps = 500 } }
+  local h = HT.stub(kills, function(e) return { title = e.name, dps = e.dps, simDps = e.simDps, pct = e.pct, costs = e.simDps and {} or nil } end)
+  h.pending = function() local n = 0; for _, e in ipairs(kills) do if not e.simDps then n = n + 1 end end; return n end
+  h.start = function(wait)
+    starts = starts + 1; assert(type(wait) == 'function', 'the page gives no wait')
+    return WLX.startJob('Your kills', 12, function(j)
+      for _, e in ipairs(kills) do if not e.simDps then for i = 1, 4 do j.done = j.done + 1; coroutine.yield() end; e.simDps, e.pct = 625, 80; h.onChange() end end
+      j.result.kind = 'history'
+    end, false, wait)
+  end
+  local bar; for _, x in ipairs(MOCK.frames) do if x.__kind == 'StatusBar' and x.parent == f then bar = x end end; assert(bar, 'the bar at the bottom')
+  local function done() return (WLX.jobProgress()) end
+  local function pump() local n = 0; while WLX.jobRunning() do MOCK.frame(); n = n + 1; assert(n < 100) end end
+  if not f:IsShown() then WLX.toggleWindow() end; WLX.cancelBackground()
+  WLX.selectPage('history'); assert(starts == 1 and WLX.jobRunning(), 'not started'); for i = 1, 2 do MOCK.frame() end; assert(done() == 2)
+  -- a fight: it waits; the page and the bar say so
+  MOCK.combat = true; MOCK.fire('PLAYER_REGEN_DISABLED'); for i = 1, 20 do MOCK.frame() end
+  assert(done() == 2 and WLX.jobPaused() and not WLX.jobRunning(), 'fed in combat: ' .. tostring(done()))
+  assert(HT.see('simmed after the fight') and not p.sim.shown, 'the page in combat'); assert(bar.shown and MOCK.findLike('FontString', 'goes on after the fight'), 'the bar in combat')
+  MOCK.combat = false; MOCK.fire('PLAYER_REGEN_ENABLED'); MOCK.frame(); assert(done() == 3 and WLX.jobRunning() and HT.see('^Simming your kills'), 'not taken up after the fight')
+  -- another page: it waits, no bar there; back on the page it goes on at once
+  WLX.selectPage('dps'); for i = 1, 20 do MOCK.frame() end; assert(done() == 3 and WLX.jobPaused() and not bar.shown, 'fed on another page')
+  WLX.selectPage('history'); MOCK.frame(); assert(done() == 4 and starts == 1, 'not taken up on the page')
+  -- the window closed: it waits; opened again it goes on
+  WLX.toggleWindow(); for i = 1, 20 do MOCK.frame() end; assert(done() == 4 and WLX.jobPaused(), 'fed with the window closed')
+  WLX.toggleWindow(); MOCK.frame(); assert(done() == 5 and kills[1].simDps and not kills[2].simDps, 'opened again')
+  -- a sim of yours while it waits: yours goes first; the kill simmed stays, the rest when the page is opened again
+  WLX.selectPage('dps'); MOCK.frame(); local keep = WLX.onItemResult; WLX.onItemResult = nil
+  assert(WLX.startJob('Mine', 3, function(j) for i = 1, 3 do j.done = i; coroutine.yield() end; j.result.kind = 'item' end), 'your sim did not take over')
+  MOCK.frame(); assert(WLX.jobRunning() and select(3, WLX.jobProgress()) == 'Mine' and bar.shown, 'yours'); pump(); WLX.onItemResult = keep
+  assert(starts == 1 and kills[1].simDps and not kills[2].simDps, 'started again on another page')
+  WLX.selectPage('history'); assert(starts == 2 and WLX.jobRunning(), 'not taken up when the page is opened'); pump()
+  assert(kills[2].simDps and kills[3].simDps and HT.row(1)[1] == '80%' and not WLX.jobPaused() and starts == 2, 'all simmed')
+  WLX.history = HT.real; WLX.selectPage('dps')`);
 step('History: a kill played through the real recorder, its real sim, and what the page shows of it (smallest and largest window)', `local p, HI = HT.p, WLX.history; assert(HI == HT.real, 'the real one')
   local store = WLX.charStore(true); local keep = { store.history, MOCK.meter, MOCK.mana }
   store.history = nil; MOCK.units = {}; MOCK.time = 100000; MOCK.mana = 3000; MOCK.meter = { sessions = {} }; WLX.doReadCharacter(); ${pump}; if not WarlockSimFrame:IsShown() then WLX.toggleWindow() end; WLX.selectPage('dps')

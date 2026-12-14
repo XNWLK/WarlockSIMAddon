@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.19.17'
+WL.VERSION = '0.19.18'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -314,58 +314,116 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- milliseconds of simulating per frame; background: the numbers on the character sheet (half the gentle speed)
 local BUDGET = { smooth = 8, fast = 30, fastest = 100, background = 4 }
--- 'auto': quick while you are out of combat (you are waiting for the result), gentle while you fight
+-- 'auto' follows the game's own share of a frame (the time from one frame to the next, less what the sim took of it;
+-- the average of the last PACE_FRAMES frames, so it does not swing from frame to frame):
+--   out of combat (you are waiting for the result) the sim takes what is left of a frame of 33 ms, 4 to 30 ms: the game
+--   stays at about 30 frames a second or more;
+--   in combat a quarter of the game's own share, 2 to 8 ms: next to nothing while you fight.
+-- Only the timing changes: the fights and their results are the same at every speed.
+local PACE_FRAMES, PACE_MAX = 4, 200                        -- a loading screen or a long hitch counts as a 200 ms frame
+local pace = { game = {}, at = 0, lastSim = 0, budget = nil }
+local function clamp(v, lo, hi) if v < lo then return lo elseif v > hi then return hi end; return v end
+function WL.autoBudget(gameMs, combat)
+  if combat then return clamp(0.25 * gameMs, 2, 8) end
+  return clamp(33 - gameMs, 4, 30)
+end
+local function noteFrame(elapsed)                          -- elapsed: seconds since the last frame (the driver's OnUpdate)
+  local ms = clamp((tonumber(elapsed) or 0) * 1000 - pace.lastSim, 0, PACE_MAX)
+  pace.at = pace.at % PACE_FRAMES + 1
+  pace.game[pace.at] = ms
+end
+local function gameMs()
+  local s, n = 0, 0
+  for i = 1, PACE_FRAMES do local v = pace.game[i]; if v then s, n = s + v, n + 1 end end
+  return n > 0 and s / n or 0
+end
 local function budget()
   local s = WL.db.options.speed
-  if s == 'auto' or not BUDGET[s] then return (InCombatLockdown and InCombatLockdown()) and BUDGET.smooth or BUDGET.fast end
+  if s == 'auto' or not BUDGET[s] then return WL.autoBudget(gameMs(), InCombatLockdown ~= nil and InCombatLockdown() and true or false) end
   return BUDGET[s]
 end
-local job, deadline
+-- for the checks: the budget of the last frame fed and the game's own share it was worked out from
+function WL.jobPace() return pace.budget, gameMs() end
+local job, deadline, feeding, armed                       -- armed: a wake-up call is on its way (C_Timer.After)
 local driver = CreateFrame('Frame')
 driver:Hide()
 
+-- the sim's fight loop asks once a fight; it only pauses inside the job's own turn (a sim played outside a job runs through)
 WL.onTick = function()
-  if job and now() > deadline then coroutine.yield() end
+  if feeding and now() > deadline then coroutine.yield() end
 end
--- A job is either one you started (a sim from the window, an item sim) or background work (the numbers on the character
--- sheet). Background work never shows in the window, always runs at its own slow speed (BUDGET.background), gives way at
--- once when you start something yourself, and rests while WL.backgroundWait() says so (the character sheet closed, or
--- you are fighting: SheetUI.lua): it is not fed then, but keeps its place. The driver stays shown while it rests, so the
--- work goes on by itself afterwards; the check once a frame costs nothing worth counting.
-function WL.jobRunning() return job ~= nil and not job.background end
+-- A job is either one you started (a sim from the window, an item sim, the History page's kills) or background work (the
+-- numbers on the character sheet). Background work never shows in the window, always runs at its own slow speed
+-- (BUDGET.background), gives way at once when you start something yourself, and rests while WL.backgroundWait() says so
+-- (the character sheet closed, or you are fighting: SheetUI.lua).
+-- A job may also carry a wait of its own (startJob's `wait`, the History page: in combat or the page not shown). While a
+-- job waits it is not fed and keeps its place, and the driver is hidden: no work at all each frame. It is woken by
+--   WL.wakeJobs()            - shows the driver if there is a job (it looks once and goes back to sleep if it still waits);
+--                              call it when what a wait depends on changes (a page or the character sheet is shown);
+--   PLAYER_REGEN_ENABLED     - the end of a fight;
+--   a timer once a second    - while a job waits, so nothing can stay asleep (C_Timer.After, 1 s, armed again at
+--                              each look while it still waits; one that comes when nothing waits any more does nothing).
+-- A job that waits counts neither as running (WL.jobRunning) nor in anyone's way: anything started by hand takes its
+-- place (it is dropped; WL.onJobDropped says so). A job without a wait never waits.
+local function waits(j)
+  local w = j.wait or (j.background and WL.backgroundWait)
+  if not w then return false end
+  local ok, v = pcall(w)
+  return ok and v and true or false                         -- a wait that fails does not keep the job asleep
+end
+local function ring() armed = false; WL.wakeJobs() end
+local function sleep()
+  pace.lastSim = 0
+  if not (C_Timer and C_Timer.After) then return end       -- no timer: the driver stays shown and looks every frame
+  driver:Hide()
+  if not armed then armed = true; C_Timer.After(1, ring) end
+end
+local function finish() job = nil; driver:Hide() end
+function WL.wakeJobs()
+  if job then driver:Show() end
+end
+driver:RegisterEvent('PLAYER_REGEN_ENABLED')
+driver:SetScript('OnEvent', function() WL.wakeJobs() end)
+function WL.jobRunning() return job ~= nil and not job.background and not waits(job) end
+function WL.jobPaused() return job ~= nil and not job.background and waits(job) end
 function WL.backgroundRunning() return job ~= nil and job.background == true end
+-- done, total, label, seconds since it started, and whether it waits now
 function WL.jobProgress()
   if not job or job.background then return nil end
-  return job.done, job.total, job.label, (now() - job.started) / 1000
+  return job.done, job.total, job.label, (now() - job.started) / 1000, waits(job)
 end
 function WL.cancelJob()
   if not job or job.background then return end
-  job = nil
-  driver:Hide()
+  finish()
   if WL.onJobEnd then WL.onJobEnd(nil, 'Stopped.') end
 end
 function WL.cancelBackground()
   if not job or not job.background then return end
-  job = nil
-  driver:Hide()
+  finish()
 end
-driver:SetScript('OnUpdate', function()
-  if not job then driver:Hide(); return end
+driver:SetScript('OnUpdate', function(_, elapsed)
   local j = job
-  if j.background and WL.backgroundWait and WL.backgroundWait() then return end
-  deadline = now() + (j.background and BUDGET.background or budget())
+  if not j then finish(); return end
+  if waits(j) then sleep(); return end
+  noteFrame(elapsed)
   local t0 = now()
+  pace.budget = j.background and BUDGET.background or budget()
+  deadline = t0 + pace.budget
+  feeding = true
   local ok, err = coroutine.resume(j.co)
-  j.cpu = j.cpu + (now() - t0)
+  feeding = false
+  local spent = now() - t0
+  pace.lastSim = spent
+  j.cpu = j.cpu + spent
   if job ~= j then return end                               -- stopped from inside
   if not ok then
-    job = nil; driver:Hide()
+    finish()
     WL.lastError = tostring(err)
     if j.background then
       if WL.onBackgroundEnd then WL.onBackgroundEnd(false, tostring(err)) end
     elseif WL.onJobEnd then WL.onJobEnd(nil, 'The sim stopped with an error: ' .. tostring(err)) end
   elseif coroutine.status(j.co) == 'dead' then
-    job = nil; driver:Hide()
+    finish()
     if j.background then
       if WL.onBackgroundEnd then WL.onBackgroundEnd(true) end
       return
@@ -378,13 +436,20 @@ driver:SetScript('OnUpdate', function()
   end
 end)
 -- fn(job) runs in the coroutine; it adds to job.done as fights finish and fills job.result.
--- background = true: see above. Returns false when another job is in the way.
-local function startJob(label, total, fn, background)
+-- background = true: see above. wait: a function, true while the job is to wait (see above). Returns false when another
+-- job is in the way. Gives way: background work and a job with a wait, to a job you start (not background); any job that
+-- waits right now, to any other. What was done of a job that gives way stays done (the History page keeps each kill as
+-- it is simmed, the character sheet each number); only the part it was on is played again later.
+local function startJob(label, total, fn, background, wait)
   if job then
-    if job.background and not background then job = nil     -- the background work gives way; it is taken up again later
-    else return false end
+    local old = job
+    local gives = (not background and (old.background or old.wait ~= nil)) or (not old.background and waits(old))
+    if not gives then return false end
+    job = nil
+    if not old.background and WL.onJobDropped then WL.onJobDropped(old.label) end
   end
-  local j = { label = label, total = total, done = 0, started = now(), cpu = 0, result = {}, background = background and true or false }
+  local j = { label = label, total = total, done = 0, started = now(), cpu = 0, result = {}, background = background and true or false,
+              wait = type(wait) == 'function' and wait or nil }
   j.co = coroutine.create(function() fn(j) end)
   job = j
   driver:Show()

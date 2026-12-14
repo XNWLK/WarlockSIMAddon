@@ -6,6 +6,8 @@
 -- The texts live on a frame of the addon's own that is a child of the character sheet (so it shows and hides with it)
 -- and are only anchored to the game's item slots. A small "sim: on / off" button of the addon's own, also a child of the
 -- sheet, turns them on and off. Nothing of the game's is changed or hooked.
+-- Cheap while nothing happens: the watcher is a child of the sheet too, so it only runs while the sheet is open; what
+-- decides the numbers (the key) is only made again when something it is made of can have changed.
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 local copy = WL.copy
@@ -26,9 +28,14 @@ local labels = {}                                         -- inventory slot numb
 local slots = {}                                          -- list of { id, button }
 -- worth[slot] = { link, dps, err } for the items of `key`; pet / sacrifice: the demon out and the one sacrificed that
 -- the numbers were worked out with (only where the demon is taken from the game, not set by hand)
+-- prev: the numbers before the last change, shown in grey until the new ones are worked out
 local state = { key = nil, base = nil, worth = {} }
 local failedKey                                           -- a set of items that could not be simmed (no retry until something changes)
 local since, lastRead = 0, 0                              -- the watcher's clock; when the character was last read while waiting for the demon
+local links, linkPart = {}, nil                           -- the link worn in each of `slots` ('-': nothing), all of them joined
+local made = {}                                           -- the key's other parts, by kind ('as' / 'away'): { tail, from = what it was made of, links, key }
+local gen, builtAt = 0, -1e9                              -- gen: counts what can change the key (events, the sheet opened); when its parts were last made
+local REMAKE = 5                                          -- seconds: the key's parts are made again at least this often (a change no event tells)
 
 local function enabled() return WL.db ~= nil and WL.db.options.sheetNumbers ~= false end
 -- the numbers over each item (Xn, 2026-11-21: a setting to turn them off): off = only the total over your character,
@@ -37,12 +44,18 @@ local function itemsOn() return WL.db ~= nil and WL.db.options.sheetItems ~= fal
 local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
 local function sheetOpen() return PaperDollFrame ~= nil and PaperDollFrame.IsVisible ~= nil and PaperDollFrame:IsVisible() and true or false end
 
--- The background work rests while the sheet is closed, while you fight, and when the numbers are switched off.
-WL.backgroundWait = function() return not enabled() or inCombat() or not sheetOpen() end
+-- The background work rests while the sheet is closed and while you fight. Switched off (also from the Items page while
+-- the sheet is closed), it is dropped.
+WL.backgroundWait = function()
+  if not enabled() then WL.cancelBackground(); return true end
+  return inCombat() or not sheetOpen()
+end
+-- a text only set when it changed (the numbers are looked at every 0.3 s while the sheet is open)
+local function setText(fs, t) if fs.wlText ~= t then fs.wlText = t; fs:SetText(t) end end
 
 local function syncToggle()
   if not toggle then return end
-  toggle.text:SetText(enabled() and 'sim: on' or 'sim: off')
+  setText(toggle.text, enabled() and 'sim: on' or 'sim: off')
 end
 local function toggleTip(self)
   if not GameTooltip then return end
@@ -116,22 +129,49 @@ local function demonAway()
   return ch ~= nil and not ch.pet and not ch.sacrifice and (state.pet ~= nil or state.sacrifice ~= nil)
 end
 
+-- The items you wear, read once per look.
+local function readLinks()
+  local changed = false
+  for i = 1, #slots do
+    local link = try(GetInventoryItemLink, 'player', slots[i].id)
+    if type(link) ~= 'string' then link = '-' end
+    if links[i] ~= link then links[i] = link; changed = true end
+  end
+  if changed or not linkPart then linkPart = table.concat(links, '\1') end
+end
+-- An event that can change the key (items, talents, demon, spells), or the sheet opened: its parts are made again.
+local function keyDirty() gen = gen + 1 end
+-- What the key's parts were made of, all cheap to compare: tables by identity (a new read of your character, a new
+-- config, new saved settings - WL.saveSettings makes a new table each time) and the options the key depends on.
+local function sameFrom(f, away)
+  local o = WL.db.options
+  return f.gen == gen and f.char == WL.char and f.cfg == WL.cfg and f.settings == WL.db.settings and f.away == away
+    and f.pet == (away and state.pet or nil) and f.sac == (away and state.sacrifice or nil)
+    and f.template == o.template and f.opet == o.pet and f.osac == o.sacrifice and f.stone == o.stone
+    and f.fights == WL.itemFights() and f.stop == WL.stopEarly()
+end
 -- What decides the numbers: the items you wear, your talents / demon / priority list, and the sim's settings.
 -- Not the numbers read off the character sheet themselves: they move with every buff, and the worth of an item hardly does.
 -- asYouAre: the key of the character as read, without the demon of the numbers standing in (above).
+-- The items are compared one by one at every look. The rest (a build code and the settings as text, some 30 KB of work)
+-- is only made again when something it is made of changed, after an event that can change it, when the sheet is opened,
+-- and at least every REMAKE seconds. The text is the same as before (keys kept over a reload stay valid).
 local function currentKey(asYouAre)
-  local parts = {}
-  for i = 1, #slots do
-    local link = try(GetInventoryItemLink, 'player', slots[i].id)
-    parts[#parts + 1] = type(link) == 'string' and link or '-'
-  end
-  if WL.char then
-    local ch = WL.char
-    if not asYouAre and demonAway() then
+  readLinks()
+  if not WL.char then return linkPart end
+  local away = (not asYouAre) and demonAway() or false
+  local kind = away and 'away' or 'as'
+  local t = GetTime and GetTime() or 0
+  if t - builtAt >= REMAKE or t < builtAt then keyDirty(); builtAt = t end
+  local m = made[kind]
+  if not (m and sameFrom(m.from, away)) then
+    local ch, o = WL.char, WL.db.options
+    if away then
       ch = {}
       for k, v in pairs(WL.char) do ch[k] = v end
       ch.pet, ch.sacrifice = state.pet, state.sacrifice
     end
+    local parts = {}
     local build = WL.characterBuildNow(ch)
     if build then parts[#parts + 1] = WL.encodeBuild(build) end
     local snap = copy(WL.settingsSnapshot(WL.cfg))
@@ -141,9 +181,17 @@ local function currentKey(asYouAre)
     -- of its kind is on you does
     local _, _, _, other = WL.consumablesRead(WL.char, WL.cfg)
     parts[#parts + 1] = 'on you:' .. table.concat(other, ',')
-    parts[#parts + 1] = tostring(WL.db.options.stone) .. tostring(WL.itemFights()) .. tostring(WL.stopEarly()) .. WL.SIM_COMMIT   -- new game rules: work them out again
+    parts[#parts + 1] = tostring(o.stone) .. tostring(WL.itemFights()) .. tostring(WL.stopEarly()) .. WL.SIM_COMMIT   -- new game rules: work them out again
+    m = { tail = table.concat(parts, '\1'),
+          from = { gen = gen, char = WL.char, cfg = WL.cfg, settings = WL.db.settings, away = away, pet = away and state.pet or nil,
+                   sac = away and state.sacrifice or nil, template = o.template, opet = o.pet, osac = o.sacrifice, stone = o.stone,
+                   fights = WL.itemFights(), stop = WL.stopEarly() } }
+    made[kind] = m
+    builtAt = t
+    WL.sheetKeyBuilds = (WL.sheetKeyBuilds or 0) + 1      -- for the checks: how often the key's parts were made
   end
-  return table.concat(parts, '\1')
+  if m.links ~= linkPart then m.links, m.key = linkPart, linkPart .. '\1' .. m.tail end
+  return m.key
 end
 
 local function short(v)
@@ -151,26 +199,49 @@ local function short(v)
   if v >= 9.95 or v <= -9.95 then return string.format('%.0f', v) end
   return string.format('%.1f', v)
 end
+local GREY = '|cff999999'
+-- green: worth something; grey: nothing the sim counts, or less than the margin of the run (and a number of before: grey)
+local function worthText(w, old)
+  if math.abs(w.dps) <= math.max(w.err or 0, 0.05) then return GREY .. short(math.max(0, w.dps)) .. '|r' end
+  return (old and GREY or '|cff40ff40') .. short(w.dps) .. '|r'
+end
+-- The numbers from before the last change (other items, talents or settings) while the new ones are worked out: the
+-- state's own while it is not the one of now, else the ones kept when the work for now began (state.prev).
+local function oldWorth(fresh, id)
+  local w = (not fresh) and state.worth[id] or nil
+  if not w and state.prev then w = state.prev.worth[id] end
+  return w
+end
+local function oldBase(fresh) return ((not fresh) and state.base) or (state.prev and state.prev.base) or nil end
+-- Uses the links read by the currentKey of the same look.
 local function show(key)
   if not overlay then return end
-  local fresh = state.key == key
+  local fresh, busy = state.key == key, WL.backgroundRunning()
+  local stale = busy or not fresh                          -- the numbers of now are still to come
+  local failed, on = key == failedKey, itemsOn()
   for i = 1, #slots do
     local id = slots[i].id
-    local fs, w = labels[id], state.worth[id]
-    local link = try(GetInventoryItemLink, 'player', id)
-    if type(link) ~= 'string' or not itemsOn() then fs:SetText('')
-    elseif fresh and w and w.link == link then
-      -- green: worth something; grey: nothing the sim counts, or less than the margin of the run
-      if math.abs(w.dps) <= math.max(w.err or 0, 0.05) then fs:SetText('|cff999999' .. short(math.max(0, w.dps)) .. '|r')
-      else fs:SetText('|cff40ff40' .. short(w.dps) .. '|r') end
-    elseif WL.backgroundRunning() or not fresh then fs:SetText('|cff999999..|r')
-    else fs:SetText('') end
+    local fs, w, link = labels[id], state.worth[id], links[i]
+    local text = ''
+    if link == '-' or link == nil or not on then text = ''
+    elseif fresh and w and w.link == link then text = worthText(w)
+    else
+      -- its number from before in grey while the new one is worked out; an item put on since: ".."
+      local old = (not failed) and oldWorth(fresh, id) or nil
+      if old and old.link == link and type(old.dps) == 'number' then text = worthText(old, true)
+      elseif stale then text = GREY .. '..|r' end
+    end
+    setText(fs, text)
   end
   if fresh and state.base then
-    total:SetText(string.format('|cffffd100%.0f DPS|r', state.base))
-    sub:SetText(((WL.char and (WL.char.level or 60) < 60) and 'level 60 sim' or 'sim') .. (demonAway() and ' with your demon, ' or ', ') .. (state.n or 0) .. ' fights')
-  elseif WL.backgroundRunning() then total:SetText('|cff999999...|r'); sub:SetText(inCombat() and 'after the fight' or 'simming')
-  else total:SetText(''); sub:SetText('') end
+    setText(total, string.format('|cffffd100%.0f DPS|r', state.base))
+    setText(sub, ((WL.char and (WL.char.level or 60) < 60) and 'level 60 sim' or 'sim') .. (demonAway() and ' with your demon, ' or ', ') .. (state.n or 0) .. ' fights')
+    return
+  end
+  local old = (not failed) and stale and oldBase(fresh) or nil
+  if old then setText(total, string.format(GREY .. '%.0f DPS|r', old)); setText(sub, inCombat() and 'new numbers after the fight' or 'simming the new numbers')
+  elseif busy then setText(total, GREY .. '...|r'); setText(sub, inCombat() and 'after the fight' or 'simming')
+  else setText(total, ''); setText(sub, '') end
 end
 
 -- The background work: the DPS as you are, then every worn item against an empty slot. Each finished number is kept at
@@ -183,21 +254,39 @@ local function start(key)
   if not build or #WL.validateBuild(build, true) > 0 then failedKey = key; return false end
   local cfg, race, n = WL.characterConfig(), WL.raceKey(), WL.itemFights()
   if state.key ~= key then
-    local o = WL.db.options
-    state = { key = key, base = nil, baseRes = nil, worth = {}, n = n,
+    local o, old = WL.db.options, state
+    -- the numbers of before stay on the sheet in grey until the new ones are there (those of the state before it too, if
+    -- that one was not finished)
+    local prev = { base = old.base or (old.prev and old.prev.base), worth = {} }
+    for id, w in pairs(old.prev and old.prev.worth or {}) do prev.worth[id] = w end
+    for id, w in pairs(old.worth or {}) do prev.worth[id] = w end
+    state = { key = key, base = nil, baseRes = nil, worth = {}, n = n, prev = prev,
               pet = o.pet == 'auto' and WL.char.pet or nil, sacrifice = o.sacrifice == 'auto' and WL.char.sacrifice or nil }
   end
-  local todo = {}
+  -- the items still to do: the ones put on since the numbers of before first (their slot shows ".." until then), then the rest
+  local todo, rest = {}, {}
   for i = 1, itemsOn() and #slots or 0 do
-    local id = slots[i].id
-    local link = try(GetInventoryItemLink, 'player', id)
-    if type(link) == 'string' and not (state.worth[id] and state.worth[id].link == link) then todo[#todo + 1] = { id = id, link = link } end
+    local id, link = slots[i].id, links[i]
+    if link ~= '-' and not (state.worth[id] and state.worth[id].link == link) then
+      local had = state.prev and state.prev.worth[id]
+      local list = (had and had.link == link) and rest or todo
+      list[#list + 1] = { id = id, link = link }
+    end
   end
+  for i = 1, #rest do todo[#todo + 1] = rest[i] end
   if state.base and #todo == 0 then return false end
   local st = state
-  return WL.startJob('Character sheet', n * (#todo + 1), function()
+  -- the run as you are is the same run as the item sims' (ItemUI.lua): same build, settings, race and fights, so one is
+  -- enough for both
+  local runKey = WL.baseRunKey and WL.baseRunKey(build, cfg, race, n)
+  local shared = not st.baseRes and runKey and WL.sharedBaseRun(runKey)
+  return WL.startJob('Character sheet', n * (#todo + ((st.baseRes or shared) and 0 or 1)), function()
     if not st.baseRes then
-      st.baseRes = WL.simulate(build, race, cfg, { iterations = n })
+      st.baseRes = runKey and WL.sharedBaseRun(runKey)
+      if not st.baseRes then
+        st.baseRes = WL.simulate(build, race, cfg, { iterations = n })
+        if runKey then WL.keepBaseRun(runKey, st.baseRes) end
+      end
       st.base = st.baseRes.dps
     end
     local base = st.baseRes
@@ -238,11 +327,7 @@ WL.onBackgroundEnd = function(ok, err)
   if overlay and overlay:IsShown() then show(currentKey()) end   -- the last number at once, not at the watcher's next look
 end
 
-local watcher = CreateFrame('Frame')
-watcher:SetScript('OnUpdate', function(_, elapsed)
-  since = since + (elapsed or 0)
-  if since < 0.3 then return end
-  since = 0
+local function look()
   if not WL.db then return end
   if not enabled() and WL.backgroundRunning() then WL.cancelBackground() end
   if not sheetOpen() then return end                       -- the work rests (WL.backgroundWait) and is taken up when the sheet opens
@@ -261,9 +346,8 @@ watcher:SetScript('OnUpdate', function(_, elapsed)
   local pending = key ~= state.key or not state.base
   if not pending and itemsOn() then
     for i = 1, #slots do
-      local link = try(GetInventoryItemLink, 'player', slots[i].id)
-      local w = state.worth[slots[i].id]
-      if type(link) == 'string' and not (w and w.link == link) then pending = true; break end
+      local link, w = links[i], state.worth[slots[i].id]
+      if link ~= '-' and not (w and w.link == link) then pending = true; break end
     end
   end
   -- Not done, but your demon is away and nothing else changed: wait for it (the work as you are would be for no demon).
@@ -281,8 +365,40 @@ watcher:SetScript('OnUpdate', function(_, elapsed)
     start(key)
     key = currentKey()
   end
+  -- work that rested (the sheet was closed, a fight): fed again from the next frame on (the job driver sleeps while it waits)
+  if WL.backgroundRunning() and WL.wakeJobs and not inCombat() then WL.wakeJobs() end
   show(key)
+end
+
+-- The watcher: a frame of the addon's own on the character sheet, so the game only runs it while the sheet is open
+-- (nothing at all while it is closed). It looks every 0.3 s, and at once when the sheet is opened. Events that can
+-- change what the numbers depend on only mark the key to be made again; they are taken up at the next look.
+local watcher
+local events = CreateFrame('Frame')
+local function attach()
+  if watcher or not PaperDollFrame or inCombat() then return end
+  watcher = CreateFrame('Frame', nil, PaperDollFrame)
+  watcher:SetScript('OnUpdate', function(_, elapsed)
+    since = since + (elapsed or 0)
+    if since < 0.3 then return end
+    since = 0
+    look()
+  end)
+  watcher:SetScript('OnShow', function()
+    keyDirty()                                              -- opened: everything is looked at afresh
+    since = 1                                               -- at the next frame
+    if WL.wakeJobs then WL.wakeJobs() end                   -- work that rested goes on
+  end)
+end
+events:RegisterEvent('PLAYER_LOGIN'); events:RegisterEvent('PLAYER_REGEN_ENABLED')
+events:RegisterEvent('PLAYER_EQUIPMENT_CHANGED'); events:RegisterEvent('SPELLS_CHANGED'); events:RegisterEvent('UNIT_PET')
+events:RegisterEvent('PLAYER_TALENT_UPDATE'); events:RegisterEvent('CHARACTER_POINTS_CHANGED'); events:RegisterEvent('TRAIT_CONFIG_UPDATED')
+events:SetScript('OnEvent', function(_, event, unit)
+  if event == 'UNIT_PET' and unit ~= 'player' then return end
+  if not watcher then attach() end                          -- the sheet's frame was not there yet, or it was a fight
+  keyDirty()
 end)
+attach()
 
 -- Kept per character between sessions: after a /reload or a login the numbers are there at once, and are only worked
 -- out again if the items, talents or settings changed in between (the key says so). The fights of the run as you are
