@@ -1,5 +1,6 @@
--- The helper (off by default; Character tab "Helper", /wsim helper): on a raid boss, a small bar shows the spell the
--- sim would cast next with your character, the two after it, and how many seconds the boss has left to live.
+-- The helper (off by default; Options, /wsim helper): on anything you fight - a raid boss, a dungeon, the open world - a
+-- small bar shows the spell the sim would cast next with your character, the two after it, and how many seconds your
+-- target has left to live. Options can keep it to raid bosses only (as it was at first: H.everywhere).
 --
 -- It plays the sim's own priority list (the build of your character: WL.characterBuildNow) on a copy of the fight as
 -- it happens:
@@ -8,12 +9,14 @@
 --   - your mana, your buffs, the boss's debuffs and its health: read from the game (Xn: the player frame, the buff
 --     frame and the target frame show them in Forever). Should the game hide one of them from addons ("secret
 --     values"), the copy works it out itself (mana from costs and regeneration, debuffs from your casts) and the time
---     to kill falls back to the fight length of the Fight tab.
--- The time to kill comes from how fast the boss's health went down in the last 20 seconds. The priority list uses it
--- as the time left in the fight (DoTs that would not pay off, Death Coil at the end, Life Tap by need) and the boss's
--- health for the execute phase.
--- Only raid bosses: a boss encounter in a raid, or a target the game calls a boss (world bosses). Not in 5-player
--- dungeons.
+--     to kill falls back to the fight length of the Fight tab (raid bosses) or a guess by the kind of target.
+-- The time to kill (H.timeToKill): on a raid boss from how fast its health went down in the last 20 seconds, the first
+-- seconds leaning on the fight length (as since the start); on anything else a first guess from its health and your DPS,
+-- soon replaced by how fast it really loses health. The priority list uses it as the time left in the fight (DoTs that
+-- would not pay off, Death Coil at the end, Life Tap by need) and the target's health for the execute phase. On top of the
+-- list, in the helper only (the sim's own rules are not changed): a cast that cannot end before the target dies is
+-- skipped, and so are Bane of Doom, Curse of the Elements and Life Tap where a short fight does not pay them back
+-- (H.veto, H.finisher).
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
@@ -22,7 +25,11 @@ WL.helper = H
 local floor, max, min, huge = math.floor, math.max, math.min, math.huge
 local sub = string.sub
 local EPS = 1e-6
-local WINDOW = 20                  -- seconds of boss health the time to kill is worked out from
+local WINDOW = 20                  -- seconds of health samples kept (a raid boss: its time to kill comes from all of them)
+local TAU = 2.5                    -- not a raid boss: the first guess weighs TAU / (TAU + seconds watched) against what is measured
+local TAU_LEARNED = 6              -- the same when the first guess comes from the targets before it (H.learn): trusted longer
+local SAFE = 0.85                  -- casts are checked against 85% of the time to kill (the estimate may be a little long)
+local JUMP = 5                     -- health that goes UP by more than this (percent) between two looks: another unit, watched anew
 local MATCH = 0.8                  -- share of a ready build's talent points your talents must have
 local SHADOW_TRANCE = 17941        -- the buff Nightfall gives
 local SOUL_SHARD = 6265
@@ -55,6 +62,8 @@ local function spellName(id) local n = call(C_Spell and C_Spell.GetSpellName, id
 local function up(P, n, t) local e = P.buffs[n]; return e ~= nil and e > (t or P.t) + EPS end
 
 function H.enabled() return WL.db ~= nil and WL.db.options.helper == true end
+-- "Helper works": everywhere (the default) or on raid bosses only (Options).
+function H.everywhere() return not (WL.db ~= nil and WL.db.options.helperWhere == 'raid') end
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- your character as the sim plays it
@@ -212,12 +221,47 @@ function H.freeMana(C, P)
   return lv
 end
 
--- Near the end of the fight: is a DoT still worth its cast? A short form of the sim's check: the ticks that come before
--- the boss dies against the filler's damage in the same time.
+-- What a hit of spell `key` deals on average for the resistance of the target (the sim's resist rules: a binary spell's
+-- chance to land, partial resists, Spell Pierce), with Curse of the Elements on it or not. tick: a DoT or channel tick.
+function H.resistMult(C, P, key, tick)
+  local s = C.SPELLS[key]
+  local r = WL.spellResist(C.cfg, C.stats.pierce or 0, s.school, up(P, 'coe'), C.stats.spellPen or 0, key, tick)
+  local a = 0
+  for i = 1, #r.dist do a = a + r.dist[i].p * (1 + r.dist[i].pct / 100) end
+  return r.landP * r.flat * a
+end
+local function critMult(e) return 1 + max(0, min(100, e.critPct or 0)) / 100 * ((e.critMult or 1) - 1) end
+local function hitChance(C) return min(100, C.stats.hitPct or 100) / 100 end
+-- Expected damage per second of a direct spell or channel cast again and again (hit, crit, resist; with the latency).
+function H.rateOf(C, P, k)
+  local s, e = C.SPELLS[k], C.tbl[k]
+  if not s or not e then return 0 end
+  local dmg
+  if s.kind == 'channel' then dmg = (e.tickDmg or 0) * (e.ticks or 0) * H.resistMult(C, P, k, true)
+  else dmg = (e.directDmg or ((e.tickDmg or 0) * (e.ticks or 0))) * H.resistMult(C, P, k, false) end
+  return hitChance(C) * dmg * critMult(e) / (H.occupies(C, P, k) + C.lat)
+end
+-- The spell the build fills with right now (its first filler line that picks one), else Shadow Bolt.
+function H.filler(C, P, S)
+  for i = 1, #C.rot do
+    local a = C.acts[i]
+    if a and (a.filler or a.preFiller) then
+      local ok, k = pcall(a.pick, S)
+      if ok and k and C.tbl[k] and C.SPELLS[k] then return k end
+    end
+  end
+  return C.tbl.shadowBolt and 'shadowBolt' or nil
+end
+
+-- Near the end of the fight: is a DoT still worth its cast? A short form of the sim's check (Sim.lua dotValueWorth): the
+-- ticks that come before the target dies against the filler's damage in the same time, both with your hit chance, crits
+-- and the target's resistance; true at once when the whole DoT ticks before it dies. "Dies": a raid boss at the time to
+-- kill (as before), anything else at 85% of it.
 function H.dotWorth(C, P, S, key)
   local s, e = C.SPELLS[key], C.tbl[key]
   if not s or not e or not e.tickDmg then return nil end
-  local castT, rem = H.castTime(C, P, key), S.remaining
+  local castT, rem = H.castTime(C, P, key), S.remaining * (P.small and SAFE or 1)
+  if castT + s.duration <= rem + EPS then return true end
   local f = nil                                                 -- the filler: the first action below that casts a direct spell or channel
   for i = (S.actionIndex or 0) + 1, #C.rot do
     local a = C.acts[i]
@@ -241,12 +285,10 @@ function H.dotWorth(C, P, S, key)
     local ri = math.min(e.ticks, math.max(1, math.ceil(at / s.tickEvery - 1e-6)))   -- the ramp by time since the cast
     ticks = ticks + (s.ramp and s.ramp[ri] or 1)
   end
-  local value = ticks * e.tickDmg + (s.kind == 'hybrid' and (e.directDmg or 0) or 0)
-  local fe = f and C.tbl[f]
-  if not fe then return true end
-  local fDmg = fe.directDmg or ((fe.tickDmg or 0) * (fe.ticks or 0))
-  local rate = fDmg * (1 + (fe.critPct or 0) / 100 * ((fe.critMult or 1) - 1)) / (H.occupies(C, P, f) + C.lat)
-  return value >= (H.occupies(C, P, key) + C.lat) * rate
+  local value = hitChance(C) * critMult(e) * (ticks * e.tickDmg * H.resistMult(C, P, key, true)
+                + (s.kind == 'hybrid' and (e.directDmg or 0) * H.resistMult(C, P, key, false) or 0))
+  if not (f and C.tbl[f]) then return true end
+  return value >= (H.occupies(C, P, key) + C.lat) * H.rateOf(C, P, f)
 end
 
 -- The fight state as the sim's priority actions read it (the same names as in Sim.lua), over P.
@@ -285,18 +327,104 @@ local function refused(S, k)
   if k == 'soulFire' then return not (S.shards > 0 or S.buff('decimation')) end
   return false
 end
--- The spell the priority list casts at P.t (as the sim's pickAction and decide): its key and its place in the list.
+-- The seconds a cast has before the target dies without it (H.veto, H.finisher): 85% of the time to kill, longer by your
+-- own share of the damage (a raid boss: your share is left out, as since the start); alone: no limit.
+local function castWindow(P, S)
+  local R, sh = SAFE * S.remaining, P.share
+  if not sh then return R end
+  if sh >= 0.95 then return huge end
+  return R / (1 - sh)
+end
+-- Curse of the Elements outside a raid: only if what it adds to your damage while the target lives (at most its duration)
+-- beats the global cooldown it takes from the filler:
+--   dmgTakenPct / 100 x filler DPS x min(duration, R)  >  (GCD + latency) x filler DPS,  so  R > 10 x (GCD + latency)
+-- (with 10%: about 15 s). Your own filler only - your DoTs, your demon and others in your group are left out: an assumption
+-- on the safe side (your sim DPS was tried and let it through on mobs that died in under 10 s).
+function H.coeWorth(C, P, S, R)
+  local s = C.SPELLS.curseOfElements
+  if not s then return false end
+  return (s.dmgTakenPct or 10) / 100 * min(s.duration or 300, R) > H.occupies(C, P, 'curseOfElements') + C.lat
+end
+-- The helper's own checks on top of the priority list (the sim's rules are not changed): true = skip this spell, the list
+-- goes on to its next line. R = 85% of the time to kill.
+--   - a cast that would end after the target died (a channel: its first tick); only while the time to kill comes from the
+--     target's health;
+--   - not a raid boss: Bane of Doom only with 60 s or more of R (and of 85% of the first guess, H.prior) and never on a
+--     normal mob (it explodes after a minute: a normal mob rarely lives that long), Bane of Agony with 10 s; Curse of the Elements outside a raid only when it pays
+--     (H.coeWorth);
+--   - not a boss fight: Life Tap from the list never (it comes when the next spell cannot be paid, below in H.decide).
+-- P.small (not a raid boss), P.noBoss, P.noRaid, P.unknown: set by H.plan / H.prePull; a fight state made without them is
+-- a raid boss with its time to kill known (as before).
+function H.veto(C, P, S, k)
+  local s = C.SPELLS[k]
+  if not s then return false end
+  local R = SAFE * S.remaining
+  if not P.unknown and k ~= 'lifeTap' then
+    local W = castWindow(P, S)
+    if s.kind == 'channel' then
+      if (s.tickEvery or s.duration or 0) + C.lat > W + EPS then return true end
+    else
+      local ct = H.castTime(C, P, k)
+      if ct > 0 and ct + C.lat > W + EPS then return true end
+    end
+  end
+  if k == 'lifeTap' and P.noBoss then return true end
+  if P.small then
+    if k == 'baneOfDoom' and (R < 60 or SAFE * (P.prior or huge) < 60 or P.plain) then return true end   -- the first guess too; never on a normal mob
+    if k == 'baneOfAgony' and R < 10 then return true end       -- its first ticks are its weakest (the sim's own rule without the end check: 12 s)
+    if k == 'curseOfElements' and P.noRaid and not H.coeWorth(C, P, S, R) then return true end
+  end
+  return false
+end
+-- The target dies before the filler's cast would end (R below its cast time, a channel's first tick): an instant that still
+-- lands - Shadowburn (a Soul Shard), Death Coil, Conflagrate (your Immolate on it) - else Searing Pain if its cast ends in
+-- time. Nothing of these: nil, true (the bar says so).
+local FINISH = { 'shadowburn', 'deathCoil', 'conflagrate', 'searingPain' }
+function H.finisher(C, P, S)
+  if P.unknown then return nil end
+  local R = castWindow(P, S)
+  if R == huge then return nil end
+  local f = H.filler(C, P, S)
+  local fs = f and C.SPELLS[f]
+  if not fs then return nil end
+  local need = (fs.kind == 'channel' and (fs.tickEvery or 0) or H.castTime(C, P, f)) + C.lat
+  if not (R < need - EPS) then return nil end
+  for i = 1, #FINISH do
+    local k = FINISH[i]
+    local e = C.tbl[k]
+    if e and S.ready(k) and P.mana >= e.cost and not refused(S, k) and H.castTime(C, P, k) + C.lat <= R + EPS then return k end
+  end
+  return nil, true
+end
+-- Bane of Doom skipped by the helper: the "bane" line casts Bane of Agony instead, by the same rule as in the sim.
+local function agonyInstead(C, P, S)
+  if not S.has('baneOfAgony') or S.dotLeft('baneOfAgony') > 0 then return nil end
+  local w = S.dotWorth('baneOfAgony')
+  if w == nil then w = S.remaining >= 12 end
+  return w and 'baneOfAgony' or nil
+end
+
+-- The spell the priority list casts at P.t (as the sim's pickAction and decide): its key and its place in the list (nil
+-- for a finisher), and as third value true when nothing lands before the target dies.
 -- excludeFrom: only actions above that place (a channel is cut for those).
 function H.decide(C, P, S, excludeFrom)
   H.sync(S, P)
   local key, idx
+  if not excludeFrom then
+    local fin, late = H.finisher(C, P, S)
+    if fin then return fin, nil end
+    if late then return nil, nil, true end
+  end
   for i = 1, #C.rot do
     if excludeFrom and i >= excludeFrom then return nil end
     local a = C.acts[i]
     if a then
       S.nextTarget = 0; S.actionIndex = i
       local ok, k = pcall(a.pick, S)
-      if ok and k and sub(k, 1, 5) ~= 'swap:' and C.tbl[k] and not (a.rule and refused(S, k)) then key, idx = k, i; break end
+      if ok and k and sub(k, 1, 5) ~= 'swap:' and C.tbl[k] and not (a.rule and refused(S, k)) then
+        if k == 'baneOfDoom' and C.rot[i] == 'bane' and H.veto(C, P, S, k) then k = agonyInstead(C, P, S) end
+        if k and not H.veto(C, P, S, k) then key, idx = k, i; break end
+      end
     end
   end
   if not key then return nil end
@@ -322,6 +450,7 @@ function H.activesOpen(C, P, S, key, fill)
   local pol = C.cfg.options.activesPolicy or 'pull'
   local open
   if pol == 'execute' then open = S.targetHpPct < C.cfg.fight.executePct
+  elseif doomRule(C) and P.small then open = true             -- not a raid boss: Bane of Doom is not cast there, nothing to wait for
   elseif doomRule(C) then
     local d = P.dots.baneOfDoom
     if not d or d <= P.t + EPS then
@@ -428,14 +557,29 @@ function H.isBoss(u)
   if c == 'worldboss' then return true end
   return call(UnitIsBossMob, u) == true
 end
--- The raid boss to follow: the target if it is one, else the first boss frame unit. nil when there is none (or in a
--- 5-player dungeon).
-function H.bossUnit()
+-- A unit you can fight: it is there, you can attack it, it is not dead.
+function H.attackable(u)
+  if not call(UnitExists, u) or call(UnitIsDead, u) then return false end
+  return call(UnitCanAttack, 'player', u) == true
+end
+-- The unit to follow. Everywhere: your target if you can attack it, else the first boss frame unit there is. Raid bosses
+-- only (Options): the target if it is a boss, else the first boss frame unit in a raid or boss encounter; nothing in a
+-- 5-player dungeon.
+function H.targetUnit()
+  if H.everywhere() then
+    if H.attackable('target') then return 'target' end
+    for i = 1, 5 do local u = 'boss' .. i; if H.attackable(u) then return u end end
+    return nil
+  end
   local raid, kind = inRaid()
   if kind == 'party' then return nil end
   if H.isBoss('target') then return 'target' end
   for i = 1, 5 do local u = 'boss' .. i; if (H.encounter or raid) and call(UnitExists, u) then return u end end
   return nil
+end
+local function guidOf(u)
+  local g = u and call(UnitGUID, u)
+  return type(g) == 'string' and g or nil
 end
 
 function H.keyOf(spellID)
@@ -447,46 +591,169 @@ function H.keyOf(spellID)
   return n and C.byName[n] or nil
 end
 
--- Boss health, kept as samples over the last 20 seconds.
+-- Another unit to follow (or the same one come back at full health): its health is watched anew, and your DoTs, Curse of
+-- the Elements and Improved Shadow Bolt are those on it - read from its debuffs at once where the game shows them; if it
+-- hides them, those you put on that same unit before (known by its GUID) that still run, else none.
+-- What the last target showed: the damage per second it took (all of you together), once it was watched 3 s or more and
+-- its health is a number. Kept as a running mean per group size (H.prior uses it for the next target).
+function H.learn(F, now)
+  local f = F.first
+  if not (f and F.hpKnown and F.hpAbs and not F.pctOnly and F.hpPct and F.hpPct > EPS) then return end
+  local dt, lost = (F.lastHpAt or now) - f.t, f.p - F.hpPct
+  if dt < 3 or lost <= 1 then return end
+  local dps = lost / 100 * (F.hpAbs * 100 / F.hpPct) / dt
+  local n = num(GetNumGroupMembers) or 0
+  local L = H.learned
+  if L and L.n == n then L.dps = 0.5 * L.dps + 0.5 * dps else H.learned = { n = n, dps = dps } end
+end
+function H.retarget(F, now, u, guid, fresh)
+  H.learn(F, now)
+  if F.guid then F.dotsBy[F.guid] = { dots = F.dots, coe = F.buffs.coe, isb = F.buffs.isb } end
+  local old = not fresh and guid and F.dotsBy[guid] or nil
+  F.dots = old and copyT(old.dots) or {}
+  F.buffs.isb = old and old.isb or nil
+  if not F.coeOther then F.buffs.coe = old and old.coe or nil end
+  F.unit, F.guid, F.seen, F.samples, F.first, F.hpKnown, F.hpPct = u, guid, now, {}, nil, false, nil
+end
+-- The unit's health, kept as samples over the last 20 seconds, and what kind of fight it is.
 function H.sample(F, now)
-  local u = H.bossUnit()
-  F.unit = u
+  local u = H.targetUnit()
+  local guid = guidOf(u)
+  local same
+  if guid and F.guid then same = guid == F.guid else same = u == F.unit and not F.switched end
+  if not same then H.retarget(F, now, u, guid) end
+  F.switched = nil
+  local raid = inRaid()
+  F.inRaid = raid
+  F.unitBoss = u ~= nil and H.isBoss(u)
+  F.unitClass = u and call(UnitClassification, u) or nil
+  F.boss = H.encounter ~= nil or F.unitBoss                     -- a boss fight (Life Tap as the list says)
+  -- a raid boss: its time to kill as since the start (the fight length first); no unit to follow in a boss encounter too
+  F.raidBoss = (F.unitBoss and (raid or F.unitClass == 'worldboss')) or (u == nil and H.encounter ~= nil and raid)
   local hp, mx = u and num(UnitHealth, u), u and num(UnitHealthMax, u)
   if not (hp and mx and mx > 0) then F.hpKnown = false; return end
-  F.hpKnown = true; F.hpPct = 100 * hp / mx
+  local pct = 100 * hp / mx
+  if F.hpKnown and F.hpPct and pct > F.hpPct + JUMP then H.retarget(F, now, u, guid, true) end
+  F.hpKnown, F.hpPct, F.hpAbs, F.lastHpAt = true, pct, hp, now
+  F.pctOnly = mx == 100                                         -- assumption: a maximum of exactly 100 = the game gives percent only
   local s = F.samples
+  if not F.first then F.first = { t = now, p = pct } end
   local last = s[#s]
-  if not last or now - last.t >= 0.2 then s[#s + 1] = { t = now, p = F.hpPct } end
+  if not last or now - last.t >= 0.2 then s[#s + 1] = { t = now, p = pct } end
   while #s > 2 and now - s[1].t > WINDOW do table.remove(s, 1) end
 end
--- Health lost per second (least squares over the samples): the slope in percent per second (negative), and the span.
-function H.slope(s)
-  local n = #s
-  if n < 3 then return nil, 0 end
+-- Health lost per second (least squares over the samples; from: only those from that time on): the slope in percent per
+-- second (negative), and the span.
+function H.slope(s, from)
+  local n, i0 = #s, 1
+  if from then while i0 <= n and s[i0].t < from do i0 = i0 + 1 end end
+  local m = n - i0 + 1
+  if m < 3 then return nil, 0 end
   local mt, mp = 0, 0
-  for i = 1, n do mt = mt + s[i].t; mp = mp + s[i].p end
-  mt, mp = mt / n, mp / n
+  for i = i0, n do mt = mt + s[i].t; mp = mp + s[i].p end
+  mt, mp = mt / m, mp / m
   local a, b = 0, 0
-  for i = 1, n do local dt = s[i].t - mt; a = a + dt * (s[i].p - mp); b = b + dt * dt end
+  for i = i0, n do local dt = s[i].t - mt; a = a + dt * (s[i].p - mp); b = b + dt * dt end
   if b <= EPS then return nil, 0 end
-  return a / b, s[n].t - s[1].t
+  return a / b, s[n].t - s[i0].t
 end
--- Seconds the boss has left, the health now, the slope, and whether it comes from the boss's health (else: the fight
--- length of the Fight tab, as the sim plays it).
-function H.timeToKill(C, F, now)
-  local dur = C.cfg.fight.duration
-  local t = now - F.t0
-  local fall = max(0, dur - t)
-  if F.hpKnown then
-    local sl, span = H.slope(F.samples)
-    if sl and sl < -1e-4 and span >= 2 then
-      local ttk = min(3600, F.hpPct / -sl)
-      local w = min(1, span / 6)                                -- the first seconds lean on the fight length
-      return w * ttk + (1 - w) * fall, F.hpPct, sl, true
+
+-- Your DPS as the sim plays your character (two 60-second fights), for the first guess of how long a target lives. Worked
+-- out again only when the build or your numbers change (a few milliseconds).
+function H.dpsOf(C)
+  if C.dps ~= nil then return C.dps or nil end
+  local st = C.stats
+  local key = table.concat({ tostring(C.title), table.concat(C.rot, ','), tostring(C.race), floor(st.sp or 0), floor((st.critPct or 0) * 10),
+                             floor((st.hitPct or 0) * 10), floor((st.hastePct or 0) * 10), floor(st.maxMana or 0) }, ':')
+  local c = H.dpsCache
+  if not (c and c.key == key) then
+    local sum, n = 0, 0
+    for i = 1, 2 do
+      local fc = WL.copy(C.cfg); fc.fight.seed = 4242 + i
+      local ok, res = pcall(WL.simulateOnce, C.build, C.race, fc, { duration = 60, stats = C.stats, table = C.tbl })
+      if ok and type(res) == 'table' and type(res.dps) == 'number' and res.dps > 0 then sum = sum + res.dps; n = n + 1 end
     end
-    return fall, F.hpPct, -F.hpPct / max(1, fall), true
+    c = { key = key, dps = n > 0 and sum / n or false }
+    H.dpsCache = c
   end
-  return fall, 100 * (1 - min(t, dur) / dur), -100 / dur, false
+  C.dps = c.dps
+  return c.dps or nil
+end
+-- How many players' worth of damage the target takes (assumption): 1 alone, else 60% of the group (tanks and healers deal
+-- little): 3 in a group of 5, 24 in a raid of 40.
+function H.groupShare()
+  local n = num(GetNumGroupMembers) or 0
+  if n <= 1 then return 1 end
+  return max(1, 0.6 * n)
+end
+-- The first guess of the seconds a target has left, before its health has been seen going down (assumptions, not yet
+-- seen in the game): with its health as a number, that health / the damage per second the targets before it took in the
+-- same group size (H.learn), else / (your DPS from the sim x the group's share); with a
+-- percentage only, by its kind, for one player alone - normal 15 s, elite 45 s, rare 30 s, rare elite 90 s, a boss 240 s -
+-- divided by the group's share and cut by the health it has left.
+local SOLO_S = { normal = 15, minus = 8, trivial = 8, elite = 45, rare = 30, rareelite = 90, worldboss = 240 }
+function H.prior(C, F)
+  local g = H.groupShare()
+  local d, L = H.dpsOf(C), H.learned
+  if F.hpKnown and F.hpAbs and not F.pctOnly then
+    if L and L.n == (num(GetNumGroupMembers) or 0) and L.dps > 0 then return F.hpAbs / L.dps, true end   -- as fast as the targets before it died
+    if d then return F.hpAbs / (d * g) end
+  end
+  local base = SOLO_S[F.unitClass or 'normal'] or 15
+  if F.unitBoss then base = max(base, 240) end
+  return base / g * (F.hpKnown and F.hpPct or 100) / 100
+end
+-- How fast the target loses health, in percent per second: the mean of the rate since it was first seen and the slope of
+-- the last clamp(half the time it was watched, 3, 20) seconds (a slope that goes up counts as 0). nil while neither says
+-- it goes down (or before a second of it).
+function H.rate(F, now, watched)
+  local win = max(3, min(WINDOW, 0.5 * watched))
+  local sl, span = H.slope(F.samples, now - win)
+  local f = F.first
+  local since = (f and now - f.t >= 1) and (f.p - F.hpPct) / (now - f.t) or nil
+  if not (sl and span >= 1) then return (since and since > 1e-4) and since or nil end
+  local r = max(0, -sl)
+  if since then r = (r + max(0, since)) / 2 end
+  return r > 1e-4 and r or nil
+end
+-- Seconds the target has left, the health now, the slope (percent a second), and whether it comes from the target's health.
+-- A raid boss (and a boss encounter with nothing to follow): as since the start - the slope over the last 20 s, the first
+-- 6 s leaning on the fight length of the Fight tab, which is also all there is without its health.
+-- Anything else: health / a rate in which the first guess's rate (health / H.prior) weighs TAU / (TAU + seconds watched)
+-- and the measured rate (H.rate) the rest; health not going down: the first guess. Without its health: the first guess less the time watched
+-- (never below half of it), in grey.
+function H.timeToKill(C, F, now)
+  if F.raidBoss then
+    local dur = C.cfg.fight.duration
+    local t = now - F.t0
+    local fall = max(0, dur - t)
+    if F.hpKnown then
+      local sl, span = H.slope(F.samples)
+      if sl and sl < -1e-4 and span >= 2 then
+        local ttk = min(3600, F.hpPct / -sl)
+        local w = min(1, span / 6)                              -- the first seconds lean on the fight length
+        return w * ttk + (1 - w) * fall, F.hpPct, sl, true
+      end
+      return fall, F.hpPct, -F.hpPct / max(1, fall), true
+    end
+    return fall, 100 * (1 - min(t, dur) / dur), -100 / dur, false
+  end
+  local watched = max(0, now - (F.seen or now))
+  local pr, learned = H.prior(C, F)
+  F.prior = pr
+  if not F.hpKnown then
+    local left = max(pr - watched, pr / 2)
+    return left, 100 * left / max(EPS, pr), -100 / max(1, pr), false
+  end
+  local ttk = pr
+  local r = H.rate(F, now, watched)
+  if r then                                                     -- blended as rates: one slow moment does not make it last forever
+    local tau = learned and TAU_LEARNED or TAU
+    local w = tau / (tau + watched)
+    ttk = F.hpPct / (w * F.hpPct / max(EPS, pr) + (1 - w) * r)
+  end
+  ttk = min(3600, max(0, ttk))
+  return ttk, F.hpPct, -F.hpPct / max(0.1, ttk), true
 end
 
 -- The auras of a unit as the game lists them (the list your buff frame and the target frame show): name, spell id, end
@@ -547,6 +814,12 @@ function H.readAuras(C, F, now)
   if WL.talentValue(C.build, 'improvedShadowBolt') ~= 0 then F.isbSeen = true; F.buffs.isb = found.isb end
 end
 
+function H.readCooldown(F, k, id)
+  local cd = id and call(C_Spell and C_Spell.GetSpellCooldown, id)
+  if type(cd) ~= 'table' then return end
+  local st, d = cd.startTime, cd.duration
+  if type(st) == 'number' and type(d) == 'number' and not isSecret(st) and not isSecret(d) then F.cds[k] = (st > 0 and d > 1.5) and st + d - F.t0 or nil end
+end
 function H.readGame(C, F, now)
   local t = now - F.t0
   local mana = num(UnitPower, 'player', 0)
@@ -576,8 +849,14 @@ function H.readGame(C, F, now)
     local st, d = call(GetInventoryItemCooldown, 'player', inv)
     if type(st) == 'number' and type(d) == 'number' then F.cds['tr:' .. x.slot] = (st > 0 and d > 1.5) and st + d - F.t0 or nil end
   end
+  -- your spells' own cooldowns (Death Coil, Shadowburn, Conflagrate, Soul Fire, the racial), where the game shows them; the
+  -- global cooldown (1.5 s or less) is not one
+  for k, e in pairs(C.tbl) do
+    if e.cd and e.cd > 0 then H.readCooldown(F, k, C.SPELLS[k] and C.SPELLS[k].id) end
+  end
+  if C.racial then H.readCooldown(F, 'racial', C.racial.id) end
+  H.sample(F, now)                                              -- first: on another target its debuffs are read at once
   H.readAuras(C, F, now)
-  H.sample(F, now)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -592,13 +871,25 @@ function H.startFight(now, t0)
   F.t = now - F.t0
   F.mana = (C and num(UnitPower, 'player', 0)) or (C and C.stats.maxMana) or 0
   F.manaStart = C and C.stats.maxMana or 0
-  if C and C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on then F.buffs.coe = huge end
-  F.unit = H.bossUnit()
+  if C and C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on then F.buffs.coe = huge; F.coeOther = true end
+  F.dotsBy, F.seen = {}, now                                    -- your DoTs per unit (by GUID) when the game hides debuffs
+  for k, t in pairs(H.keptCds or {}) do if t > now then F.cds[k] = t - F.t0 end end
+  F.unit = H.targetUnit(); F.guid = guidOf(F.unit)
   H.F = F
   H.casts = {}
   return F
 end
-function H.endFight() H.F = nil end
+-- Cooldowns stay over the end of a fight (the next pack of trash): kept as game time.
+function H.endFight()
+  local F = H.F
+  if F then
+    H.learn(F, GetTime())
+    local keep = {}
+    for k, t in pairs(F.cds) do if t ~= huge then keep[k] = t + F.t0 end end
+    H.keptCds = keep
+  end
+  H.F = nil
+end
 
 -- The place in the list of the channel you just started: what stands above it may cut it. A rule of the build's own has
 -- no key of its own spell: it is the line the bar showed if that is a rule for this channel, else the action named like
@@ -617,8 +908,9 @@ end
 function H.onCast(event, unit, castGUID, spellID)
   if unit ~= 'player' then return end
   local now = GetTime()
-  -- The opener comes before the game says you are in combat: a spell of yours that lands on a raid boss starts the fight.
-  if not H.F and event == 'UNIT_SPELLCAST_SUCCEEDED' and H.enabled() and H.ctx and H.keyOf(spellID) and H.bossUnit() then H.startFight(now) end
+  -- The opener comes before the game says you are in combat: a spell of yours that lands on what the helper follows
+  -- (anything you can attack; with "raid bosses only", a raid boss) starts the fight.
+  if not H.F and event == 'UNIT_SPELLCAST_SUCCEEDED' and H.enabled() and H.ctx and H.keyOf(spellID) and H.targetUnit() then H.startFight(now) end
   local F, C = H.F, H.ctx
   if not F or not C then return end
   F.t = now - F.t0
@@ -653,13 +945,16 @@ function H.plan(now)
   local v = { keys = {}, extras = {}, title = C.title }
   local tNow = now - F.t0
   H.readGame(C, F, now)
+  if not F.unit and not H.encounter then v.hint = 'Next target'; return v end   -- your target died (or is a friend): nothing to plan for
   local rNow, hpNow, slope, known = H.timeToKill(C, F, now)
-  v.ttk, v.ttkKnown, v.hp = rNow, known, hpNow
+  v.ttk, v.ttkKnown, v.hp, v.raidBoss = rNow, known, hpNow, F.raidBoss
   F.t, F.now, F.rNow, F.hpNow, F.slope = tNow, tNow, rNow, hpNow, slope
   local P = { t = tNow, now = tNow, rNow = rNow, hpNow = hpNow, slope = slope, mana = F.mana, tapMana = F.tapMana, manaStart = F.manaStart,
               dots = copyT(F.dots), cds = copyT(F.cds), buffs = copyT(F.buffs), brandCharges = F.brandCharges, shards = F.shards,
               lastSpend = F.lastSpend, actOpen = F.actOpen, doomSeen = F.doomSeen, isbSeen = F.isbSeen, petMana = F.petMana, petManaPct = F.petManaPct }
+  H.kindOf(P, F, known)
   local S = H.newS(C, P)
+  P.share = H.ownShare(C, F, P, S)
   local free = max(tNow, F.gcdUntil - F.t0)
   if F.cast and F.cast.finish > now then                        -- the spell you are casting: counted as done when it ends
     local fin = F.cast.finish - F.t0
@@ -677,8 +972,11 @@ function H.plan(now)
   -- that is the moment the global cooldown ended, not a running Wrack. Once the 5-second rule is over the real time counts.
   if v.wait <= 0 and not v.clip and tNow - P.lastSpend < (C.cfg.combat.fsrSeconds or 0) then P.lastSpend = max(P.lastSpend, tNow - H.gcd(C, P)) end
   for n = 1, 3 do
-    local k, ki = H.decide(C, P, S)
-    if not k then break end
+    local k, ki, late = H.decide(C, P, S)
+    if not k then
+      if n == 1 and late then v.hint = P.noBoss and 'Too late for a cast: next target' or 'Too late for a cast' end
+      break
+    end
     v.keys[n] = k
     if n == 1 then v.idx = ki; v.extras = H.extras(C, P, S, k, ki); F.actOpen = P.actOpen or F.actOpen end
     local s = C.SPELLS[k]
@@ -691,17 +989,50 @@ function H.plan(now)
   return v
 end
 
--- Before the pull: the precast spell (Fight tab), else the first spell of the fight.
+-- What kind of fight the plan is for (H.veto, H.dotWorth): not a raid boss, not a boss fight, outside a raid, the time to
+-- kill not from the target's health.
+function H.kindOf(P, F, known)
+  P.small = not F.raidBoss or nil
+  P.noBoss = not F.boss or nil
+  P.noRaid = not F.inRaid or nil
+  P.unknown = not known or nil
+  P.prior = not F.raidBoss and F.prior or nil
+  local c = F.unitClass
+  P.plain = (not F.raidBoss and not F.unitBoss and (c == nil or c == 'normal' or c == 'minus' or c == 'trivial')) or nil
+end
+-- Your own share of the damage the target takes now (not a raid boss): your filler's damage per second against all it
+-- loses; with its health in percent only, 1 / the group's share. A cast is only lost when the others (and your DoTs) kill
+-- the target before it lands - alone, never: 1.
+function H.ownShare(C, F, P, S)
+  if F.raidBoss then return nil end
+  local g = H.groupShare()
+  if g <= 1 then return 1 end
+  local rate = (F.hpPct or 100) / max(EPS, P.rNow)
+  local mine
+  if F.hpKnown and F.hpAbs and not F.pctOnly and F.hpPct > EPS then
+    H.sync(S, P)
+    local f = H.filler(C, P, S)
+    mine = f and H.rateOf(C, P, f) * F.hpPct / F.hpAbs
+  end
+  return min(1, (mine or rate / g) / max(EPS, rate))
+end
+-- Before the pull: the precast spell (Fight tab), else the first spell of the fight - for the time your target is
+-- expected to live (a raid boss: the fight length).
 function H.prePull(now)
   local C = H.ctx
-  local v = { keys = {}, extras = {}, title = C.title, pre = true, ttk = C.cfg.fight.duration, ttkKnown = false, hp = 100 }
-  if C.precast then v.keys[1] = C.precast; return v end
-  local F = { t0 = now, dots = {}, cds = {}, buffs = {}, samples = {}, tapMana = 0, lastSpend = -huge, gcdUntil = 0, brandCharges = 0, shards = huge,
+  local F = { t0 = now, dots = {}, cds = {}, buffs = {}, samples = {}, dotsBy = {}, tapMana = 0, lastSpend = -huge, gcdUntil = 0, brandCharges = 0, shards = huge,
               mana = num(UnitPower, 'player', 0) or C.stats.maxMana, manaStart = C.stats.maxMana }
-  if C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on then F.buffs.coe = huge end
-  local P = { t = 0, now = 0, rNow = C.cfg.fight.duration, hpNow = 100, slope = -100 / C.cfg.fight.duration, mana = F.mana, tapMana = 0, manaStart = F.manaStart,
+  if C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on then F.buffs.coe = huge; F.coeOther = true end
+  H.sample(F, now)
+  local rNow, hpNow, slope, known = H.timeToKill(C, F, now)
+  local v = { keys = {}, extras = {}, title = C.title, pre = true, ttk = rNow, ttkKnown = false, hp = hpNow }
+  if C.precast then v.keys[1] = C.precast; return v end
+  local P = { t = 0, now = 0, rNow = rNow, hpNow = hpNow, slope = slope, mana = F.mana, tapMana = 0, manaStart = F.manaStart,
               dots = F.dots, cds = F.cds, buffs = F.buffs, brandCharges = 0, shards = huge, lastSpend = -huge }
-  local k = H.decide(C, P, H.newS(C, P))
+  H.kindOf(P, F, known)
+  local S = H.newS(C, P)
+  P.share = H.ownShare(C, F, P, S)
+  local k = H.decide(C, P, S)
   v.keys[1] = k
   return v
 end
@@ -719,7 +1050,7 @@ end
 function H.tick(now)
   if not H.enabled() then H.F = nil; H.view = { keys = {}, extras = {} }; return H.view end
   local fighting = inCombat()
-  local boss = H.encounter ~= nil or H.bossUnit() ~= nil
+  local boss = H.encounter ~= nil or H.targetUnit() ~= nil      -- something to fight: any target you can attack (or a raid boss only)
   if H.F and not fighting and not H.encounter then H.endFight() end
   if not H.F and fighting and boss then H.startFight(now, H.encounter and H.encounter.start or nil) end
   local v
@@ -866,15 +1197,16 @@ function H.render(v)
   setIcon(f.next2, v.keys[3] and entryOf(C, v.keys[3]))
   setIcon(f.extra1, v.extras[1]); setIcon(f.extra2, v.extras[2])
   local first = v.keys[1] and entryOf(C, v.keys[1], trance)
-  local label = first and first.label or ''
+  local label = first and first.label or (v.hint or '')
   if v.pre then label = (C.precast and 'Precast: ' or 'Open with ') .. label
   elseif v.clip then label = 'Stop the channel: ' .. label end
   if #v.extras > 0 then label = label .. ' + ' .. v.extras[1].label end
   f.name:SetText(label)
   if v.pre then f.ttk:SetText(''); f.ttkLabel:SetText('ready')
+  elseif not v.ttk then f.ttk:SetText(''); f.ttkLabel:SetText('')
   else
     f.ttk:SetText(string.format('%d s', floor((v.ttk or 0) + 0.5)))
-    f.ttkLabel:SetText(v.ttkKnown and string.format('to kill (%d%%)', floor((v.hp or 0) + 0.5)) or 'to kill (fight length)')
+    f.ttkLabel:SetText(v.ttkKnown and string.format('to kill (%d%%)', floor((v.hp or 0) + 0.5)) or (v.raidBoss and 'to kill (fight length)' or 'to kill (a guess)'))
     if f.ttk.SetTextColor then if v.ttkKnown then f.ttk:SetTextColor(1, 0.82, 0) else f.ttk:SetTextColor(0.6, 0.6, 0.6) end end
   end
   f.build:SetText(C.title)
@@ -886,13 +1218,15 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 local CAST_EVENTS = { 'UNIT_SPELLCAST_START', 'UNIT_SPELLCAST_STOP', 'UNIT_SPELLCAST_FAILED', 'UNIT_SPELLCAST_INTERRUPTED', 'UNIT_SPELLCAST_SUCCEEDED',
                       'UNIT_SPELLCAST_CHANNEL_START', 'UNIT_SPELLCAST_CHANNEL_STOP' }
-local OTHER_EVENTS = { 'ENCOUNTER_START', 'ENCOUNTER_END', 'PLAYER_REGEN_ENABLED', 'ACTIONBAR_SLOT_CHANGED', 'UPDATE_BINDINGS', 'PLAYER_ENTERING_WORLD' }
+local OTHER_EVENTS = { 'ENCOUNTER_START', 'ENCOUNTER_END', 'PLAYER_REGEN_ENABLED', 'PLAYER_TARGET_CHANGED', 'ACTIONBAR_SLOT_CHANGED', 'UPDATE_BINDINGS', 'PLAYER_ENTERING_WORLD' }
 local watcher = CreateFrame('Frame')
 local registered, since, bindingsDirty = false, 0, true
 watcher:SetScript('OnEvent', function(_, event, a, b, c, d)
   if sub(event, 1, 15) == 'UNIT_SPELLCAST_' then H.onCast(event, a, b, c); return end
-  if event == 'ENCOUNTER_START' then
-    if inRaid() then H.encounter = { id = a, name = b, start = GetTime() } end
+  if event == 'PLAYER_TARGET_CHANGED' then
+    if H.F then H.F.switched = true end                         -- another target: its health and DoTs are watched anew (H.sample)
+  elseif event == 'ENCOUNTER_START' then
+    if H.everywhere() or inRaid() then H.encounter = { id = a, name = b, start = GetTime() } end   -- raid bosses only: in a raid
   elseif event == 'ENCOUNTER_END' then
     H.encounter = nil; H.endFight()
   elseif event == 'PLAYER_REGEN_ENABLED' then

@@ -3,6 +3,18 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.20
+
+- The helper bar works everywhere now: on any enemy you target, in dungeons, in the open world and on raid bosses. A
+  new choice in its options, "Helper works: Everywhere / Raid bosses only", brings back the old way.
+- Its time to kill starts over when you switch targets, and away from raid bosses it is guessed from the enemy's health
+  and your damage (and your group's) and quickly follows how fast the health really goes down.
+- It plans for that time to kill: no cast that cannot finish before the target dies; Curse of Doom only on targets
+  that live a minute or more (and never on normal mobs), Curse of Agony only for 10 s or more, Curse of the Elements
+  outside raids only when it pays off; at the very end a finisher (Shadowburn, Death Coil, Conflagrate or Searing
+  Pain), or "next target"; Life Tap away from bosses only when you cannot pay for the next spell. On raid bosses it
+  plays as before.
+
 ## v0.19.19
 
 - From the website (its v265): the Hyjal / Barrow Deeps flasks give what their tooltips say: Flask of Natural Accuracy

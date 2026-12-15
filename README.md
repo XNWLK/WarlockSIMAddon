@@ -22,8 +22,9 @@ what each spell contributes and what each stat is worth to you.
   character sims at.
 - **Trinkets and weapon enchants:** known trinkets (Talisman of Ephemeral Power, Zandalarian Hero Charm, The Black Book and
   more), main-hand enchants like Revelation and the Blade of Eternal Darkness's proc count in the fight.
-- **The helper** (off by default): on a raid boss, a small bar shows the spell the sim would cast next, the two after it,
-  cooldowns to use with it and the seconds the boss has left — and the rotation follows that time.
+- **The helper** (off by default): in any fight — raid bosses, dungeons, the open world — a small bar shows the spell the
+  sim would cast next, the two after it, cooldowns to use with it and the seconds your target has left — and the rotation
+  follows that time.
 - **History:** the last 10 bosses you killed, how close you came to the sim in the same time, and what cost you the most.
 - **Codes:** settings and build codes from the website go in and out; *My gear* sends everything you wear to the
   website's gear builder.
@@ -70,14 +71,19 @@ the window, and its bottom right corner to make it bigger or smaller. It opens o
 | **Raid setup** | The website's three presets — *Default*, *Self-buffed*, *Full buffs* — or your own raid buffs, debuffs on the boss and consumables (each list opens with a click). The fight: length, 1–3 targets, when cooldowns and trinkets are used, boss type and zone; under *More fight settings* precast, movement, hits taken and latency. |
 | **History** | Your last 10 raid boss kills (world bosses too, no dungeon bosses; wipes are not kept). Open the page and they are simmed with your character and Raid setup as they were then, for the same time. Click a kill: your percentage of the sim, what it cost you (biggest mistake first), DoT uptimes, Life Taps, casts and damage per spell beside the sim's. Your damage comes from the game's own damage meter, so it has to be on. |
 | **Codes** | Paste a settings code or a build code from the website, or make one to open there (*My settings*, *My build*). *My gear* makes a gear code of everything you wear (items and enchants) for the website's gear builder. Loaded builds are listed, each with a *Remove* button. |
-| **Options** | Number of fights, stopping early once the result is exact enough, stat weights on or off, how much of each frame the sim may take, the helper bar (on, and where it sits), the minimap button. |
+| **Options** | Number of fights, stopping early once the result is exact enough, stat weights on or off, how much of each frame the sim may take, the helper bar (on, where it works, where it sits), the minimap button. |
 
-**The helper** (off by default; Options, or `/wsim helper`): on a raid boss a small bar shows the
-spell the sim would cast next with your character, the two after it, cooldowns to use with it and the seconds the boss
-has left. The time comes from how fast the boss loses health, and the sim's priority list plays with it (DoTs that no
-longer pay off, Death Coil at the end, Life Tap by the time left, the execute phase at the boss's real health). It reads
-the boss's health, your mana, your buffs and the boss's debuffs from the game; should the game hide one of them from
-addons, it follows your own casts instead. *Move the bar* (Options) or `/wsim helper move` places it.
+**The helper** (off by default; Options, or `/wsim helper`): in a fight a small bar shows the spell the sim would cast
+next with your character, the two after it, cooldowns to use with it and the seconds your target has left. *Helper works*
+(Options) is *Everywhere* (raid bosses, dungeons, the open world) or *Raid bosses only*. The time comes from how fast your
+target loses health — on a raid boss leaning on the fight length (Raid setup) for the first seconds, elsewhere on a first
+guess from its health and your DPS — and the sim's priority list plays with it (DoTs that no longer pay off, Death Coil at
+the end, Life Tap by the time left, the execute phase at the target's real health). On a short fight it also skips what
+would not pay off: a cast that cannot end before the target dies, Bane of Doom, Curse of the Elements outside raids, Life
+Tap while your mana still pays the next spell; right before the target dies it shows an instant finisher (Shadowburn,
+Death Coil, Conflagrate) or that it is too late for a cast. A new target is followed at once (its own health and your DoTs
+on it). It reads the target's health, your mana, your buffs and the target's debuffs from the game; should the game hide
+one of them from addons, it follows your own casts instead. *Move the bar* (Options) or `/wsim helper move` places it.
 
 The result shows DPS with its margin, a bar per spell (hover for casts, crits and misses), the stat weights in spell
 power, Life Taps, lowest mana and threat.
@@ -165,8 +171,8 @@ node check-all.js           # every check; "full" for the long engine comparison
 ```
 
 `node arena-server.js` opens a practice page at http://localhost:8642: the addon's real code against a practice boss, to
-try the helper bar in a browser (build, race, raid damage, what the game hides, auto-play). `check-helper.js` plays
-a fight per build with it.
+try the helper bar in a browser (build, race, raid damage, what the game hides, auto-play; a raid boss, dungeon trash, open
+world trash or a dungeon boss). `check-helper.js` plays a fight per build with it, and packs of trash.
 
 `check-engine.js` plays the same fights in both engines and compares damage, casts, crits, mana, health and threat per
 spell. A changed fight rule in the simulator has to be carried into `Sim.lua` / `Engine.lua` by hand; the check fails

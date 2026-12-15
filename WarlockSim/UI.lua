@@ -1500,15 +1500,20 @@ local function buildOptionsPage(p)
   keep(Check(p, 'Stat weights: what hit, crit, haste, Intellect and Spell Pierce are worth', function() return opts().weights end, function(v) opts().weights = v end,
     'Also works out what hit, crit, haste, Intellect and Spell Pierce are worth in spell power for your build (My DPS). Needs six more runs on the same fights; each stops as soon as its weight is exact enough.')):SetPoint('TOPLEFT', -2, y)
   y = y - 36
-  head('The helper bar on raid bosses')
+  head('The helper bar')
   keep(Check(p, 'Show it', function() return opts().helper == true end, function(v) WL.helper.toggle(v) end,
-    "A small bar on raid bosses: the spell the sim would cast next with your character, the two after it, cooldowns and mana items to use with it, and the seconds until the boss dies. The sim's own priority list decides, with the time left worked out from how fast the boss loses health.\n\nOnly if your talents fit one of the sim's builds (your rotation on My DPS), and only on raid bosses.\n\nIt reads the boss's health, your mana, your buffs and the boss's debuffs from the game. Should the game ever hide one of them from addons, the helper follows your own casts instead; without the boss's health the time to kill is the fight length (Raid setup), shown in grey.")):SetPoint('TOPLEFT', -2, y)
+    "A small bar in your fights: the spell the sim would cast next with your character, the two after it, cooldowns and mana items to use with it, and the seconds until your target dies. The sim's own priority list decides, with the time left worked out from how fast your target loses health.\n\nOn a short fight it also skips what would not pay off: a cast that cannot end before the target dies, Bane of Doom, Curse of the Elements outside raids and Life Tap while your mana still pays the next spell. Right before the target dies it shows an instant finisher, or that it is too late for a cast.\n\nOnly if your talents fit one of the sim's builds (your rotation on My DPS).\n\nIt reads your target's health, your mana, your buffs and the target's debuffs from the game. Should the game ever hide one of them from addons, the helper follows your own casts instead; without the target's health the time to kill is the fight length (Raid setup) on a raid boss and a guess elsewhere, shown in grey.")):SetPoint('TOPLEFT', -2, y)
   p.move = Button(p, 'Move the bar', 120, function()
     local moving = WL.helper.toggleMove()
     say(moving and 'Drag the helper bar where you want it, then press "Done moving".' or 'Helper bar placed.')
     p.move:SetText(moving and 'Done moving' or 'Move the bar')
   end, 'Shows the bar so you can drag it where you want it. Press again when it is in place (/wsim helper move does the same).')
   p.move:SetPoint('TOPLEFT', 110, y)
+  y = y - 28
+  label('Helper works', 0)
+  keep(Dropdown(p, 150, function() return { { value = 'all', label = 'Everywhere' }, { value = 'raid', label = 'Raid bosses only' } } end,
+    function() return opts().helperWhere == 'raid' and 'raid' or 'all' end, function(v) opts().helperWhere = v; if WL.helper.F then WL.helper.endFight() end end,
+    "Everywhere: in every fight - raid bosses, dungeons, the open world. The time to kill is your target's, and the rotation follows it: on a pack of trash that dies in a few seconds no long DoTs, no Bane of Doom.\n\nRaid bosses only: the bar shows on a raid boss (or a world boss) and nowhere else.")):SetPoint('TOPLEFT', 110, y)
   y = y - 36
   head('The addon')
   keep(Check(p, 'Minimap button', function() return opts().minimapButton ~= false end, function(v) opts().minimapButton = v; WL.updateMinimapButton() end,

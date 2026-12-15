@@ -2,6 +2,9 @@
 // played by what the helper shows - once with everything readable, once with the boss's health, buffs, debuffs and
 // mana hidden as the game may hide them in combat. Fails on any error of the helper, on a fight where it fell silent,
 // and when its time to kill is far off. With "compare" it also puts its casts next to the sim's own fights.
+// Then trash (a dungeon group, alone in the open world, and with the target's health hidden) and a dungeon boss: no Bane of
+// Doom on a target that dies within 60 s, no Curse of the Elements / Bane of Agony on one that dies within 10 s, hardly a
+// cast cut by its target's death, the time to kill close after 3 s of watching.
 //   node tools/check-helper.js            quick
 //   node tools/check-helper.js compare    + casts per spell: helper / sim (slower)
 const { reset, step, lua } = require('./arena-server.js');
@@ -21,7 +24,7 @@ for (const build of builds) {
     for (let i = 0; i < 1500 && !(s.result && !s.combat); i++) {
       s = JSON.parse(step({ dt: 0.5 }));
       if (s.helper.error) { fail(build + ': ' + s.helper.error); break; }
-      if (s.combat) { n++; if (!s.helper.active || !s.helper.keys.length) silent++; }
+      if (s.combat) { n++; if (!s.helper.active || (!s.helper.keys.length && !s.helper.hint)) silent++; }   // a hint ("too late for a cast") counts as shown
       s.log.forEach(l => { if (/^ {6,}/.test(l) && !seen.has(l)) { seen.add(l); refused.push(l.trim()); } });
     }
     const r = s.result;
@@ -290,7 +293,7 @@ function ownRules(build, edit, test) {
   for (let i = 0; i < 400 && !(s.result && !s.combat); i++) {
     s = JSON.parse(step({ dt: 0.5 }));
     if (s.helper.error) { fail('own rules: ' + s.helper.error); break; }
-    if (s.combat) { looks++; if (!s.helper.active || !s.helper.keys.length) silent++; }
+    if (s.combat) { looks++; if (!s.helper.active || (!s.helper.keys.length && !s.helper.hint)) silent++; }
     const line = lua('local F, C = WLX.helper.F, WLX.helper.ctx; local c = F and F.channel; return c and C and tostring(C.rot[c.idx]) or ""');
     if (line) { chan++; if (line !== 'rule:3') wrong.push(line); }
   }
@@ -354,5 +357,86 @@ function ownRules(build, edit, test) {
   if (r.d50 !== 0 || !r.same || r.p50 !== r.p0 || r.p50 === 'none') fail('distance in the helper: ' + JSON.stringify(r));
   else console.log('ok   distance in the helper: a Raid setup distance of 50 yd still shows ' + r.k + ', precast ' + r.p50 + ' (the helper plays at distance 0)');
 }
-console.log(bad ? 'FAIL: ' + bad + ' problems' : 'OK: the helper played ' + builds.length * 2 + ' fights without a problem');
+// Everywhere (the default): trash and a dungeon boss, every build. mode 1: a dungeon group of 5, packs of 3-4 mobs that live
+// 8-15 s; 2: alone in the open world; 3: a dungeon boss. Seeds fixed, so the numbers repeat.
+let trashRuns = 0;
+function trashRun(build, mode, seed, extra) {
+  const set = Object.assign({ auto: true, length: 60, raidDps: 3500, mode, packs: 3 }, extra || {});
+  reset({ build, race: 'orc', set });
+  lua(`math.randomseed(${seed}); ARENA.newEnemies(); return ''`);
+  let s = JSON.parse(step({ dt: 0.2 }));
+  if (!s.helper.active || !s.helper.keys.length) fail(`${build} mode ${mode}: nothing shown before the pull`);
+  s = JSON.parse(step({ dt: 0.1, pull: true }));
+  let silent = 0, n = 0, err = null;
+  const seen = new Set(), refused = [];
+  for (let i = 0; i < 4000 && !(s.result && !s.combat); i++) {
+    s = JSON.parse(step({ dt: 0.5 }));
+    if (s.helper.error) { err = s.helper.error; break; }
+    if (s.combat) { n++; if (!s.helper.active || (!s.helper.keys.length && !s.helper.hint)) silent++; }
+    s.log.forEach(l => { if (/^ {6,}/.test(l) && !/target is dead/.test(l) && !seen.has(l)) { seen.add(l); refused.push(l.trim()); } });
+  }
+  trashRuns++;
+  return { r: s.result, silent, n, err, refused };
+}
+{
+  const before = bad, sum = { 1: [], 2: [] };
+  for (const build of builds) {
+    for (const mode of [1, 2]) for (const seed of [11, 23]) {
+      const name = `${build} ${mode === 1 ? 'dungeon trash' : 'open-world trash'} (seed ${seed})`;
+      const { r, silent, n, err, refused } = trashRun(build, mode, seed);
+      if (err) { fail(name + ': ' + err); continue; }
+      if (!r) { fail(name + ': the packs never died'); continue; }
+      if (refused.length) fail(`${name}: the game refused what the helper showed: ${refused.slice(0, 3).join('; ')}`);
+      if (silent > 2) fail(`${name}: no spell shown ${silent} of ${n} times`);
+      const doom = r.casts.baneOfDoom || 0;
+      if (doom || r.doomShort) fail(`${name}: Bane of Doom ${doom} times on mobs that die within 60 s`);
+      if (r.curseShort + r.agonyShort > 1) fail(`${name}: Curse of the Elements ${r.curseShort}x / Bane of Agony ${r.agonyShort}x on a mob with less than 10 s left`);
+      if (r.wasted > Math.max(1, 0.05 * r.presses)) fail(`${name}: ${r.wasted} of ${r.presses} casts cut by their target's death`);
+      if (mode === 1 && !(r.ttkError < 3)) fail(`${name}: time to kill off by ${r.ttkError != null ? r.ttkError.toFixed(1) : '-'} s after 3 s of watching`);
+      sum[mode].push(r);
+    }
+  }
+  // the target's health and debuffs hidden: a guess by its kind, nothing breaks
+  for (const build of ['demo_pact_succ_sb', 'wrack_ds']) {
+    const { r, silent, n, err } = trashRun(build, 1, 5, { hideHealth: true, hideAuras: true, hideMana: true });
+    if (err || !r) fail(`${build} dungeon trash (hidden): ${err || 'the packs never died'}`);
+    else if (silent > 2) fail(`${build} dungeon trash (hidden): no spell shown ${silent} of ${n} times`);
+    else if (r.casts.baneOfDoom) fail(`${build} dungeon trash (hidden): Bane of Doom on trash`);
+  }
+  // a dungeon boss: a boss encounter in a 5-player instance (before: the helper stayed off there)
+  const boss = [];
+  for (const build of builds) {
+    const { r, silent, n, err } = trashRun(build, 3, 7, { length: 60, partyDps: 1300 });
+    if (err || !r) { fail(`${build} dungeon boss: ${err || 'the fight never ended'}`); continue; }
+    if (silent > 2) fail(`${build} dungeon boss: no spell shown ${silent} of ${n} times`);
+    if (r.ttkError > 6) fail(`${build} dungeon boss: time to kill off by ${r.ttkError.toFixed(1)} s`);
+    boss.push(`${build} ${r.dps.toFixed(0)} DPS, off by ${r.ttkError != null ? r.ttkError.toFixed(1) : '-'} s`);
+  }
+  // "Raid bosses only": nothing on trash, nothing in a dungeon
+  {
+    reset({ build: 'wrack_ds', race: 'orc', set: { auto: true, mode: 1, packs: 1 } });
+    lua(`WLX.db.options.helperWhere = 'raid'; return ''`);
+    let s = JSON.parse(step({ dt: 0.2 })); const pre = s.helper.active;
+    s = JSON.parse(step({ dt: 0.1, pull: true })); s = JSON.parse(step({ dt: 2 }));
+    if (pre || s.helper.active) fail('raid bosses only: the helper showed on dungeon trash');
+    reset({ build: 'wrack_ds', race: 'orc', set: { auto: true, mode: 3, length: 30 } });
+    lua(`WLX.db.options.helperWhere = 'raid'; return ''`);
+    s = JSON.parse(step({ dt: 0.2 })); s = JSON.parse(step({ dt: 0.1, pull: true })); s = JSON.parse(step({ dt: 2 }));
+    if (s.helper.active) fail('raid bosses only: the helper showed on a dungeon boss');
+  }
+  // a target switch with the debuffs hidden: your DoTs on the new target are none, and those on the old one come back
+  {
+    reset({ build: 'wrack_ds', race: 'orc', set: { auto: true, mode: 1, packs: 1, hideAuras: true } });
+    lua(`math.randomseed(3); ARENA.newEnemies(); return ''`);
+    step({ dt: 0.2 }); step({ dt: 0.1, pull: true }); step({ dt: 6 });
+    const r = JSON.parse(lua(`local H = WLX.helper; local F = assert(H.F, 'no fight'); local had = F.dots.corruption ~= nil
+      local m1, m2 = ARENA.mobs[1], ARENA.mobs[2]; ARENA.switchTo(m2); ARENA.step(0.2); local none = next(H.F.dots) == nil
+      ARENA.switchTo(m1); ARENA.step(0.2); local back = H.F.dots.corruption ~= nil
+      return WLX.jsonEncode({ had = had, none = none, back = back })`));
+    if (!r.had || !r.none || !r.back) fail('target switch with hidden debuffs: ' + JSON.stringify(r));
+  }
+  const avg = (L, k) => L.reduce((a, x) => a + (x[k] || 0), 0) / Math.max(1, L.length);
+  if (bad === before) console.log(`ok   trash, everywhere: dungeon group ${sum[1].length} runs ${avg(sum[1], 'dps').toFixed(0)} DPS, ${avg(sum[1], 'wasted').toFixed(1)} casts cut by a death, time to kill off by ${avg(sum[1], 'ttkError').toFixed(1)} s; alone ${sum[2].length} runs ${avg(sum[2], 'dps').toFixed(0)} DPS, ${avg(sum[2], 'wasted').toFixed(1)} cut, off by ${avg(sum[2], 'ttkError').toFixed(1)} s; no Bane of Doom on trash; dungeon boss: ${boss.join('; ')}; raid bosses only stays off there; DoTs follow a target switch`);
+}
+console.log(bad ? 'FAIL: ' + bad + ' problems' : 'OK: the helper played ' + (builds.length * 2 + trashRuns) + ' fights without a problem');
 process.exit(bad ? 1 : 0);
