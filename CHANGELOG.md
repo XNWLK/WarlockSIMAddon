@@ -3,6 +3,12 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.21
+
+- From the website (its v267): the Arcanite Dragonling casts Flame Buffet a little more often (5.9 to 20 s after each
+  cast instead of 7 to 20 s), and its swings and spells can now crit (5%, assumed: swings for double damage, spells for
+  150%). It is off unless you tick it.
+
 ## v0.19.20
 
 - The helper bar works everywhere now: on any enemy you target, in dungeons, in the open world and on raid bosses. A

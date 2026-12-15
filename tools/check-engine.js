@@ -600,6 +600,13 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['demo_pact_fire', 'destro_incin_succ'], races: ['orc', 'human'], vs: [['options.activesTimeline', { racial: [10] }]], has: ['row:item:arcaniteDragonling', 'vsDiff', 'row:item:goblinSapper'] }),
   S('v250 Arcanite Dragonling: 20 s fights (the boss dies before it leaves)', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true], ['fight.duration', 20]],
     { builds: ['destro_incin_imp', 'wrack_ds'], races: ['human', 'orc', 'gnome'], fights: 8, has: ['row:item:arcaniteDragonling'] }),
+  // sim v267: its swings crit (a row after the glancing blows) and its spells crit (a roll after the resist), Flame Buffet 5.9-20 s;
+  // ownDamage: false (the BiS page's tools) leaves its own hits out, its Flame Buffet stacks still add to your Fire spells
+  S('v267 Arcanite Dragonling crits: swings and spells, 300 s', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true], ['fight.duration', 300]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire', 'aff_pact_fire'], races: ['human', 'orc'], fights: 12, has: ['crit:item:arcaniteDragonling', 'crit:item:arcaniteDragonling:flameBuffet', 'row:item:arcaniteDragonling:flameBreath'] }),
+  S('v267 Arcanite Dragonling without its own damage (ownDamage false)', [['professions.engineering', true], ['consumables.arcaniteDragonling.on', true], ['consumables.arcaniteDragonling.ownDamage', false]],
+    { builds: ['destro_incin_imp', 'demo_pact_fire', 'wrack_ds'], races: ['human', 'orc'], vs: [['consumables.arcaniteDragonling.on', false]],
+      has: ['vsDiff', 'row:incinerate'], hasNot: ['row:item:arcaniteDragonling', 'row:item:arcaniteDragonling:flameBuffet', 'row:item:arcaniteDragonling:flameBreath'] }),
   S('v250 Arcanite Dragonling without Engineering does not play', [['consumables.arcaniteDragonling.on', true]],
     { builds: ['destro_incin_imp', 'wrack_ds'], races: ['human'], noRow: 'item:arcaniteDragonling' }),
   // sim v251: spell power against one kind of enemy from any worn gear and set bonuses (equip.vs: WL.ITEM_FX equip, WL.SET_FX
@@ -845,6 +852,7 @@ scenes.filter((s, si) => (!ONLY || s.name.indexOf(ONLY) >= 0) && si % SHARD[1] =
         cmp('health.regen', r.health.regen, o.healthRegen); cmp('health.leech', r.health.leech, o.healthLeech); cmp('health.healed', r.health.healed, o.healthHealed);
         ['regen', 'leech'].forEach(k => { if (r.health[k] > 0) seen[k] = (seen[k] || 0) + 1; });
         Object.keys(r.bySpell).forEach(k => { if (r.bySpell[k].dmg > 0) seen['row:' + k] = (seen['row:' + k] || 0) + 1; });
+        Object.keys(r.bySpell).forEach(k => { if (r.bySpell[k].crits > 0) seen['crit:' + k] = (seen['crit:' + k] || 0) + 1; });   // sim v267: 'crit:key' (a row with a crit)
         cmp('lifeTaps', r.lifeTaps, o.lifeTaps); cmp('threat', r.threat, o.threat); cmp('idle', r.idle, o.idle); cmp('clipped', r.clipped, o.clipped);
         cmp('exDmg', r.exDmg, o.exDmg); cmp('pushbacks', r.pushbacks, o.pushbacks);
         ['chanEnds', 'chanDelay', 'chanPushEnds', 'chanRecasts'].forEach(k => { cmp(k, r[k], o[k]); seen[k] = (seen[k] || 0) + (r[k] || 0); });

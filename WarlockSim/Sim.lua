@@ -846,6 +846,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 
   local function deal(key, amount, crit, isTick, target)
     local r = bySpell[key] or row(key)
+    if DM.GRD and DM.GRD[key] and DM.DRG.ownDamage == false then return end   -- sim v267: the BiS page's tools count the dragonling without its own hits (its stacks still count) [A147]
     r.dmg = r.dmg + amount; res.total = res.total + amount
     if isTick then
       r.ticks = r.ticks + 1
@@ -1779,7 +1780,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         local pr = DM.drgRes[coe]
         if not pr then pr = WL.petResist(cfg, 'fire', coe, 'dragonling'); DM.drgRes[coe] = pr end
         amt = amt * DM.drgResRoll(pr)                      -- the boss's resistance after Curse of the Elements, partial resists
-        deal(key, amt, false, false)
+        local sc = DM.Rdrg() * 100 < (g.spellCritPct or 0)   -- sim v267: its spells crit (5%, ASSUMED) for 1.5 x [A147]
+        if sc then amt = amt * g.spellCritMult end
+        deal(key, amt, sc, false)
         if fb then G.stacks = min(sp.maxStacks, st + 1); G.stackUntil = S.t + sp.stackS end
       end
       if fb then G.fbDue = S.t + DM.drgU(sp.waitMin, sp.waitMax) else G.brDue = S.t + DM.drgU(sp.waitMin, sp.waitMax) end
@@ -1794,9 +1797,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if roll < w.missPct + w.dodgePct then r.misses = r.misses + 1
       else
         r.landed = r.landed + 1
-        local amt = w.dmg * (1 - armorRed)
-        if roll < w.missPct + w.dodgePct + w.glancePct then amt = amt * w.glanceDmgPct / 100; r.glances = r.glances + 1 end
-        deal(DM.DRK, amt, false, false)
+        local amt, glance = w.dmg * (1 - armorRed), roll < w.missPct + w.dodgePct + w.glancePct
+        local crit = not glance and roll < w.missPct + w.dodgePct + w.glancePct + (w.critPct or 0)   -- sim v267: a crit row after the glancing blows (5%, ASSUMED) [A147]
+        if glance then amt = amt * w.glanceDmgPct / 100; r.glances = r.glances + 1 end
+        if crit then amt = amt * w.critMult end
+        deal(DM.DRK, amt, crit, false)
       end
       DM.drgSwingAt(S.t + w.every)
     end
