@@ -667,6 +667,27 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['destro_incin_succ'], races: RACES_ALL, statsOnly: true, stats: true, hasNot: ['prepull'] }),
   S('v263 the staff without Headmaster\'s Charge (party member): its Use as before', [['buffs.headmastersCharge.on', false], ['gearBuilder', { on: true, slots: { mainHand: { id: 13937 } } }]],
     { builds: ['wrack_ds', 'destro_incin_ds'], races: ['undead'], stats: true, vs: [['buffs.headmastersCharge.on', true]], has: ['prepull', 'vsSame'], hasNot: ['vsDiff'] }),
+  // sim v268: Spell Pierce beyond the resistance gives binary spells (Immolate, Incinerate, Shadowburn, Death Coil, Bane of
+  // Agony, Drain Soul) +1/6% hit a point, up to the hit cap; its expected value (DoT / cast checks) too. Demons: none.
+  S('v268 binary pierce hit: 30 Pierce, level resistance, no curse', [['gear.pierce', 30], ['gear.hitPct', 2], ['options.useCurseOfElements', false]],
+    { builds: ['destro_incin_succ', 'destro_incin_imp', 'wrack_ds', 'sm_ruin_classic', 'demo_pact_fire'], stats: true, has: ['row:immolate', 'row:pet:firebolt'] }),
+  S('v268 binary pierce hit: 30 Pierce with the curse', [['gear.pierce', 30], ['gear.hitPct', 2]], { builds: ['destro_incin_succ', 'wrack_ds', 'sm_ruin_classic', 'demo_pact_fire'] }),
+  S('v268 binary pierce hit: no level resistance, 5 Pierce (under the 1% cut)', [['combat.levelResist.on', false], ['gear.pierce', 5], ['gear.hitPct', 0]],
+    { builds: ['destro_incin_succ', 'wrack_ds', 'destro_incin_ds'] }),
+  S('v268 binary pierce hit: the hit cap', [['gear.hitPct', 15], ['gear.pierce', 60]], { builds: ['destro_incin_succ', 'wrack_ds', 'sm_ruin_classic'] }),
+  S('v268 binary pierce hit: resistance over the Pierce, Spell Penetration', [['combat.targetResist.fire', 40], ['combat.targetResist.shadow', 15], ['gear.pierce', 20], ['gear.spellPen', 30]],
+    { builds: ['destro_incin_succ', 'wrack_ds', 'demo_pact_fire'] }),
+  S('v268 binary pierce hit: 3 targets multi-DoT, Eye of Moam', [['fight.targets', 3], ['fight.multiDot', true], ['gear.pierce', 25], ['gear.hitPct', 3],
+    ['gearBuilder', { on: true, slots: { trinket1: { id: 21473 } } }]], { builds: ['wrack_ds', 'destro_incin_succ'] }),
+  // sim v268: your demon's Firebolt cast and swings follow your Berserking (Troll) and the world buff, not your gear's haste
+  S('v268 demon speed: Berserking', [['gear.hastePct', 5]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_succubus', 'sm_ruin_classic'], races: ['troll', 'human'],
+    has: ['use:Berserking', 'row:pet:firebolt', 'row:pet:melee'] }),
+  // sim v268: the world buff (Warchief's Blessing / Might of Stormwind): 15% cast speed of its own (GCD too), +300 health, 10 mp5
+  S('v268 world buff', [['consumables.worldBuff.on', true]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_ds', 'sm_ruin_classic', 'destro_incin_succ'],
+    races: ['troll', 'orc'], stats: true, has: ['row:pet:firebolt', 'row:pet:melee'] }),
+  S('v268 world buff: no buffs, gear haste, long fight, pushback', [['buffs.*.on', false], ['consumables.worldBuff.on', true], ['gear.hastePct', 4], ['fight.duration', 240], ['fight.hitEvery', 2]],
+    { builds: ['wrack_succubus', 'demo_pact_fire', 'destro_incin_ds'], races: ['troll', 'gnome'], stats: true }),
+  S('v268 world buff: stats only, every race', [['consumables.worldBuff.on', true], ['consumables.majorSpellstone.on', true]], { builds: ['destro_incin_succ'], races: RACES_ALL, statsOnly: true, stats: true }),
 ];
 // sim v257: every older scene that wears a summon item (and does not set the switch itself) is played once more with Count item
 // summons on, so that the summons keep their coverage; the scene itself (off, the default) must not show their rows.
@@ -783,7 +804,7 @@ function noteV248(seen, r) {
 }
 const LOG_KEYS = /^(early|use|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(brandFury|coeRefresh|coeRefreshX|rank|tranceRank|curseHit|curseHitX|havocHit)$/;
 // How many values of a character's stats and spell table differ (sim / addon).
-const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
+const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'speedMult', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
 function tableDiffs(who, stats, table, o) {
   let n = 0;
   const note = s => { n++; if (!firstBad) firstBad = s; };

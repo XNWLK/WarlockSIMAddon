@@ -48,7 +48,10 @@ function WL.gearFromSheet(sheet, state, worn)
   g.fireSp = math.max(0, round4((sheet.spFire or sheet.sp or 0) - (sheet.sp or 0)))
   local supp = WL.talentValue(build, 'suppression', 'hitPct')
   solve('hitPct', function(s) return s.hitPctUncapped end, cfg.combat.baseHitPct + (sheet.hit or 0) + (state.hitHasSuppression and 0 or supp))
-  solve('hastePct', function(s) return s.hastePct end, sheet.haste or 0)
+  -- Sim v268: the world buff's cast speed is a factor of its own (speedMult, not in hastePct); when it was on you (and is
+  -- added by the sim) the sheet's haste is taken as your haste times it: (1 + haste) / speed - 1.
+  local sm = WL.computeStats(build, race, cfg).speedMult or 1
+  solve('hastePct', function(s) return s.hastePct end, sm ~= 1 and ((1 + (sheet.haste or 0) / 100) / sm - 1) * 100 or (sheet.haste or 0))
   solve('mp5', function(s) return s.mp5 end, sheet.mp5 or 0)
   solve('pierce', function(s) return s.pierce end, sheet.pierce or 0)
   solve('spellPen', function(s) return s.spellPen end, sheet.spellPen or 0)

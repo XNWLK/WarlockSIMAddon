@@ -651,6 +651,44 @@ step('sim v238: Blasted Lands items and Rumsey Rums on you are seen (by the buff
   local said = false; for _, x in ipairs(notes) do if x:find('another one of its kind was on you', 1, true) and x:find('Gizzard Gum', 1, true) then said = true end end
   assert(said, 'said why: ' .. table.concat(notes, ' | '))
   MOCK.auras = keepA; for k, x in pairs(keepOn) do C[k].on = x.on end; W.doReadCharacter(); W.refresh()`);
+step('sim v268: the world buff - its Raid setup row (off by default), a settings code; on you while read: its 15% speed, mana and health counted once', `local W, C = WLX, WLX.cfg.consumables
+  local keepA, keepOn, keepH, keepR = MOCK.auras, W.copy(C), UnitSpellHaste, GetManaRegen
+  local function same(a, b, what) assert(math.abs(a - b) < 0.001, what .. ': ' .. tostring(a) .. ' instead of ' .. tostring(b)) end
+  local function has(list, k) for _, x in ipairs(list) do if x == k then return true end end return false end
+  -- haste: the sheet's haste; mp5: what it adds to the mana regeneration while casting
+  local function read(auras, haste, mp5)
+    MOCK.auras = W.copy(keepA); for _, a in ipairs(auras) do table.insert(MOCK.auras, a) end
+    UnitSpellHaste = function() return haste end; GetManaRegen = function() local a, b = keepR(); return a, b + (mp5 or 0) / 5 end
+    assert(W.doReadCharacter()); local b = W.characterBuildNow(); local cfg = W.characterConfig(); return W.char, W.computeStats(b, W.raceKey(), cfg), cfg
+  end
+  assert(not MOCK.loaded[16609] and not MOCK.loaded[460939], 'the world buff is no item: the game is not asked for it')
+  local box; for _, f in ipairs(MOCK.frames) do if f.__kind == 'CheckButton' and type(f.label) == 'table' and f.label.text == C.worldBuff.name then box = f end end
+  assert(box and C.worldBuff.name == "Warchief's Blessing / Might of Stormwind" and not W.DEFAULT_CONFIG.consumables.worldBuff.on, 'its Raid setup row, off by default')
+  box.scripts.OnEnter(box); assert(GameTooltip.text:find('15% cast speed', 1, true) and GameTooltip.text:find('no effect in a raid instance', 1, true), GameTooltip.text); box.scripts.OnLeave(box)
+  for _, x in pairs(C) do x.on = false end
+  box:SetChecked(true); box.scripts.OnClick(box); assert(C.worldBuff.on, 'ticked')
+  local o = W.decodeSettings(W.encodeSettings(W.cfg)); assert(has(o.cons, 'worldBuff'), 'a settings code carries it')
+  C.worldBuff.on = false
+  -- not on you: ticked, the sim adds 15% speed (a factor of its own, not haste), 10 mana per 5 s, 300 health
+  local ch, s0, cfg = read({}, 2, 0); local g0 = W.copy(ch.gear)
+  assert(not has(ch.cons, 'worldBuff') and not cfg.consumables.worldBuff.on and s0.speedMult == 1, 'not on you, not ticked')
+  C.worldBuff.on = true; local _, s1 = read({}, 2, 0)
+  same(s1.speedMult, 1.15, 'ticked: 15% speed'); same(s1.hastePct, s0.hastePct, 'ticked: not in haste'); same(s1.mp5, s0.mp5 + 10, 'ticked: 10 mp5'); same(s1.maxHealth, s0.maxHealth + 300, 'ticked: +300 health')
+  -- on you: its 15% is in the sheet's haste (times your own) and its mana per 5 s too: taken off, added back by the sim, ticked or not
+  for _, tk in ipairs({ false, true }) do
+    for _, aura in ipairs({ { name = "Warchief's Blessing", spellId = 16609 }, { name = 'x', spellId = 1304594 }, { name = 'Might of Stormwind' }, { name = 'y', spellId = 460939 } }) do
+      C.worldBuff.on = tk
+      local ch2, s2, cfg2 = read({ aura }, (1.02 * 1.15 - 1) * 100, 10)
+      assert(has(ch2.cons, 'worldBuff') and ch2.state.consumables.worldBuff and cfg2.consumables.worldBuff.on, 'seen and added back: ' .. tostring(aura.name))
+      same(ch2.gear.hastePct, g0.hastePct, 'your haste without it'); same(ch2.gear.mp5, g0.mp5, 'your mana per 5 s without it')
+      same(s2.speedMult, 1.15, 'its speed once'); same(s2.hastePct, s0.hastePct, 'not in haste a second time'); same(s2.mp5, s0.mp5 + 10, 'its mana per 5 s once')
+    end
+  end
+  -- its aura on you, but its 15% not in your haste (no effect in a raid instance): not on you, nothing taken off
+  C.worldBuff.on = false
+  local ch3, s3, cfg3 = read({ { name = "Warchief's Blessing", spellId = 16609 } }, 2, 0)
+  assert(not has(ch3.cons, 'worldBuff') and not cfg3.consumables.worldBuff.on, 'no effect: not counted'); same(ch3.gear.hastePct, g0.hastePct, 'no effect: haste as read'); same(s3.speedMult, 1, 'no effect: no speed')
+  UnitSpellHaste, GetManaRegen, MOCK.auras = keepH, keepR, keepA; for k, x in pairs(keepOn) do C[k].on = x.on end; W.doReadCharacter(); W.refresh()`);
 step('sim v238: the spell ranks you know - the sim casts no higher one (level 60), says so, and the code carries it', `local W = WLX
   local b0 = W.characterBuildNow(); local list = W.rankableSpells(b0); local k
   for _, x in ipairs(list) do if x ~= 'lifeTap' and x ~= 'nightfall' and not k then k = x end end

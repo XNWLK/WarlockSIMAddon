@@ -8,6 +8,15 @@ What changed in each version, newest first. Download a version from the
 - From the website (its v267): the Arcanite Dragonling casts Flame Buffet a little more often (5.9 to 20 s after each
   cast instead of 7 to 20 s), and its swings and spells can now crit (5%, assumed: swings for double damage, spells for
   150%). It is off unless you tick it.
+- From the website (its v268):
+  - Spell Pierce beyond the boss's resistance now also gives hit to the spells that either land in full or miss in
+    full (Immolate, Incinerate, Shadowburn, Death Coil, Bane of Agony, Drain Soul): 1% for every 6 points, up to the
+    hit cap.
+  - Your demon attacks faster with your Berserking (10%) and the world buff (15%); its Firebolt casts faster too.
+    Haste from gear does not reach it.
+  - New on the Raid setup page: "Warchief's Blessing / Might of Stormwind" (the world buff, off by default): 15% cast
+    speed (also your global cooldown), +300 health and 10 mana every 5 seconds. It does nothing in a raid instance.
+    On your character it is found and counted once.
 
 ## v0.19.20
 

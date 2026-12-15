@@ -83,6 +83,18 @@ local CONSUMABLE_BUFF = { flaskSupremePower = 17628, greaterArcaneElixir = 17539
 -- The same for buffs whose name is not the item's and whose spell id the sim does not list: their name (the classic names of
 -- the Blasted Lands buffs; not seen in Forever yet). The Rumsey Rums' buffs carry the item's name, which is looked for anyway.
 local CONSUMABLE_BUFF_NAME = { cerebralCortex = 'Infallible Mind', gizzardGum = 'Spiritual Domination', lungJuiceCocktail = 'Spirit of Boar' }
+-- Sim v268: the world buff is a spell, not an item (its id is no item's): Warchief's Blessing (16609) / Might of Stormwind
+-- (460939), and the haste auras the sim names for them (1304594 / 1304678). Looked for by these ids and names only.
+local SPELL_BUFF = { worldBuff = { ids = { 16609, 460939, 1304594, 1304678 }, names = { "Warchief's Blessing", 'Might of Stormwind' } } }
+local function spellBuffOn(sb, byId, byName)
+  for _, id in ipairs(sb.ids) do
+    if byId[id] then return true end
+    local n = spellName(id)
+    if n and byName[n] then return true end
+  end
+  for _, n in ipairs(sb.names) do if byName[n] then return true end end
+  return false
+end
 -- Which of the sim's consumables are on you, ticked or not: a sorted list of their keys. auras = { { name, id }, ... } (id
 -- can be missing); oil = false: the weapon is not looked at. Foods cannot be told apart: all of them when you are fed.
 function WL.consumablesOnYou(auras, oil)
@@ -96,7 +108,9 @@ function WL.consumablesOnYou(auras, oil)
   local enchant
   if oil ~= false and C_Item then local _; _, _, _, enchant = try(C_Item.GetWeaponEnchantInfo); enchant = num(enchant) end
   for k, c in pairs(WL.DEFAULT_CONFIG.consumables) do
-    if onSheet(c) then
+    if SPELL_BUFF[k] then
+      if spellBuffOn(SPELL_BUFF[k], byId, byName) then out[#out + 1] = k end
+    elseif onSheet(c) then
       local name, sid = try(C_Item and C_Item.GetItemSpell, c.id)
       sid = num(sid)
       local known = CONSUMABLE_BUFF[k]
@@ -113,7 +127,7 @@ end
 function WL.loadConsumableItems()
   local load = C_Item and C_Item.RequestLoadItemDataByID
   if not load then return end
-  for _, c in pairs(WL.DEFAULT_CONFIG.consumables) do if onSheet(c) and c.id then try(load, c.id) end end
+  for k, c in pairs(WL.DEFAULT_CONFIG.consumables) do if onSheet(c) and c.id and not SPELL_BUFF[k] then try(load, c.id) end end
 end
 
 -- Talent points per sim talent: { key = points }, how they were found, and what the game returned (for /wsim dump).
@@ -344,11 +358,16 @@ function WL.readCharacter()
   -- (Elixir of the Owl, Elixir of Sages, Elixir of the Mongoose: their 2% crit; the Mongoose's Agility is not in the spell
   -- crit read above, and the sim has no Agility). Since sim v238 Cerebral Cortex Compound adds up with everything, as the other
   -- Blasted Lands items and the Rumsey Rums do: it stays in your numbers like a flask.
+  -- The world buff (sim v268) is taken off too: its 15% is a speed of its own in the sim (your demon gets it as well, your
+  -- gear's haste it does not), so the haste read above is divided by it (WL.gearFromSheet), and its health and mana per 5 s
+  -- come off; the sim adds it back. Its tooltip says it does nothing in a raid instance: when the haste read is below its
+  -- 15% it is not working on you, so it is not counted as on you (nothing of it is in your numbers then).
   c.cons = WL.consumablesOnYou(auras)
   local takenOff = {}
-  for i = 1, #c.cons do
+  for i = #c.cons, 1, -1 do
     local x = WL.DEFAULT_CONFIG.consumables[c.cons[i]]
-    if x.elixirStats or x.critGroup then takenOff[c.cons[i]] = true end
+    if x.speedPct and (sheet.haste or 0) < x.speedPct - 0.01 then table.remove(c.cons, i)
+    elseif x.elixirStats or x.critGroup or x.speedPct then takenOff[c.cons[i]] = true end
   end
 
   c.state = { raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, prepull = prepull, hitHasSuppression = true }

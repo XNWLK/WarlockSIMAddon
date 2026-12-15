@@ -595,6 +595,29 @@ do
     n = n + 1; if not C[k] or C[k].elixirStats or C[k].critGroup then bad[#bad + 1] = k .. ': not in the data or with a stacking rule' end
   end
 end
+-- sim v268: the world buff on you while read (state.consumables.worldBuff, Reader.lua): the sheet's haste is your haste times
+-- its 15% speed, its 10 mana per 5 s are in the sheet's; both come off, the sim adds them back (its speed a factor of its own)
+do
+  local function same(got, want, what) n = n + 1; if math.abs(got - want) > 0.001 then bad[#bad + 1] = 'world buff: ' .. what .. ': ' .. tostring(got) .. ' instead of ' .. tostring(want) end end
+  for _, bk in ipairs({ 'wrack_ds', 'demo_pact_succ_sb' }) do
+    local build = WL.copy(WL.BUILD_BY_KEY[bk]); build.oil = 'none'
+    for _, race in ipairs({ 'human', 'troll' }) do
+      local cfg = WL.copy(WL.DEFAULT_CONFIG); cfg.gear = WL.copy(gears[2]); cfg.gear.critIncludesAll = false
+      for _, x in pairs(cfg.buffs) do x.on = false end
+      for _, x in pairs(cfg.consumables) do x.on = false end
+      cfg.consumables.worldBuff.on = true
+      local s = WL.computeStats(build, race, cfg)
+      same(s.speedMult, 1.15, bk .. ' ' .. race .. ' its speed')
+      local sheet = { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire,
+        hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct,
+        haste = ((1 + s.hastePct / 100) * s.speedMult - 1) * 100, mp5 = s.mp5, pierce = s.pierce, spellPen = s.spellPen }
+      local g = WL.gearFromSheet(sheet, { raceKey = race, talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = {}, consumables = { worldBuff = true } })
+      for _, f in ipairs(fields) do same(g[f], gears[2][f], bk .. ' ' .. race .. ' ' .. f) end
+      local g2 = WL.gearFromSheet(sheet, { raceKey = race, talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = {} })
+      same(g2.hastePct, sheet.haste, bk .. ' ' .. race .. ' not taken off: the haste as read')
+    end
+  end
+end
 -- sim v238: spell ranks. The build of a character takes the ranks of the build its list comes from (cleaned); a character
 -- at level 60 casts no rank above the highest one it knows (WL.characterRanks), Shadow Bolt on Shadow Trance too; below 60
 -- nothing changes; rubbish is ignored; the notes name only spells the build casts

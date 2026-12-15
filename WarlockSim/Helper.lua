@@ -87,7 +87,7 @@ function H.context()
   local stats = WL.computeStats(build, race, cfg)
   local tbl = WL.buildSpellTable(build, stats, cfg)
   local C = { build = build, tpl = tpl, cfg = cfg, race = race, stats = stats, tbl = tbl, SPELLS = WL.spellsFor(cfg, build),   -- at the build's spell ranks
-              title = tpl.short or tpl.key, haste = 1 + stats.hastePct / 100, byId = {}, byName = {}, items = {} }
+              title = tpl.short or tpl.key, haste = (1 + stats.hastePct / 100) * (stats.speedMult or 1), byId = {}, byName = {}, items = {} }
   C.rot = WL.effectiveRotation(build, cfg)
   C.acts = {}
   for i = 1, #C.rot do C.acts[i] = WL.actionOf(C.rot[i], build) end
@@ -231,7 +231,16 @@ function H.resistMult(C, P, key, tick)
   return r.landP * r.flat * a
 end
 local function critMult(e) return 1 + max(0, min(100, e.critPct or 0)) / 100 * ((e.critMult or 1) - 1) end
-local function hitChance(C) return min(100, C.stats.hitPct or 100) / 100 end
+-- key (sim v268): a binary spell hits 1/6% more per point of Spell Pierce beyond the target's resistance, up to the hit cap.
+local function hitChance(C, P, key)
+  local h, st = min(100, C.stats.hitPct or 100), C.stats
+  local s, rl = key and C.SPELLS[key], key and WL.RESIST_RULES[key]
+  if s and rl and rl.binary and (st.pierce or 0) > 0 then
+    local ex = WL.binaryPierceHit(WL.effectiveResist(C.cfg, st.pierce, s.school, up(P, 'coe'), st.spellPen or 0))
+    if ex > 0 then h = min(C.cfg.combat.maxHitPct, h + ex) end
+  end
+  return h / 100
+end
 -- Expected damage per second of a direct spell or channel cast again and again (hit, crit, resist; with the latency).
 function H.rateOf(C, P, k)
   local s, e = C.SPELLS[k], C.tbl[k]
@@ -239,7 +248,7 @@ function H.rateOf(C, P, k)
   local dmg
   if s.kind == 'channel' then dmg = (e.tickDmg or 0) * (e.ticks or 0) * H.resistMult(C, P, k, true)
   else dmg = (e.directDmg or ((e.tickDmg or 0) * (e.ticks or 0))) * H.resistMult(C, P, k, false) end
-  return hitChance(C) * dmg * critMult(e) / (H.occupies(C, P, k) + C.lat)
+  return hitChance(C, P, k) * dmg * critMult(e) / (H.occupies(C, P, k) + C.lat)
 end
 -- The spell the build fills with right now (its first filler line that picks one), else Shadow Bolt.
 function H.filler(C, P, S)
@@ -285,7 +294,7 @@ function H.dotWorth(C, P, S, key)
     local ri = math.min(e.ticks, math.max(1, math.ceil(at / s.tickEvery - 1e-6)))   -- the ramp by time since the cast
     ticks = ticks + (s.ramp and s.ramp[ri] or 1)
   end
-  local value = hitChance(C) * critMult(e) * (ticks * e.tickDmg * H.resistMult(C, P, key, true)
+  local value = hitChance(C, P, key) * critMult(e) * (ticks * e.tickDmg * H.resistMult(C, P, key, true)
                 + (s.kind == 'hybrid' and (e.directDmg or 0) * H.resistMult(C, P, key, false) or 0))
   if not (f and C.tbl[f]) then return true end
   return value >= (H.occupies(C, P, key) + C.lat) * H.rateOf(C, P, f)

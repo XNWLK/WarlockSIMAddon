@@ -429,6 +429,7 @@ function WL.computeStats(build, raceKey, cfg)
   if raceManaPct ~= 0 then add('maxMana', raceMana.name, maxMana - manaFlat * (1 + fvPct / 100)) end
   maxMana = maxMana + conStat('maxMana')
   local maxHealth = base.health + 20 + 15 * (sta - 20)        -- patch of 2026-12-01 (sim v237): 15 health per point above 20 (was 10)
+  maxHealth = maxHealth + conStat('maxHealth')                  -- sim v268: flat health (the world buff's +300)
 
   -- Pet state
   local petActive = build.pet ~= nil and build.pet ~= false
@@ -479,6 +480,10 @@ function WL.computeStats(build, raceKey, cfg)
   local hastePct = add('hastePct', 'Gear', gear.hastePct or 0)
                + add('hastePct', 'Stat-weight test', ex.hastePct or 0)
                + oilStat('hastePct') + conStat('hastePct')
+  -- Sim v268: cast speed as a factor of its own (the world buff's 15%), not in hastePct: Sim.lua multiplies your haste
+  -- factor by it (as Berserking's) and your demon's cast and swing speed (which take none of hastePct). 1 = none.
+  local speedMult = 1
+  for i = 1, #cons do local c = cons[i]; if c.speedPct and c.speedPct ~= 0 then speedMult = speedMult * (1 + add('speedPct', c.name, c.speedPct) / 100) end end
   local pierce = add('pierce', 'Gear', gear.pierce or 0) + add('pierce', 'Stat-weight test', ex.pierce or 0)
   do local a = 0; for i = 1, #trEq do a = a + add('pierce', trEq[i].name, trEq[i].pierce or 0) end; pierce = pierce + a end   -- Rune of Perfection in its zone
   local spellPen = add('spellPen', 'Gear', gear.spellPen or 0) + add('spellPen', 'Stat-weight test', ex.spellPen or 0)   -- lowers resistance down to 0 (Spell Pierce goes below)
@@ -511,7 +516,7 @@ function WL.computeStats(build, raceKey, cfg)
   for i = 1, #oils do oilNames[i] = oils[i].name end
   return {
     race = raceKey, int = int, spi = spi, sta = sta, maxMana = maxMana, maxHealth = maxHealth,
-    sp = sp, dkSp = dkSp, schoolSp = schoolSp, hitPct = hitPct, hitPctUncapped = hitRaw, critPct = critPct, hastePct = hastePct, mp5 = mp5, mp5Tick = mp5Tick, gearCritPct = gearCritPct, pierce = pierce, spellPen = spellPen,
+    sp = sp, dkSp = dkSp, schoolSp = schoolSp, hitPct = hitPct, hitPctUncapped = hitRaw, critPct = critPct, hastePct = hastePct, speedMult = speedMult, mp5 = mp5, mp5Tick = mp5Tick, gearCritPct = gearCritPct, pierce = pierce, spellPen = spellPen,
     mult = mult, petActive = petActive, sacrificeActive = sacrificeActive,
     oilName = #oils > 0 and table.concat(oilNames, ' + ') or WL.OILS.none.name, breakdown = bd,
   }
@@ -737,6 +742,11 @@ function WL.pierceBonusOn(cfg, R)
   local lv = cfg.combat.casterLevel
   return R < 0 and WL.fittedShare(-R, (lv and lv ~= 0) and lv or 60) >= WL.PIERCE_MIN_SHARE
 end
+-- Sim v268 (a public combat-log study, Forever 2026-12-15): each point of Spell Pierce beyond the target's resistance (-R,
+-- R from WL.effectiveResist) gives a BINARY spell (WL.RESIST_RULES binary) +1/6% hit, at every target level, the Pierce
+-- under the 1% cut included; the hit still stops at combat.maxHitPct. Spells that are not binary and demons: none.
+WL.PIERCE_HIT_PER_POINT = 1 / 6
+function WL.binaryPierceHit(R) if R < 0 then return -R * WL.PIERCE_HIT_PER_POINT end return 0 end   -- extra hit % for a binary spell
 -- Demons: resisted by the boss's resistance (after Curse of the Elements), none of your Spell Pierce or Penetration.
 -- Imp Firebolt is binary; Lash of Pain and Demonic Brand are partially resisted.
 WL.PET_BINARY = { firebolt = 1 }

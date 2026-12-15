@@ -379,7 +379,7 @@ local BANE = { baneOfAgony = true, baneOfDoom = true }
 local function analyse(rec, t0, T, C)
   local SPELLS, tbl = C and C.SPELLS or WL.SPELLS, C and C.tbl or {}
   local cb = WL.DEFAULT_CONFIG.combat
-  local gcd = max(cb.minGcd, cb.gcd / (C and (1 + C.stats.hastePct / 100) or 1))
+  local gcd = max(cb.minGcd, cb.gcd / (C and (1 + C.stats.hastePct / 100) * (C.stats.speedMult or 1) or 1))   -- x the world buff (sim v268)
   local snf = C and WL.talentValue(C.build, 'shadowAndFlame', 'procPct') or 0
   local o = { casts = {}, busy = 0, dead = 0, stopped = { n = 0, s = 0 }, cut = {}, up = {}, hidden = 0, onBoss = 0, offBoss = 0, bosses = 0 }
   local bossNames = {}
@@ -1013,7 +1013,7 @@ local function noCurse(e, sim, scale) return sim ~= nil and (e.up.curseOfElement
 local function costs(e, sim, scale, C, ups)
   local T, rows = e.seconds, {}
   local cb = C.cfg.combat
-  local gcd = max(cb.minGcd, cb.gcd / (1 + C.stats.hastePct / 100))
+  local gcd = max(cb.minGcd, cb.gcd / ((1 + C.stats.hastePct / 100) * (C.stats.speedMult or 1)))   -- x the world buff (sim v268)
   local pet = e.petDmg or 0
   local rate = e.busy > 1 and (e.total - pet) / e.busy or 0
   local SPELLS, tbl = C.SPELLS, C.tbl

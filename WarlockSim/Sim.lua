@@ -215,7 +215,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function ready(k) local c = cds[k]; return not c or c <= S.t + EPS end
   local function buff(n) local e = buffs[n]; return e ~= nil and e > S.t + EPS end
   local function dotLeft(k) local d = dots[k]; return (d and d.expires > S.t + EPS) and d.expires - S.t or 0 end
-  local hasteBase = 1 + stats.hastePct / 100
+  -- Sim v268: x stats.speedMult, the world buff's 15% (1 without it), a factor of its own like Berserking's.
+  local hasteBase = (1 + stats.hastePct / 100) * (stats.speedMult or 1)
   local BERSERK = racialCd and racialCd.hastePct                -- Berserking's haste %, nil for every race but the Troll
   local function hasteFactor()
     if not BERSERK then return hasteBase end
@@ -241,6 +242,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Sim v248: what came with "every talent simulated" in one table (the fight function's local limit): Soul Harvesting
   -- (DM.SH), the Imp's Fire Shield (DM.FS), curses / stuns / dazes (DM.CC_*), demon health and abilities (DM.ph, DM.P*).
   local DM = {}
+  -- Sim v268 (a public combat-log study, Forever 2026-12-15): your demon casts and swings at your speed from your Berserking
+  -- (10%) and the world buff (15%); your gear / consumable haste (hastePct, the Spellstone) is NOT given to it. A cast or the
+  -- next swing is timed by the factor at the moment it is scheduled. In DM (the fight function's local limit).
+  DM.PF0 = stats.speedMult or 1; DM.PF1 = DM.PF0 * (BERSERK and 1 + BERSERK / 100 or 1)
+  function DM.petSpeed() if buff('berserking') then return DM.PF1 end return DM.PF0 end
   -- ---------- your distance to the boss (sim v249) ----------
   -- fight.distance (yards; every enemy of the fight stands there, your demon goes to the boss). A spell is cast only when its
   -- reach (spell table e.reach: range with Grim Reach / Destructive Reach, Hellfire's radius, Rain of Fire's range + radius) is
@@ -740,6 +746,17 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local pr = c[school]
     if not pr then pr = WL.spellResist(cfg, stats.pierce, school, coe, stats.spellPen, sk, periodic); c[school] = pr end
     return pr
+  end
+  -- Sim v268 (a public combat-log study, Forever 2026-12-15): a binary spell (WL.RESIST_RULES binary) hits 1/6% more per
+  -- point of Spell Pierce beyond the target's resistance (its R below 0, the same R its resist rolls use: target ti's own
+  -- Curse of the Elements, Eye of Moam), up to combat.maxHitPct. Other spells, item procs and demons: none. No Spell Pierce:
+  -- R never goes below 0, nothing to do. In DM (the fight function's local limit).
+  function DM.binHit(k, ti, h)
+    if not (stats.pierce > 0) then return h end
+    local rl = RULES[k]; if not rl or not rl.binary or not SPELLS[k] then return h end
+    local ex = WL.binaryPierceHit(resProfile(SPELLS[k].school, ti or 0, false, k).R)
+    if ex > 0 then return min(cb.maxHitPct, h + ex) end
+    return h
   end
   -- A binary spell that hit: fully resisted while the target has resistance left (sim v205).
   local function binResisted(key, ti)
@@ -1480,7 +1497,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local s, e, rk = SPELLS[key], tbl[key], xkey(ti, key)
     local r = row(rk)
     if nf and e.nf ~= nil then e = e.nf; s = e.spell end
-    if Rhit() * 100 >= (TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end
+    if Rhit() * 100 >= DM.binHit(key, ti, TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end   -- sim v268: + a binary spell's Spell Pierce hit
     if binResisted(key, ti) then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return false end   -- a binary spell fully resisted
     r.landed = r.landed + 1
     if #IFX > 0 then TR.itemOnLand(ti, TR.landCT) end    -- Blade of Eternal Darkness (sim v202)
@@ -1555,7 +1572,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     for ti = 1, NT do
       local rk = ti > 1 and xkey(ti, key) or key
       local r = row(rk)
-      if Rhit() * 100 >= (TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1
+      if Rhit() * 100 >= DM.binHit(key, nil, TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1   -- sim v268 (not binary: unchanged)
       else
         local amt = (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * (ti > 1 and liveMultX(key, ti, true) or liveMult(key, true))
         if DM.DRG and ti == 1 and s.school == 'fire' then amt = amt + DM.fbAdd(s.tickCoef) end   -- sim v250: on the boss only
@@ -1579,7 +1596,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if (target or 0) > 1 then return landExtra(key, eureka, castMult, target, rev, nf) end
     local s, e, r = SPELLS[key], tbl[key], bySpell[key] or row(key)
     if nf and e.nf ~= nil then e = e.nf; s = e.spell end
-    if Rhit() * 100 >= (TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end
+    if Rhit() * 100 >= DM.binHit(key, nil, TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end   -- sim v268: + a binary spell's Spell Pierce hit
     if binResisted(key, nil) then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return false end   -- a binary spell fully resisted
     r.landed = r.landed + 1
     if #IFX > 0 then TR.itemOnLand(0, TR.landCT) end     -- Blade of Eternal Darkness (sim v202)
@@ -1862,7 +1879,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     S.cast = nil
     if s.kind == 'channel' then
       local r = row(key)
-      local chMiss = not s.aoe and Rhit() * 100 >= (TRX and TR.hitNow() or stats.hitPct) and not CHH[key]
+      local chMiss = not s.aoe and Rhit() * 100 >= DM.binHit(key, nil, TRX and TR.hitNow() or stats.hitPct) and not CHH[key]   -- sim v268: Drain Soul's Spell Pierce hit
       local chRes = not s.aoe and not chMiss and binResisted(key, nil)   -- Drain Soul is binary
       if chMiss or chRes then
         r.misses = r.misses + 1
@@ -2089,9 +2106,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
     P.mana = P.mana - sp.cost
     if hasCd then P.lashReady = S.t + sp.cd end
-    if sp.cast and sp.cast ~= 0 then
-      push({ t = S.t + sp.cast + (sp.projectile and TRAVEL or 0), o = 1, type = 'petLand', gen = P.gen })
-      push({ t = S.t + sp.cast, o = 2, type = 'petAct', gen = P.gen })
+    if sp.cast and sp.cast ~= 0 then                   -- sim v268: / your Berserking / world buff speed
+      local pct = sp.cast / DM.petSpeed()
+      push({ t = S.t + pct + (sp.projectile and TRAVEL or 0), o = 1, type = 'petLand', gen = P.gen })
+      push({ t = S.t + pct, o = 2, type = 'petAct', gen = P.gen })
     else
       petSpellHit(sp)
       push({ t = (P.lashReady ~= 0 and P.lashReady) or (S.t + 1.5), o = 2, type = 'petAct', gen = P.gen })
@@ -2124,7 +2142,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   petSwing = function()
     if S.t >= dur - EPS then return end
     petMeleeAttack('pet:melee', Rpet() * 100)
-    push({ t = S.t + P.c.melee.swing, o = 0, type = 'petSwing', gen = P.gen })
+    push({ t = S.t + P.c.melee.swing / DM.petSpeed(), o = 0, type = 'petSwing', gen = P.gen })   -- sim v268: / your Berserking / world buff speed
   end
   -- ---------- the Imp's Fire Shield on the tank (sim v248) ----------
   -- With fight.fireShield on, the tank (in your group) wears your Imp's Fire Shield while the Imp is out. The boss lands a
@@ -2192,7 +2210,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function rebuild(b)
     build = b; S.build = b
     stats = WL.computeStats(b, raceKey, cfg); tbl = WL.buildSpellTable(b, stats, cfg)
-    hasteBase = 1 + stats.hastePct / 100
+    hasteBase = (1 + stats.hastePct / 100) * (stats.speedMult or 1)   -- sim v268: x speedMult
+    DM.PF0 = stats.speedMult or 1; DM.PF1 = DM.PF0 * (BERSERK and 1 + BERSERK / 100 or 1)
     S.maxMana = stats.maxMana; S.mana = min(S.mana, stats.maxMana)
   end
   finishSummon = function(to)
@@ -2444,7 +2463,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if (ti or 0) > 1 then return liveMultX(key, ti, periodic) end
     return liveMult(key, periodic)
   end
-  local function hitChance() return min(100, stats.hitPct) / 100 end
+  local function hitChance(k, ti)                      -- k, ti: sim v268, a binary spell's Spell Pierce hit
+    local h = min(100, stats.hitPct)
+    return (k and DM.binHit(k, ti, h) or h) / 100
+  end
   local function occupies(key) return SPELLS[key].kind == 'channel' and SPELLS[key].duration or max(castTime(key), gcd()) end
   -- Expected damage of one cast of a direct spell or a full channel right now.
   -- nf (sim v238): true / false = the Shadow Bolt at the build's Nightfall rank / its filler rank; nil = the one a cast now
@@ -2460,7 +2482,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if s.aoe then
       local sum = 0
       for tj = 1, NT do sum = sum + e.ticks * (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * lmult(key, tj, true) * expVuln(s.school, tj, false, key) end
-      return hitChance() * sum * expCrit(e.critPct, e.critMult)
+      return hitChance(key, 0) * sum * expCrit(e.critPct, e.critMult)
     end
     if s.kind == 'channel' then
       amt = 0
@@ -2470,7 +2492,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if key == 'incinerate' and not noImmolate and dotLeft('immolate') > 0 then amt = amt * (1 + s.immolateBonusPct / 100) end
       if (key == 'shadowBolt' or key == 'searingPain') and tv('decimation') ~= 0 then amt = amt * addOp0(key, tv('decimation', 'dmgPct')) end   -- at any health (sim v230)
     end
-    return hitChance() * amt * expVuln(s.school, ti, s.kind == 'channel', key) * expCrit(e.critPct, e.critMult)
+    return hitChance(key, ti) * amt * expVuln(s.school, ti, s.kind == 'channel', key) * expCrit(e.critPct, e.critMult)
   end
   -- What the rotation would cast instead of the DoT: the first action below it that picks a damaging direct spell or channel.
   local function altBelow(idx)
@@ -2513,7 +2535,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         times[#times + 1] = nt; tc = nt
       end
     end
-    local hit, tConf, keep = hitChance(), huge, 1
+    local hit, tConf, keep = hitChance(key, ti), huge, 1   -- the DoT's land chance (sim v268: + a binary DoT's Spell Pierce hit)
     local cfx = indexOf(ROT, 'conflagrateExpire') ~= nil and indexOf(ROT, 'conflagrate') == nil
     if key == 'immolate' and ti <= 1 and (indexOf(ROT, 'conflagrate') or indexOf(ROT, 'conflagrateSnF') or cfx) and has('conflagrate') then
       tConf = max(cfx and tL + s.duration - WL.CONFLAG_EXPIRE_S or tL, cds.conflagrate or 0)

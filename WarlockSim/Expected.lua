@@ -7,7 +7,7 @@ WL.EXPECTED = { fights = {
   { build = "demo_pact_fire", race = "gnome", i = 0, total = 133320.2132002117 },
   { build = "demo_pact_fire", race = "undead", i = 1, total = 131276.2180694768 },
   { build = "destro_incin_succ", race = "orc", i = 0, total = 124880.05942230216 },
-  { build = "destro_incin_succ", race = "troll", i = 1, total = 124604.62727166494 },
+  { build = "destro_incin_succ", race = "troll", i = 1, total = 124692.62617426134 },
   { build = "destro_incin_ds", race = "undead", i = 0, total = 118470.7231860499 },
   { build = "destro_incin_ds", race = "human", i = 1, total = 123426.90986999989 },
   { build = "wrack_ds", race = "troll", i = 0, total = 122944.46445324592 },
