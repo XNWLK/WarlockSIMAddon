@@ -3,6 +3,11 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.22
+
+- From the website (its v270): Prism of Duality no longer procs from your curses or Bane of Doom (from log evidence);
+  it still procs about twice a minute from your other spells.
+
 ## v0.19.21
 
 - From the website (its v267): the Arcanite Dragonling casts Flame Buffet a little more often (5.9 to 20 s after each

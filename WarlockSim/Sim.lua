@@ -1072,7 +1072,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       end
       if u and u.kind == 'dmgAfter' and st.pending > 0 then st.pending = st.pending - 1; if st.pending == 0 then trHit(x, u) end end
       -- onManaCast (sim v237: Magister's / Devout 5) rolls in TR.onManaCast instead
-      if p and not p.onDamage and not p.onManaCast and not (p.icd and S.t < st.icdUntil - EPS) and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then   -- onlyVs: Scented Runewood Brooch, Furbolg only
+      if p and not p.onDamage and not p.onManaCast and not (p.icd and S.t < st.icdUntil - EPS) and WL.fxOn(cfg, p) and not (p.noRoll and p.noRoll[key]) and Rproc() * 100 < (procChancePct(p, key) or -1) then   -- sim v270: noRoll (Prism of Duality: Bane of Doom); onlyVs: Scented Runewood Brooch, Furbolg only
         if p.icd then st.icdUntil = S.t + p.icd end             -- Draconic Infused Emblem: 60 s internal cooldown
         if p.kind == 'dmg' then trHit(x, p)                     -- Cursed Murloc Eye, Necropile Raiment: a hit
         elseif p.kind == 'mana' then                            -- Magister's / Devout 5
@@ -1124,7 +1124,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     for i = 1, NTRK do
       local x = TRK[i]
       local p = x.fx.proc
-      if p and p.perTarget and WL.fxOn(cfg, p) and Rproc() * 100 < (procChancePct(p, key) or -1) then
+      if p and p.perTarget and WL.fxOn(cfg, p) and not (p.noRoll and p.noRoll[key]) and Rproc() * 100 < (procChancePct(p, key) or -1) then   -- sim v270: noRoll (Prism of Duality never rolls on Bane of Doom)
         if p.kind == 'dmg' then trHit(x, p, ti)
         elseif p.kind == 'castRegen' or p.kind == 'sp' then trs[x.pslot].procUntil = S.t + p.duration end
       end

@@ -627,18 +627,18 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
   S('v251 Demonheart Raiment 6 with Improved Life Tap 2/2 (x 1.4), Demonic Energies', [['gearBuilder', V251_DH(6)], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
     { builds: ['wrack_ds', 'aff_succ_sb', 'destro_incin_ds'], races: ['orc', 'gnome'], mod: b => { b.talents.improvedLifeTap = 2; }, vs: [['gearBuilder', V251_DH(4)]], has: ['vsDiff'] }),
   // sim v251: Soulrip Staff (82-114 Shadow, 2 a minute on cast time, x3 against Undead) and Prism of Duality (123-185 Nature or
-  // Arcane at random - Curse of the Elements only on the Arcane ones -, x3 against Elves, curses roll, once per enemy)
+  // Arcane at random - Curse of the Elements only on the Arcane ones -, x3 against Elves, curses roll, once per enemy; sim v270: no curse rolls it, nor Bane of Doom - noRoll)
   S('v251 Soulrip Staff against Undead', [['gearBuilder', { on: true, slots: { mainHand: { id: 278229 } } }], ['fight.bossType', 'undead']],
     { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp', 'sm_ruin_classic'], races: ['human', 'orc'], vs: [['fight.bossType', '']], has: ['row:trinket:278229', 'vsDiff'] }),
   S('v251 Soulrip Staff, Rain of Fire on 3 targets', [['gearBuilder', { on: true, slots: { mainHand: { id: 278229 } } }], ['fight.targets', 3]],
     { builds: ['destro_incin_imp', 'demo_pact_fire'], races: ['gnome'], rotation: r => r.slice(0, -1).concat(['rainOfFire', r[r.length - 1]]), has: ['row:trinket:278229'] }),
   S('v251 Prism of Duality against an Elf, Curse of the Elements', [['gearBuilder', { on: true, slots: { trinket1: { id: 278304 } } }], ['fight.bossType', 'elf']],
-    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp', 'aff_succ_sb'], races: ['human', 'troll'], vs: [['fight.bossType', 'humanoid']], has: ['row:trinket:278304', 'vsDiff', 'curseHit'] }),
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp', 'aff_succ_sb'], races: ['human', 'troll'], vs: [['fight.bossType', 'humanoid']], has: ['row:trinket:278304', 'vsDiff'], hasNot: ['curseHit'] }),
   S('v251 Prism of Duality without Curse of the Elements', [['gearBuilder', { on: true, slots: { trinket2: { id: 278304 } } }], ['options.useCurseOfElements', false]],
     { builds: ['wrack_ds', 'destro_incin_ds'], races: ['orc', 'undead'], has: ['row:trinket:278304'] }),
   S('v251 Prism of Duality and Soulrip Staff against an Elf, Havoc, 3 targets multi-DoT, 300 s', [['gearBuilder', { on: true, slots: { trinket1: { id: 278304 }, mainHand: { id: 278229 } } }],
     ['fight.targets', 3], ['fight.multiDot', true], ['fight.bossType', 'elf'], ['fight.duration', 300]],
-    { builds: ['destro_incin_ds', 'sm_ruin_classic', 'wrack_ds'], fights: 12, has: ['row:trinket:278304', 'row:trinket:278229', 'curseHitX'] }),
+    { builds: ['destro_incin_ds', 'sm_ruin_classic', 'wrack_ds'], fights: 12, has: ['row:trinket:278304', 'row:trinket:278229', 'row:baneOfDoom'], hasNot: ['curseHit', 'curseHitX'] }),
   S("v251 Prism of Duality, another Warlock's Curse of the Elements", [['gearBuilder', { on: true, slots: { trinket1: { id: 278304 } } }], ['debuffs.coeOther.on', true]],
     { builds: ['demo_pact_succ_sb', 'sm_ruin_classic'], races: ['troll'], has: ['row:trinket:278304'] }),
   // sim v257: Count item summons (cfg.itemSummons, off by default) - the items whose use summons a creature (Book of the Dead and
