@@ -17,6 +17,8 @@ What changed in each version, newest first. Download a version from the
   - New on the Raid setup page: "Warchief's Blessing / Might of Stormwind" (the world buff, off by default): 15% cast
     speed (also your global cooldown), +300 health and 10 mana every 5 seconds. It does nothing in a raid instance.
     On your character it is found and counted once.
+- From the website (its v269): Footpads of Final Judgment (Barrow Deeps) add 30 spell power against Humanoids (pick
+  the boss type in the fight settings).
 
 ## v0.19.20
 
