@@ -726,7 +726,9 @@ do
   check(WL.gearTapPct({ gearBuilder = WL.wornGearBuilder(dhc5) }) == 20, 'Demonheart Raiment 5 with 3 crafted pieces: Life Tap +20%')
   check(WL.fxKey({ gearBuilder = WL.wornGearBuilder(dh) }) ~= WL.fxKey({ gearBuilder = WL.wornGearBuilder(dh5) }), 'the 5th piece in the cache key')
   local sg = { trinket1 = 278476, trinket2 = 17064, items = { [13] = 278476, [14] = 17064 } }
-  check(spVs(sg, 'dragonkin') == 53 and spVs({ trinket2 = 17064, items = { [14] = 17064 } }, 'dragonkin') == 0, 'Scale of the Gods 2: ' .. spVs(sg, 'dragonkin'))
+  -- sim v272: each piece +33 vs Dragonkin itself, both + the set's 53
+  check(spVs(sg, 'dragonkin') == 119 and spVs({ trinket2 = 17064, items = { [14] = 17064 } }, 'dragonkin') == 33, 'Scale of the Gods 2: ' .. spVs(sg, 'dragonkin'))
+  check(spVs({ trinket1 = 291869, items = { [13] = 291869 } }, 'beast') == 53 and spVs({ trinket1 = 291869, items = { [13] = 291869 } }, 'dragonkin') == 0, "Wild God's Blessing")
   check(spVs({ trinket1 = 278419, items = { [13] = 278419 } }, 'elemental') == 35, 'Old Gloomlurker Eye')
   -- a fight in it runs (the Life Tap mana itself: check-engine)
   local cfg = WL.copy(WL.DEFAULT_CONFIG); cfg.gearBuilder = WL.wornGearBuilder(dh5)
