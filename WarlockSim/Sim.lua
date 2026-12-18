@@ -389,7 +389,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 
   -- ---------- health ----------
   HL.heal = ((fight.healAmount or 0) > 0 and (fight.healEvery or 0) > 0) and { amt = fight.healAmount, every = fight.healEvery } or nil
-  HL.tapHp = SPELLS.lifeTap.healthCost or 0
+  -- Sim v274: Life Tap costs (rank value + Spirit) health, the Spirit its mana uses (gear, buffs, trinket Spirit); set below
+  -- once the trinkets are known (HL.tapHp()). Improved Life Tap raises only the mana. Before: a flat 424.
+  HL.tapBase = SPELLS.lifeTap.healthCost or 0
   -- Sim v238 [A83]: a leech (Drain Life, Siphon Life, Death Coil, Touch of the Grave) heals its damage x the factor the
   -- target sets (fight.leechFactor, default 1; a crit's heal follows the crit's damage).
   do
@@ -415,7 +417,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     resHealth[src] = resHealth[src] + amt
     if S.health < resHealth.min then resHealth.min = S.health end
   end
-  local function canTap() return S.health > HL.tapHp end
+  local function canTap() return S.health > HL.tapHp() end
   local function selfTakenMult() return (1 - tv('moltenSkin', 'dmgTakenPct') / 100) * (stats.petActive and 1 - tv('soulLink', 'toPetPct') / 100 or 1) end
   local spNow                                            -- defined below
   local function selfTick(key)
@@ -587,6 +589,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     for i = #IFX, j + 1, -1 do IFX[i] = nil end
   end
   local NTRK, TRX, TR = #TRK, #TRK > 0 or #EPR > 0, {}
+  HL.tapHp = function() return HL.tapBase + stats.spi + (TRX and TR.spi() or 0) end   -- sim v274 (tapHp in engine/sim.js)
   TR.apl = false   -- "Activate trinket" in the priority: it uses the on-use trinkets, not options.trinketUse (set once ROT is built)
   -- May a cooldown be used right before this cast (u = its { cd, duration }, trinkets: fx.use)? By the policy (activesOpen),
   -- or, waiting for the Doom explosion, when the wait costs it too much (waitLoses, sim v234).
@@ -1932,7 +1935,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 
   local function lifeTap(moving)
     if not canTap() then resHealth.blocked = resHealth.blocked + 0.1; res.idle = res.idle + 0.1; scheduleDecide(S.t + 0.1); return end
-    loseHealth(HL.tapHp, 'tap')
+    loseHealth(HL.tapHp(), 'tap')
     local gain = (SPELLS.lifeTap.manaBase + stats.spi + (TRX and TR.spi() or 0)) * DM.TAP
     local before = S.mana
     S.mana = min(stats.maxMana, S.mana + gain)

@@ -11,6 +11,11 @@ What changed in each version, newest first. Download a version from the
   Raid setup (raid buffs, consumables, a stone) and the talents that add stats. Hover it to see what each buff adds.
 - Fixed: Blessing of Wisdom and Mana Spring were taken off your MP5 although the game's character sheet does not count them
   (they give their mana in ticks). Your gear could end up with negative MP5, and the sim then had too little mana.
+- From the website (its v274, values from the game's own data): Life Tap now costs 424 health plus your Spirit (Improved
+  Life Tap raises only the mana); Health Funnel heals 191.25 a second (it was 238.75); Fel Domination takes 5.5 s off a
+  summon, so the swap to the Imp at execute is a 0.5 s cast; new values for Drain Life ranks 2 to 5, Consume Shadows,
+  Sacrifice, Soothing Kiss and the Felhunter's and Voidwalker's summon cost; the ready Fire Demo and Shadow Demo builds are
+  now 2/31/18.
 
 ## v0.19.23
 
