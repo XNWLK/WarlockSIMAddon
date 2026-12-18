@@ -27,7 +27,7 @@ for bi = 1, #WL.BUILDS do
           local s = WL.computeStats(build, race, cfg)
           local supp = WL.talentValue(build, 'suppression', 'hitPct')
           local sheet = { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire,
-            hit = s.hitPctUncapped - cfg.combat.baseHitPct - (withSupp and 0 or supp), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5, pierce = s.pierce, spellPen = s.spellPen }
+            hit = s.hitPctUncapped - cfg.combat.baseHitPct - (withSupp and 0 or supp), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5 - s.mp5Tick, pierce = s.pierce, spellPen = s.spellPen }
           local g = WL.gearFromSheet(sheet, { raceKey = race, talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = buffSets[si], hitHasSuppression = withSupp })
           for _, f in ipairs(fields) do
             n = n + 1
@@ -335,7 +335,7 @@ do
   local function sheetOf(build, race, cfg)
     local s = WL.computeStats(build, race, cfg)
     return { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire,
-      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5, pierce = s.pierce, spellPen = s.spellPen }, s
+      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5 - s.mp5Tick, pierce = s.pierce, spellPen = s.spellPen }, s
   end
   local worn = { mainHand = STAFF, items = { [16] = STAFF } }
   local gb = WL.wornGearBuilder(worn)
@@ -444,7 +444,7 @@ do
   local function sheetOf(cfg)
     local s = WL.computeStats(build, 'gnome', cfg)
     return { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire,
-      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5, pierce = s.pierce, spellPen = s.spellPen }, s
+      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5 - s.mp5Tick, pierce = s.pierce, spellPen = s.spellPen }, s
   end
   local st = function(buffs, pp) return { raceKey = 'gnome', talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = buffs, prepull = pp } end
   local sheetParty = sheetOf(config(G, on, nil))                -- a party member's aura on you, no staff: the sheet has +20
@@ -520,7 +520,7 @@ do
   local function sheetOf(build, race, cfg)
     local s = WL.computeStats(build, race, cfg)
     return { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire,
-      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5, pierce = s.pierce, spellPen = s.spellPen }
+      hit = s.hitPctUncapped - cfg.combat.baseHitPct - WL.talentValue(build, 'suppression', 'hitPct'), crit = s.critPct, haste = s.hastePct, mp5 = s.mp5 - s.mp5Tick, pierce = s.pierce, spellPen = s.spellPen }
   end
   local function config(gear, buffs, cons)
     local cfg = WL.copy(WL.DEFAULT_CONFIG)

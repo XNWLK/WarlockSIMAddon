@@ -165,7 +165,13 @@ step('codes: load settings, load a build, make both codes', `local box; for _, f
 step('the website\'s presets; settings widgets write through; a loaded build removed', `MOCK.click("Self-buffed"); for k, b in pairs(WLX.cfg.buffs) do assert(not b.on, k) end
   assert(WLX.cfg.debuffs.sunderArmor.on and WLX.cfg.debuffs.faerieFire.on and not WLX.cfg.debuffs.judgementOfWisdom.on, "Self-buffed: Sunder Armor and Faerie Fire only")
   WLX.refresh(); assert(MOCK.findLike("FontString", "^Now: Self%-buffed"), "the preset is named")
+  -- Xn 2026-12-18: a None button (nothing ticked) and the In the fight row on My DPS (your numbers with the Raid setup)
+  MOCK.click("None"); for _, g in ipairs({ "buffs", "debuffs", "consumables" }) do for k, x in pairs(WLX.cfg[g]) do assert(not x.on, "None: " .. g .. "." .. k) end end
+  WLX.refresh(); assert(WLX.presetNow().key == "none" and MOCK.findLike("FontString", "^Now: None"), "None is named")
+  local none = WLX.fightStats(); assert(none and MOCK.findLike("FontString", "^In fight"), "the In fight row")
   MOCK.click("Default"); assert(WLX.cfg.buffs.arcaneIntellect.on and WLX.cfg.consumables.flaskSupremePower.on and WLX.presetNow().key == "default", "Default")
+  local def = WLX.fightStats(); assert(def.int > none.int and def.sp > none.sp, "Default adds to the In fight numbers: " .. none.int .. " / " .. def.int .. ", " .. none.sp .. " / " .. def.sp)
+  assert(type(WLX.fightStatsTip(def)) == "string" and WLX.fightStatsTip(def):find("Arcane Intellect", 1, true), "its tooltip names the buffs")
   MOCK.click("Full buffs"); assert(WLX.cfg.buffs.powerInfusion.on and WLX.cfg.consumables.wizardOil.on and not WLX.cfg.consumables.brilliantWizardOil.on and not WLX.cfg.consumables.spiritOfZanza.on and WLX.presetNow().key == "full", "Full buffs (sim v261: Wizard Oil, no Brilliant Wizard Oil, no Spirit of Zanza)")
   -- sim v263: Headmaster's Charge (party member) is never part of the "max" buffs; its own Raid setup row, with its words
   assert(not WLX.cfg.buffs.headmastersCharge.on, "Full buffs leaves Headmaster's Charge (party member) off")
@@ -185,6 +191,12 @@ step('the website\'s presets; settings widgets write through; a loaded build rem
   WLX.addImportedBuild(WLX.encodeBuild(WLX.BUILDS[1])); WLX.addImportedBuild(WLX.encodeBuild(WLX.BUILDS[2])); WLX.addImportedBuild(WLX.encodeBuild(WLX.BUILDS[3]))
   WLX.db.options.template = "import3"; assert(WLX.removeImportedBuild(1) and WLX.db.options.template == "import2" and WLX.imported[2].key == "import2" and #WLX.db.builds == 2, "the builds after it move up")
   WLX.removeImportedBuild(1); WLX.removeImportedBuild(1); assert(#WLX.imported == 0); WLX.db.options.template = nil`);
+step('My DPS: the In fight row with None and with Full buffs', `MOCK.click("None"); local a = WLX.fightStats()
+  MOCK.click("Full buffs"); local b = WLX.fightStats(); local t = WLX.fightStatsTip(b)
+  assert(b.int > a.int and b.sp > a.sp and b.critPct > a.critPct, "Full buffs adds")
+  assert(WLX.fightStatsTip(a) and not t:find("nothing the sim counts", 1, true), "no empty lines")
+  MOCK.click("Default")
+  return string.format("None: %d SP, %d Int, %.1f%% crit; Full buffs: %d SP, %d Int, %.1f%% crit; tooltip %d lines: %s", a.sp, a.int, a.critPct, b.sp, b.int, b.critPct, select(2, t:gsub("\\n", "")) + 1, (t:gsub("\\n", " | ")):sub(1, 400))`);
 step('Raid setup: the stone (Auto, Spellstone, Firestone; one at a time), Hot Smoked Bass a food; a read character\'s stone counts once', `local C, o = WLX.cfg.consumables, WLX.db.options
   local function box(name) for i, f in ipairs(MOCK.frames) do if f.__kind == "CheckButton" and f.label and f.label.text == name then return f, i end end; error("no check box " .. name) end
   local function tick(cb) cb:SetChecked(true); cb.scripts.OnClick(cb) end

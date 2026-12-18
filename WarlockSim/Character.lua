@@ -52,7 +52,9 @@ function WL.gearFromSheet(sheet, state, worn)
   -- added by the sim) the sheet's haste is taken as your haste times it: (1 + haste) / speed - 1.
   local sm = WL.computeStats(build, race, cfg).speedMult or 1
   solve('hastePct', function(s) return s.hastePct end, sm ~= 1 and ((1 + (sheet.haste or 0) / 100) / sm - 1) * 100 or (sheet.haste or 0))
-  solve('mp5', function(s) return s.mp5 end, sheet.mp5 or 0)
+  -- Blessing of Wisdom and Mana Spring give their mana as ticks (the sim's mp5Tick): the game's sheet MP5 (GetManaRegen)
+  -- does not count them, so they are not taken off it (a player's sheet: MP5 10 with Blessing of Wisdom's 40 on, 2026-12-18).
+  solve('mp5', function(s) return s.mp5 - (s.mp5Tick or 0) end, sheet.mp5 or 0)
   solve('pierce', function(s) return s.pierce end, sheet.pierce or 0)
   solve('spellPen', function(s) return s.spellPen end, sheet.spellPen or 0)
   solve('critPct', function(s) return s.critPct end, sheet.crit or 0)     -- last: it depends on the Intellect found above

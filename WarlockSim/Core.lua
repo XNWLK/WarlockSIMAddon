@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.19.23'
+WL.VERSION = '0.19.24'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -122,8 +122,18 @@ end
 -- The website's presets for buffs, boss debuffs and consumables (WL.BUFF_PRESETS, from its page code): tick exactly
 -- what the preset lists. Your gear, the fight and the counts of Innervate / Power Infusion stay.
 local PRESET_GROUPS = { 'buffs', 'debuffs', 'consumables' }
+-- "None" (Xn, 2026-12-18: "i will add a 'none' button for buffs and cons"): nothing ticked at all, the addon's own preset
+-- next to the website's (not in WL.BUFF_PRESETS, which is generated).
+WL.PRESET_NONE = { key = 'none', name = 'None', buffs = {}, debuffs = {}, consumables = {},
+  tip = 'No raid buffs, no boss debuffs, no consumables: only your character as it is (what was on you when you were read stays in your numbers).' }
+local function presetList()
+  local list = { WL.PRESET_NONE }
+  for _, p in ipairs(WL.BUFF_PRESETS or {}) do list[#list + 1] = p end
+  return list
+end
+WL.presetList = presetList
 function WL.applyPreset(key)
-  for _, p in ipairs(WL.BUFF_PRESETS or {}) do
+  for _, p in ipairs(presetList()) do
     if p.key == key then
       for _, g in ipairs(PRESET_GROUPS) do
         local on = {}
@@ -137,7 +147,7 @@ function WL.applyPreset(key)
 end
 -- The preset that is ticked right now, or nil (your own choice).
 function WL.presetNow()
-  for _, p in ipairs(WL.BUFF_PRESETS or {}) do
+  for _, p in ipairs(presetList()) do
     local same = true
     for _, g in ipairs(PRESET_GROUPS) do
       local on = {}
@@ -222,6 +232,50 @@ function WL.characterBuildNow(ch, o, given, base)
   local w = WL.sacrificeWarning(b, tpl)
   if w then notes[#notes + 1] = w end
   return b, notes, tpl
+end
+-- Your numbers in the fight (Xn, 2026-12-18: "a total stats bar in my dps that includes the raid setup stuff"): the
+-- sim's own totals for your character with the Raid setup ticked now (WL.computeStats, as a fight starts), or nil.
+function WL.fightStats(ch)
+  ch = ch or WL.char
+  if not (ch and ch.gear) then return nil end
+  local b = WL.characterBuildNow(ch)
+  if not b then return nil end
+  local ok, st = pcall(WL.computeStats, b, WL.raceKey(), WL.characterConfig(ch))
+  return ok and st or nil
+end
+-- Its tooltip lines: what is added on top of your gear, base stats and race, by source (raid buffs, boss debuffs do not
+-- add stats, consumables, a stone, talents), from the sim's own breakdown.
+local FIGHT_WORDS = { int = 'int', spi = 'spi', sta = 'sta', sp = 'sp', shadowSp = 'shadowSp', fireSp = 'fireSp', hitPct = 'hit',
+                      critPct = 'crit', hastePct = 'haste', mp5 = 'mp5', pierce = 'pierce', spellPen = 'spellPen' }
+function WL.fightStatsTip(st)
+  if not (st and st.breakdown) then return nil end
+  local race = WL.RACES[st.race]
+  local skip = { ['Gear'] = true, ['Base (level 60 Warlock)'] = true, ['Character sheet'] = true, ['Base against a level 63 boss'] = true,
+                 ['Stat-weight test'] = true, [race and race.name or '?'] = true }
+  local order, by = {}, {}
+  for i = 1, #st.breakdown do
+    local e = st.breakdown[i]
+    local k = FIGHT_WORDS[e.stat]
+    if (k or e.stat == 'speedPct') and not skip[e.source] then
+      if not by[e.source] then by[e.source] = {}; order[#order + 1] = e.source end
+      local d = by[e.source]
+      if k then d[k] = (d[k] or 0) + e.value else d.speed = (d.speed or 0) + e.value end
+    end
+  end
+  local lines = {}
+  for i = 1, #order do
+    local d = by[order[i]]
+    local speed = d.speed; d.speed = nil
+    for k, v in pairs(d) do   -- whole points (Blessing of Kings' 10% of 417.8 Intellect), percentages to a tenth
+      local pct = k == 'hit' or k == 'crit' or k == 'haste'
+      d[k] = pct and math.floor(v * 10 + 0.5) / 10 or math.floor(v + 0.5)
+    end
+    local words = next(d) and WL.describeStats(d, true) or ''
+    if words == 'nothing the sim counts' then words = '' end
+    if speed then words = (words ~= '' and (words .. ', ') or '') .. string.format('+%g%% cast speed', math.floor(speed * 10 + 0.5) / 10) end
+    if words ~= '' then lines[#lines + 1] = order[i] .. ': ' .. words end
+  end
+  return #lines > 0 and table.concat(lines, '\n') or 'Nothing: no raid buff, consumable or talent adds to these numbers.'
 end
 -- Demonic Sacrifice talented but nothing sacrificed (the buff was not on you when you were read), or another demon
 -- sacrificed than your rotation's build is made for: the words for it, or nil (Xn, 2026-11-19: a Wrack DS character read

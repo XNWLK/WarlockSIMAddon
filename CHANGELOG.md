@@ -3,6 +3,15 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.24
+
+- Raid setup: a **None** button next to Default, Self-buffed and Full buffs. It unticks every raid buff, boss debuff and
+  consumable, so only your character as it is gets simmed.
+- My DPS: a new **In fight** row under Sheet and As gear: your numbers as the sim plays them, with everything ticked in
+  Raid setup (raid buffs, consumables, a stone) and the talents that add stats. Hover it to see what each buff adds.
+- Fixed: Blessing of Wisdom and Mana Spring were taken off your MP5 although the game's character sheet does not count them
+  (they give their mana in ticks). Your gear could end up with negative MP5, and the sim then had too little mana.
+
 ## v0.19.23
 
 - From the website (its v272): new trinkets counted. Left Tusk of Umbrinoth: 368 to 416 Shadowflame damage, only against

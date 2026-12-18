@@ -516,19 +516,22 @@ local function buildDpsPage(p)
     return t
   end)
   -- your numbers as a table: the character sheet and what the sim counts as your gear
-  p.stats = Grid(p, { 44, 38, 44, 34, 36, 36, 38, 34, 38, 46, 30, 38 }, 3)
+  p.stats = Grid(p, { 52, 38, 44, 34, 36, 36, 38, 34, 38, 46, 30, 38 }, 4)
   p.stats.frame:SetPoint('TOPLEFT', 0, -36)
   p.stats.set(1, { '', 'SP', 'Shadow', 'Fire', 'Hit', 'Crit', 'Haste', 'Int', 'Spirit', 'Stamina', 'Mp5', 'Pierce' })
-  p.stats.set(2, { 'Sheet' }); p.stats.set(3, { 'As gear' })
+  p.stats.set(2, { 'Sheet' }); p.stats.set(3, { 'As gear' }); p.stats.set(4, { 'In fight' })
   local statTip = CreateFrame('Frame', nil, p.stats.frame); statTip:SetAllPoints()
-  tip(statTip, 'SP: spell power. Shadow / Fire: the spell power of your Shadow and Fire spells (your spell power plus what adds to that school only).\n\nSheet: the numbers on your character sheet (spell power, hit, crit and haste as the game shows them; the hit has Suppression in it).\n\nAs gear: what the sim counts as your gear - the sheet without your base stats, without the hit of Suppression and without the raid buffs it takes off (Raid setup decides those). The line below says what your talents add.')
+  local STAT_TIP = 'SP: spell power. Shadow / Fire: the spell power of your Shadow and Fire spells (your spell power plus what adds to that school only).\n\nSheet: the numbers on your character sheet (spell power, hit, crit and haste as the game shows them; the hit has Suppression in it).\n\nAs gear: what the sim counts as your gear - the sheet without your base stats, without the hit of Suppression and without the raid buffs it takes off (Raid setup decides those). The line below says what your talents add.\n\nIn fight: what the sim plays with - your gear, base stats and race plus everything ticked in Raid setup (raid buffs, consumables, a stone) and the talents that add stats. Hit and crit without the talents for single spells (the line below). Raid setup -> None leaves only your character.'
+  tip(statTip, function()
+    return STAT_TIP .. (p.fightTip and ('\n\n|cffffd100Added in the fight:|r\n' .. p.fightTip) or '')
+  end)
   -- what your talents add to hit and crit, and your chance to hit a boss (the tooltip names the talents)
-  p.talents = Line(p, 'GameFontHighlightSmall', 0, -36 - 3 * ROW_H - 6, 0, '')
+  p.talents = Line(p, 'GameFontHighlightSmall', 0, -36 - 4 * ROW_H - 6, 0, '')
   if p.talents.SetWordWrap then p.talents:SetWordWrap(false) end
   local talentTip = CreateFrame('Frame', nil, p)
-  talentTip:SetPoint('TOPLEFT', 0, -36 - 3 * ROW_H - 6); talentTip:SetPoint('TOPRIGHT', 0, -36 - 3 * ROW_H - 6); talentTip:SetHeight(ROW_H)
+  talentTip:SetPoint('TOPLEFT', 0, -36 - 4 * ROW_H - 6); talentTip:SetPoint('TOPRIGHT', 0, -36 - 4 * ROW_H - 6); talentTip:SetHeight(ROW_H)
   tip(talentTip, function() return p.talentsTip end)
-  local y0 = -36 - 4 * ROW_H - 14
+  local y0 = -36 - 5 * ROW_H - 14
   local l1 = Text(p, 'GameFontNormalSmall', 'Rotation'); l1:SetPoint('TOPLEFT', 0, y0 - 4)
   p.rotation = keep(Dropdown(p, 200, function()
     local items, list = {}, WL.templates()
@@ -581,7 +584,7 @@ local function buildDpsPage(p)
     if not ch then
       p.who:SetText('No character read yet')
       p.info:SetText('Your character is read when you press Sim (not in combat).')
-      p.stats.set(2, { 'Sheet' }); p.stats.set(3, { 'As gear' })
+      p.stats.set(2, { 'Sheet' }); p.stats.set(3, { 'As gear' }); p.stats.set(4, { 'In fight' }); p.fightTip = nil
       p.talents:SetText(''); p.talentsTip = nil
       return
     end
@@ -598,6 +601,17 @@ local function buildDpsPage(p)
     local line, ttip = WL.talentHitCrit(ch.talents, g.hitPct)
     p.talents:SetText(line); p.talentsTip = ttip
     p.stats.set(3, { 'As gear', fmt(g.sp), fmt(g.sp + (g.shadowSp or 0)), fmt(g.sp + (g.fireSp or 0)), pct1(g.hitPct), pct1(g.critPct), pct1(g.hastePct), fmt(g.int), fmt(g.spi), fmt(g.sta), fmt(g.mp5 or 0), fmt(g.pierce or 0) })
+    -- in the fight: the sim's own totals with the Raid setup (hit as the sheet shows it: without the boss's base chance)
+    local f = WL.fightStats(ch)
+    if f then
+      local haste = ((1 + (f.hastePct or 0) / 100) * (f.speedMult or 1) - 1) * 100
+      local sh, fi = f.schoolSp and f.schoolSp.shadow or 0, f.schoolSp and f.schoolSp.fire or 0
+      p.stats.set(4, { 'In fight', fmt(f.sp), fmt(f.sp + sh), fmt(f.sp + fi), pct1((f.hitPctUncapped or 0) - WL.cfg.combat.baseHitPct), pct1(f.critPct), pct1(haste),
+        fmt(f.int), fmt(f.spi), fmt(f.sta), fmt(f.mp5 or 0), fmt(f.pierce or 0) })
+      p.fightTip = WL.fightStatsTip(f)
+    else
+      p.stats.set(4, { 'In fight' }); p.fightTip = nil
+    end
   end
 end
 
@@ -1206,10 +1220,14 @@ local function buildRaidPage(p)
   -- the presets
   local pr = row(30)
   local x = 0
-  for _, pre in ipairs(WL.BUFF_PRESETS or {}) do
-    local b = Button(pr, pre.name, 96, function() WL.applyPreset(pre.key); say(pre.name .. ': buffs, boss debuffs and consumables as the website has them.'); WL.refresh() end,
-      pre.tip .. '\n\nChanges only which buffs, boss debuffs and consumables are ticked; your gear and the fight stay.')
-    b:SetPoint('TOPLEFT', x, -2); x = x + 102
+  for _, pre in ipairs(WL.presetList()) do
+    local none = pre.key == 'none'
+    local b = Button(pr, pre.name, none and 64 or 96, function()
+      WL.applyPreset(pre.key)
+      say(none and 'None: no raid buffs, boss debuffs or consumables ticked.' or (pre.name .. ': buffs, boss debuffs and consumables as the website has them.'))
+      WL.refresh()
+    end, pre.tip .. '\n\nChanges only which buffs, boss debuffs and consumables are ticked; your gear and the fight stay.')
+    b:SetPoint('TOPLEFT', x, -2); x = x + (none and 70 or 102)
   end
   p.now = Text(pr, 'GameFontDisableSmall'); p.now:SetPoint('TOPLEFT', x + 4, -7)
   -- buffs, debuffs, consumables
