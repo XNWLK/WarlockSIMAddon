@@ -641,6 +641,19 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['destro_incin_ds', 'sm_ruin_classic', 'wrack_ds'], fights: 12, has: ['row:trinket:278304', 'row:trinket:278229', 'row:baneOfDoom'], hasNot: ['curseHit', 'curseHitX'] }),
   S("v251 Prism of Duality, another Warlock's Curse of the Elements", [['gearBuilder', { on: true, slots: { trinket1: { id: 278304 } } }], ['debuffs.coeOther.on', true]],
     { builds: ['demo_pact_succ_sb', 'sm_ruin_classic'], races: ['troll'], has: ['row:trinket:278304'] }),
+  // sim v272: Left Tusk of Umbrinoth (368-416 Shadowflame, 2 a minute on cast time, only against Demons, curses roll it, once
+  // per enemy), Wild God's Blessing (+53 vs Beasts), Bark / Shard of the Scale (+33 vs Dragonkin each, + the set's 53)
+  S('v272 Left Tusk of Umbrinoth against a Demon', [['gearBuilder', { on: true, slots: { trinket1: { id: 278990 } } }], ['fight.bossType', 'demon']],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp', 'aff_succ_sb'], races: ['human', 'orc'], vs: [['fight.bossType', 'humanoid']], has: ['row:trinket:278990', 'curseHit', 'vsDiff'] }),
+  S('v272 Left Tusk of Umbrinoth against a Humanoid: nothing', [['gearBuilder', { on: true, slots: { trinket2: { id: 278990 } } }], ['fight.bossType', 'humanoid']],
+    { builds: ['wrack_ds', 'destro_incin_ds'], races: ['gnome'], hasNot: ['row:trinket:278990'] }),
+  S('v272 Left Tusk of Umbrinoth against Demons, 3 targets multi-DoT, 300 s', [['gearBuilder', { on: true, slots: { trinket1: { id: 278990 } } }],
+    ['fight.targets', 3], ['fight.multiDot', true], ['fight.bossType', 'demon'], ['fight.duration', 300]],
+    { builds: ['destro_incin_ds', 'sm_ruin_classic', 'wrack_ds'], fights: 12, has: ['row:trinket:278990', 'curseHit'] }),
+  S("v272 Wild God's Blessing against a Beast", [['gearBuilder', { on: true, slots: { trinket1: { id: 291869 } } }], ['fight.bossType', 'beast']],
+    { builds: ['wrack_ds', 'demo_pact_fire', 'destro_incin_imp'], races: ['undead', 'troll'], vs: [['fight.bossType', 'humanoid']], has: ['vsDiff'] }),
+  S('v272 Bark of the Scale alone against Dragonkin', [['gearBuilder', { on: true, slots: { trinket2: { id: 278476 } } }], ['fight.bossType', 'dragonkin']],
+    { builds: ['destro_incin_imp', 'aff_succ_sb'], races: ['human'], vs: [['fight.bossType', 'humanoid']], has: ['vsDiff'] }),
   // sim v257: Count item summons (cfg.itemSummons, off by default) - the items whose use summons a creature (Book of the Dead and
   // Ancient Cornerstone Grimoire: Summoned Skeleton; Zarla's Snack Pouch: Black Dragon Whelp; Cannonball Runner: Scarlet Cannon)
   // only use it with it on. Off: the same fights with it on differ (vsDiff), no summon row; on: the rows are there.

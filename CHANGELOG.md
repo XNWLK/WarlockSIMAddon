@@ -3,6 +3,13 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.23
+
+- From the website (its v272): new trinkets counted. Left Tusk of Umbrinoth: 368 to 416 Shadowflame damage, only against
+  Demons, about twice a minute (assumed), your curses can proc it too. Wild God's Blessing: +53 spell power against Beasts.
+  Bark of the Scale and Shard of the Scale: +33 spell power against Dragonkin each (both worn: +53 more from the set);
+  Bark of the Scale no longer gives health per 5 seconds.
+
 ## v0.19.22
 
 - From the website (its v270): Prism of Duality no longer procs from your curses or Bane of Doom (from log evidence);
