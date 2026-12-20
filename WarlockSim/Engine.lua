@@ -1045,9 +1045,15 @@ function WL.equippedItemFx(cfg)
   table.sort(ids)                                               -- the order of the website's Object.keys (numbers: ascending)
   for _, id in ipairs(ids) do
     local fx = fxOf(WL.ITEM_FX, id)
-    local e = gb.slots[fx.slot]
-    local wid = type(e) == 'table' and (e.id ~= nil and e.id or (type(e.custom) == 'table' and e.custom.id)) or nil
-    if wid ~= nil and tonumber(wid) == id and not (fx.slot == 'offHand' and ohBlocked) then out[#out + 1] = { slot = fx.slot, id = id, fx = fx } end
+    if not (fx.slot == 'offHand' and ohBlocked) then
+      -- Sim v280: a ring (slot 'finger') counts in either ring slot, and twice when both wear it (as in the game).
+      local slots = fx.slot == 'finger' and { 'finger1', 'finger2' } or { fx.slot }
+      for _, s in ipairs(slots) do
+        local e = gb.slots[s]
+        local wid = type(e) == 'table' and (e.id ~= nil and e.id or (type(e.custom) == 'table' and e.custom.id)) or nil
+        if wid ~= nil and tonumber(wid) == id then out[#out + 1] = { slot = s, id = id, fx = fx } end
+      end
+    end
   end
   return out
 end

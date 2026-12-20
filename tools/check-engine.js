@@ -654,6 +654,14 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['wrack_ds', 'demo_pact_fire', 'destro_incin_imp'], races: ['undead', 'troll'], vs: [['fight.bossType', 'humanoid']], has: ['vsDiff'] }),
   S('v272 Bark of the Scale alone against Dragonkin', [['gearBuilder', { on: true, slots: { trinket2: { id: 278476 } } }], ['fight.bossType', 'dragonkin']],
     { builds: ['destro_incin_imp', 'aff_succ_sb'], races: ['human'], vs: [['fight.bossType', 'humanoid']], has: ['vsDiff'] }),
+  // sim v280: other gear with "+N spell power vs <type>" (WL.ITEM_FX equip vs); a ring (slot 'finger') counts in either ring
+  // slot, twice when both wear it
+  S('v280 Band of the Bound Wyrm in the second ring slot against a Demon', [['gearBuilder', { on: true, slots: { finger2: { id: 278395 } } }], ['fight.bossType', 'demon']],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb'], races: ['orc'], vs: [['fight.bossType', 'undead']], has: ['vsDiff'] }),
+  S('v280 Band of the Bound Wyrm in both ring slots against a Demon', [['gearBuilder', { on: true, slots: { finger1: { id: 278395 }, finger2: { id: 278395 } } }], ['fight.bossType', 'demon']],
+    { builds: ['destro_incin_imp', 'aff_succ_sb'], races: ['human'], vs: [['gearBuilder', { on: true, slots: { finger1: { id: 278395 } } }]], has: ['vsDiff'] }),
+  S("v280 Shaper's Robe, Argent Crusader and Ancient Voodoo Pouch", [['gearBuilder', { on: true, slots: { chest: { id: 287037 }, mainHand: { id: 13249 }, offHand: { id: 279880 } } }], ['fight.bossType', 'undead']],
+    { builds: ['wrack_ds', 'demo_pact_fire'], races: ['undead', 'gnome'], vs: [['fight.bossType', 'beast']], has: ['vsDiff'] }),
   // sim v257: Count item summons (cfg.itemSummons, off by default) - the items whose use summons a creature (Book of the Dead and
   // Ancient Cornerstone Grimoire: Summoned Skeleton; Zarla's Snack Pouch: Black Dragon Whelp; Cannonball Runner: Scarlet Cannon)
   // only use it with it on. Off: the same fights with it on differ (vsDiff), no summon row; on: the rows are there.

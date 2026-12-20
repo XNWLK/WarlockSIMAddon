@@ -3,6 +3,14 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.25
+
+- From the website (its v280): 15 more items whose "+spell power against one kind of enemy" now counts when you fight that
+  kind. For example: Band of the Bound Wyrm (+12 vs Demons), Shaper's Robe (+26 vs Beasts), Threadbare Trousers (+23 vs
+  Undead), Courier's Clasp (+10 vs Humanoids), Sandcaster's Mantle (+14 vs Elementals).
+- A ring with such a bonus counts in either ring slot, and twice if you wear two of them, as in the game.
+- From the website (its v275 to v279): faster sims there and changes to its pages; the addon's numbers stay the same.
+
 ## v0.19.24
 
 - Raid setup: a **None** button next to Default, Self-buffed and Full buffs. It unticks every raid buff, boss debuff and
