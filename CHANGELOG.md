@@ -9,6 +9,8 @@ What changed in each version, newest first. Download a version from the
   kind. For example: Band of the Bound Wyrm (+12 vs Demons), Shaper's Robe (+26 vs Beasts), Threadbare Trousers (+23 vs
   Undead), Courier's Clasp (+10 vs Humanoids), Sandcaster's Mantle (+14 vs Elementals).
 - A ring with such a bonus counts in either ring slot, and twice if you wear two of them, as in the game.
+- Stat weights (website v281): Undead also get a **Stamina** weight. Touch of the Grave hits by your maximum health, so
+  Stamina is worth a little DPS for Undead (about 25 Stamina = 1 spell power). Other races: nothing, as before.
 - From the website (its v275 to v279): faster sims there and changes to its pages; the addon's numbers stay the same.
 
 ## v0.19.24

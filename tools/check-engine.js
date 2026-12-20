@@ -662,6 +662,12 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['destro_incin_imp', 'aff_succ_sb'], races: ['human'], vs: [['gearBuilder', { on: true, slots: { finger1: { id: 278395 } } }]], has: ['vsDiff'] }),
   S("v280 Shaper's Robe, Argent Crusader and Ancient Voodoo Pouch", [['gearBuilder', { on: true, slots: { chest: { id: 287037 }, mainHand: { id: 13249 }, offHand: { id: 279880 } } }], ['fight.bossType', 'undead']],
     { builds: ['wrack_ds', 'demo_pact_fire'], races: ['undead', 'gnome'], vs: [['fight.bossType', 'beast']], has: ['vsDiff'] }),
+  // sim v281: Stamina as a stat-weight stat (extra.sta, +200 in the weight runs); Undead's Touch of the Grave hits by maximum
+  // health, so it moves their DPS; other races: exactly 0 in the default fights
+  S('v281 Stamina weight test, Undead', [['extra.sta', 200]],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp'], races: ['undead'], vs: [['extra.sta', 0]], has: ['vsDiff'] }),
+  S('v281 Stamina weight test, Human and Orc: nothing', [['extra.sta', 200]],
+    { builds: ['wrack_ds', 'aff_succ_sb'], races: ['human', 'orc'], vs: [['extra.sta', 0]], has: ['vsSame'] }),
   // sim v257: Count item summons (cfg.itemSummons, off by default) - the items whose use summons a creature (Book of the Dead and
   // Ancient Cornerstone Grimoire: Summoned Skeleton; Zarla's Snack Pouch: Black Dragon Whelp; Cannonball Runner: Scarlet Cannon)
   // only use it with it on. Off: the same fights with it on differ (vsDiff), no summon row; on: the rows are there.

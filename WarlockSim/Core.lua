@@ -613,7 +613,7 @@ local function answerFromMemory(result, notes)
 end
 function WL.simBuild(build, raceKey, cfg, label, notes)
   local n, weights = fights(), WL.db.options.weights
-  local keys = WL.STAT_WEIGHT_KEYS
+  local keys = WL.weightKeysFor(WL.STAT_WEIGHT_KEYS, raceKey)   -- sim v281: Stamina too for Undead (Touch of the Grave)
   local key = 'single|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. raceKey .. '|' .. tostring(weights) .. '|' .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
   local known = recall(key)
   if known then return answerFromMemory(known, notes) end

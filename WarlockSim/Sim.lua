@@ -3065,11 +3065,22 @@ function WL.petMeleeHit(stats, cb)
   local t = cb.petMelee
   return max(0, stats.hitPctUncapped - cb.baseHitPct) * (t.hitFromSpell ~= nil and t.hitFromSpell or 1)
 end
+-- Sim v281: a race whose fights deal damage by its maximum health (Undead: Touch of the Grave) gets the Stamina weight too.
+function WL.raceHealthDps(raceKey)
+  local r = WL.RACES and WL.RACES[raceKey]
+  for _, x in ipairs(r and r.racials or {}) do if (x.maxHealthPct or 0) > 0 then return true end end
+  return false
+end
+function WL.weightKeysFor(keys, raceKey)
+  for i = 1, #keys do if keys[i] == 'sta' then return keys end end
+  if not WL.raceHealthDps(raceKey) then return keys end
+  local out = {}
+  for i = 1, #keys do out[i] = keys[i] end
+  out[#out + 1] = 'sta'
+  return out
+end
 function WL.combineWeights(cfg, base, dpsByKey)
   local out = { base = base }
-  for i = 1, #WL.STAT_WEIGHT_KEYS do
-    local k = WL.STAT_WEIGHT_KEYS[i]
-    out[k] = (dpsByKey[k] - base) / cfg.weightDeltas[k]
-  end
+  for k, d in pairs(dpsByKey) do out[k] = (d - base) / cfg.weightDeltas[k] end
   return out
 end

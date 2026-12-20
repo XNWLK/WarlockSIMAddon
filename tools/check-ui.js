@@ -971,7 +971,14 @@ step('Sim again with nothing changed: the result is there at once', `local befor
   F.clipReaction = false; MOCK.click("Sim"); assert(WLX.jobRunning(), "no reaction before a clip is another sim"); WLX.cancelJob(); F.clipReaction = true
   MOCK.click("Sim"); assert(not WLX.jobRunning() and WLX.lastResult.remembered, "set back: the remembered result")
   WLX.db.options.fights = 13; MOCK.click("Sim"); assert(WLX.jobRunning(), "another number of fights is another sim"); WLX.cancelJob(); WLX.db.options.fights = 10; WLX.db.options.weights = false`);
-step('the builds appear one by one; asked again, they are there at once', `WLX.db.options.fights = 11; MOCK.click("Rank builds"); assert(WLX.jobRunning(), "another number of fights: a new sim"); local seen = false; local n = 0
+// sim v281: Undead (Touch of the Grave hits by maximum health) get a Stamina weight too, other races not
+step('Stat weights: Stamina for an Undead, not for an Orc', `WLX.db.options.weights = true; WLX.db.options.fights = 6
+  local function run(race) WLX.simBuild((WLX.characterBuildNow()), race, WLX.characterConfig(), 'Test ' .. race); local n = 0; while WLX.jobRunning() do MOCK.frame(); n = n + 1; if n > 3000000 then error("never ends") end end; return WLX.lastResult end
+  local u = run('undead'); assert(u.weights and u.weights.sta ~= nil and u.weights.sp ~= nil, "no Stamina weight for an Undead"); assert(MOCK.findLike("FontString", "10 Stamina = "), "no Stamina line")
+  local o = run('orc'); assert(o.weights and o.weights.sta == nil, "an Orc got a Stamina weight"); assert(not MOCK.findLike("FontString", "10 Stamina = "), "the Stamina line stayed")
+  print("    Undead: 10 Stamina = " .. string.format("%.2f", u.weights.sta * 10 / u.weights.sp) .. " spell power")
+  WLX.db.options.fights = 10; WLX.db.options.weights = false`);
+step('the builds appear one by one; asked again, they are there at once',`WLX.db.options.fights = 11; MOCK.click("Rank builds"); assert(WLX.jobRunning(), "another number of fights: a new sim"); local seen = false; local n = 0
   while WLX.jobRunning() do MOCK.frame(); n = n + 1; if not seen and MOCK.findLike("FontString", "more to come") then seen = true end; if n > 3000000 then error("never ends") end end
   assert(seen, "no list before the last build was done"); assert(not MOCK.findLike("FontString", "more to come"), "the note is gone at the end")
   MOCK.click("Rank builds"); assert(not WLX.jobRunning() and WLX.lastResult.remembered and WLX.lastResult.kind == "rank", "the list was not remembered"); WLX.db.options.fights = 10`);

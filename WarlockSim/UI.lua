@@ -331,11 +331,15 @@ local function showSingle(v, res, build, raceKey, weights, notes, fromRank)
       v.wt.set(2, row)
     end
   end
-  if table1 then
+  if table1 and weights.sta then
+    -- sim v281: Undead - Touch of the Grave hits by your maximum health, so Stamina is worth a little
+    lines[#lines + 1] = string.format('|cffaaaaaa10 Stamina = %s spell power (Touch of the Grave hits harder with more health)|r', fmt(weights.sta * 10 / weights.sp, 1))
+  elseif table1 then
   elseif weights and weights.sp and weights.sp > 0 then
     local function eq(k, per) return fmt(weights[k] * per / weights.sp, 1) end
     lines[#lines + 1] = string.format('|cffffd100Worth in spell power:|r 1%% hit = %s   1%% crit = %s   1%% haste = %s', eq('hitPct', 1), eq('critPct', 1), eq('hastePct', 1))
-    lines[#lines + 1] = string.format('10 Intellect = %s   10 Spell Pierce = %s   |cffaaaaaa(1 spell power = %s DPS)|r', eq('int', 10), eq('pierce', 10), fmt(weights.sp, 2))
+    lines[#lines + 1] = string.format('10 Intellect = %s   10 Spell Pierce = %s%s   |cffaaaaaa(1 spell power = %s DPS)|r', eq('int', 10), eq('pierce', 10),
+      weights.sta and ('   10 Stamina = ' .. eq('sta', 10)) or '', fmt(weights.sp, 2))
   elseif weights then
     lines[#lines + 1] = 'Stat weights: spell power gave no gain in this run (try more fights).'
   elseif v.current and v.current.weightsPending then
@@ -1516,7 +1520,7 @@ local function buildOptionsPage(p)
     'Stops a sim as soon as its result is exact enough, instead of always playing every fight: the number of fights set becomes the most that are played (never fewer than 40).\n\nA DPS stops when its +- is 0.5% of it. A comparison (an item, What if, a stat weight, the numbers on the character sheet) plays the same fights on both sides and stops when the +- of the difference is 0.5 DPS or a tenth of the difference - often after a few dozen fights.\n\nOff: every sim plays exactly the number of fights set.')):SetPoint('TOPLEFT', -2, y)
   y = y - 24
   keep(Check(p, 'Stat weights: what hit, crit, haste, Intellect and Spell Pierce are worth', function() return opts().weights end, function(v) opts().weights = v end,
-    'Also works out what hit, crit, haste, Intellect and Spell Pierce are worth in spell power for your build (My DPS). Needs six more runs on the same fights; each stops as soon as its weight is exact enough.')):SetPoint('TOPLEFT', -2, y)
+    'Also works out what hit, crit, haste, Intellect and Spell Pierce are worth in spell power for your build (My DPS); for Undead also Stamina (Touch of the Grave hits by your health). Needs six more runs on the same fights (Undead: seven); each stops as soon as its weight is exact enough.')):SetPoint('TOPLEFT', -2, y)
   y = y - 36
   head('The helper bar')
   keep(Check(p, 'Show it', function() return opts().helper == true end, function(v) WL.helper.toggle(v) end,

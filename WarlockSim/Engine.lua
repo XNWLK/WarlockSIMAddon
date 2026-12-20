@@ -411,7 +411,7 @@ function WL.computeStats(build, raceKey, cfg)
   if kingsPct ~= 0 then add('spi', 'Blessing of Kings', spiFlat * (1 + spiPct / 100) * kingsPct / 100) end
   if diPct ~= 0 then add('spi', 'Dark Inspiration', spi - spiFlat * (1 + spiPct / 100) * (1 + kingsPct / 100)) end
   local staFlat = add('sta', 'Base (level 60 Warlock)', base.sta) + add('sta', race.name, race.offset.sta)
-          + add('sta', 'Gear', gear.sta) + buffStat('sta') + conStat('sta') + ppStat('sta')
+          + add('sta', 'Gear', gear.sta) + buffStat('sta') + conStat('sta') + ppStat('sta') + add('sta', 'Stat-weight test', ex.sta or 0)   -- sim v281
   local staPct = tv('demonicEmbrace', 'staPct')
   local sta = staFlat * (1 + staPct / 100) * (1 + kingsPct / 100)
   if staPct ~= 0 then add('sta', 'Demonic Embrace', staFlat * staPct / 100) end
