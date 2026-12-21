@@ -272,6 +272,8 @@ function WL.applySettings(c, o)
     if o.fight.clipReaction == nil then c.fight.clipReaction = WL.DEFAULT_CONFIG.fight.clipReaction end
     -- sim v237: a code from before the length variation in seconds was made with the % one; it keeps that, whatever was set.
     if o.fight.durationVarMode == nil then c.fight.durationVarMode = 'pct' end
+    -- sim v283: a code from before the Time of day setting was made by day.
+    if o.fight.timeOfDay == nil then c.fight.timeOfDay = 'day' end
     -- sim v238: a code from before the leech setting gets its default (1: the full heal, as before), not whatever was set.
     if o.fight.leechFactor == nil and c.fight.leechFactor ~= nil then c.fight.leechFactor = WL.DEFAULT_CONFIG.fight.leechFactor end
     -- sim v248: a code from before Demon Armor gets its default (on), one from before the Imp's Fire Shield its defaults (off,

@@ -42,7 +42,7 @@ local BUFF_NAMES = {
   blessingOfWisdom = { 'Blessing of Wisdom', 'Greater Blessing of Wisdom' },
   concentrationAura = { 'Concentration Aura' },
   manaSpring = { 'Mana Spring', 'Mana Spring Totem' },
-  moonkinAura = { 'Moonkin Aura', 'Moonkin Form' },
+  moonkinAura = { 'Moonkin Aura', 'Moonkin Form', 'Leader of the Pack' },   -- sim v283: either Druid's aura, 3% crit; they do not add up
   atieshWarlock = {}, atieshMage = {}, atieshDruid = {},
 }
 -- The Atiesh auras share one name, so only their spell id tells them apart. Blood Pact is not looked for: it can be
@@ -58,6 +58,9 @@ end
 -- Items whose use is a buff put up before the pull (WL.ITEM_FX prepull) -> the spell of that buff. It can also come from
 -- another member of the party.
 local PREPULL_AURA = { [13937] = 18264 }                   -- Headmaster's Charge
+-- Items whose bonus is a buff of its own on you only while it holds (sim v283; spell ids from the game's data) -> that spell:
+-- Fang of the Forlorn in Snowy areas, Black Horn Necklace in cities, Legwraps of Gathering Flame after 5 s without moving.
+local SITU_AURA = { [278223] = 1306905, [279863] = 1320332, [278970] = 1309243 }
 
 -- The buffs on you: a list of { name, id }.
 local function readAuras()
@@ -330,6 +333,18 @@ function WL.readCharacter()
       end
     end
   end
+  -- the spell power of such bonuses that was in the sheet's numbers while reading: taken off (WL.gearFromSheet), the fight
+  -- adds it where it holds. Night has no buff of its own (Moonwoven Leggings): the game says whether it is day.
+  local situSp = 0
+  local isDay = C_DateAndTime and C_DateAndTime.IsDayTime and try(C_DateAndTime.IsDayTime)
+  for inv = 1, 18 do
+    local id = num((try(GetInventoryItemID, 'player', inv)))
+    local e = id and WL.ITEM_FX[id] and WL.ITEM_FX[id].equip
+    if e and e.sp then
+      if e.night and isDay == false then situSp = situSp + e.sp end
+      if SITU_AURA[id] then for i = 1, #auras do if auras[i].id == SITU_AURA[id] then situSp = situSp + e.sp; used[i] = true; break end end end
+    end
+  end
   local others = {}
   for i = 1, #auras do if not used[i] then others[#others + 1] = auras[i].name end end
   c.otherAuras = others
@@ -370,7 +385,7 @@ function WL.readCharacter()
     elseif x.elixirStats or x.critGroup or x.speedPct then takenOff[c.cons[i]] = true end
   end
 
-  c.state = { raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, prepull = prepull, hitHasSuppression = true }
+  c.state = { situSp = situSp ~= 0 and situSp or nil, raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, prepull = prepull, hitHasSuppression = true }
   -- hitHasSuppression: seen in the game (Xn's dump 2026-12-03, Suppression 5/5): GetSpellHitModifier() = 5 is the talent,
   -- GetCombatRatingBonus(CR_HIT_SPELL) = 3.8 the items (1.8 + 1 + 1). Before v0.19.6 the sim added Suppression a second time.
   return c

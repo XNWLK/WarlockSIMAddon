@@ -230,7 +230,14 @@ function H.resistMult(C, P, key, tick)
   for i = 1, #r.dist do a = a + r.dist[i].p * (1 + r.dist[i].pct / 100) end
   return r.landP * r.flat * a
 end
-local function critMult(e) return 1 + max(0, min(100, e.critPct or 0)) / 100 * ((e.critMult or 1) - 1) end
+local function critMult(C, P, e)
+  local crit, l = e.critPct or 0, C.stats.lowCrit
+  if l and l[1] then                                         -- sim v283: crit below a share of the boss's health (Blackthorne Boots)
+    local hp = H.hpAt(P, P.t)
+    for i = 1, #l do if hp < l[i].belowPct then crit = crit + l[i].pct end end
+  end
+  return 1 + max(0, min(100, crit)) / 100 * ((e.critMult or 1) - 1)
+end
 -- key (sim v268): a binary spell hits 1/6% more per point of Spell Pierce beyond the target's resistance, up to the hit cap.
 local function hitChance(C, P, key)
   local h, st = min(100, C.stats.hitPct or 100), C.stats
@@ -248,7 +255,7 @@ function H.rateOf(C, P, k)
   local dmg
   if s.kind == 'channel' then dmg = (e.tickDmg or 0) * (e.ticks or 0) * H.resistMult(C, P, k, true)
   else dmg = (e.directDmg or ((e.tickDmg or 0) * (e.ticks or 0))) * H.resistMult(C, P, k, false) end
-  return hitChance(C, P, k) * dmg * critMult(e) / (H.occupies(C, P, k) + C.lat)
+  return hitChance(C, P, k) * dmg * critMult(C, P, e) / (H.occupies(C, P, k) + C.lat)
 end
 -- The spell the build fills with right now (its first filler line that picks one), else Shadow Bolt.
 function H.filler(C, P, S)
@@ -294,7 +301,7 @@ function H.dotWorth(C, P, S, key)
     local ri = math.min(e.ticks, math.max(1, math.ceil(at / s.tickEvery - 1e-6)))   -- the ramp by time since the cast
     ticks = ticks + (s.ramp and s.ramp[ri] or 1)
   end
-  local value = hitChance(C, P, key) * critMult(e) * (ticks * e.tickDmg * H.resistMult(C, P, key, true)
+  local value = hitChance(C, P, key) * critMult(C, P, e) * (ticks * e.tickDmg * H.resistMult(C, P, key, true)
                 + (s.kind == 'hybrid' and (e.directDmg or 0) * H.resistMult(C, P, key, false) or 0))
   if not (f and C.tbl[f]) then return true end
   return value >= (H.occupies(C, P, key) + C.lat) * H.rateOf(C, P, f)

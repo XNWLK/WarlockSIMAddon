@@ -978,6 +978,19 @@ step('Stat weights: Stamina for an Undead, not for an Orc', `WLX.db.options.weig
   local o = run('orc'); assert(o.weights and o.weights.sta == nil, "an Orc got a Stamina weight"); assert(not MOCK.findLike("FontString", "10 Stamina = "), "the Stamina line stayed")
   print("    Undead: 10 Stamina = " .. string.format("%.2f", u.weights.sta * 10 / u.weights.sp) .. " spell power")
   WLX.db.options.fights = 10; WLX.db.options.weights = false`);
+// sim v283: spell power that is on you only while it holds (standing still, an area, at night) is taken off what was read
+step('a situational bonus on you while reading is noted, and only then', `local was7, day = MOCK.equipped[7], C_DateAndTime
+  MOCK.items[278970] = { name = 'Legwraps of Gathering Flame', loc = 'INVTYPE_LEGS', class = 4, sub = 1, api = { ITEM_MOD_STAMINA_SHORT = 25, ITEM_MOD_INTELLECT_SHORT = 17, ITEM_MOD_SPELL_POWER_SHORT = 30 }, lines = { 'Legwraps of Gathering Flame', '+25 Stamina', '+17 Intellect' } }
+  MOCK.items[278203] = { name = 'Moonwoven Leggings', loc = 'INVTYPE_LEGS', class = 4, sub = 1, api = { ITEM_MOD_STAMINA_SHORT = 22 }, lines = { 'Moonwoven Leggings', '+22 Stamina' } }
+  local function read(id, isDay) MOCK.equipped[7] = id; C_DateAndTime = { IsDayTime = function() return isDay end }; local c = assert(WLX.doReadCharacter()); return c end
+  local moving = read(278970, true); assert(moving.state.situSp == nil, 'no buff: ' .. tostring(moving.state.situSp))
+  MOCK.auras[#MOCK.auras + 1] = { name = 'Legwraps of Gathering Flame', spellId = 1309243 }
+  local c = read(278970, true); assert(c.state.situSp == 15 and math.abs(moving.gear.sp - c.gear.sp - 15) < 0.01, 'standing still: ' .. tostring(c.state.situSp))
+  for _, n in ipairs(c.otherAuras) do assert(n ~= 'Legwraps of Gathering Flame', 'named as an unknown buff') end
+  MOCK.auras[#MOCK.auras] = nil
+  assert(read(278203, false).state.situSp == 7, 'at night'); assert(read(278203, true).state.situSp == nil, 'by day')
+  MOCK.auras[#MOCK.auras + 1] = { name = 'Leader of the Pack', spellId = 24932 }; assert(read(278203, true).buffsOnYou.moonkinAura, 'the Feral aura is the Druid aura'); MOCK.auras[#MOCK.auras] = nil
+  MOCK.equipped[7], C_DateAndTime = was7, day; WLX.doReadCharacter()`);
 step('the builds appear one by one; asked again, they are there at once',`WLX.db.options.fights = 11; MOCK.click("Rank builds"); assert(WLX.jobRunning(), "another number of fights: a new sim"); local seen = false; local n = 0
   while WLX.jobRunning() do MOCK.frame(); n = n + 1; if not seen and MOCK.findLike("FontString", "more to come") then seen = true end; if n > 3000000 then error("never ends") end end
   assert(seen, "no list before the last build was done"); assert(not MOCK.findLike("FontString", "more to come"), "the note is gone at the end")

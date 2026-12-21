@@ -31,6 +31,12 @@ local function toPct(stat, rating)
 end
 local function gameString(name) local v = _G[name]; return type(v) == 'string' and v or nil end
 
+-- An effect's `stats` (the item's own, as the website counts them) by the names items have here (hit, crit, haste).
+local function ownStats(fx)
+  local s = {}
+  for k, v in pairs(fx.stats) do s[(k == 'critPct' and 'crit') or (k == 'hitPct' and 'hit') or (k == 'hastePct' and 'haste') or k] = v end
+  return s
+end
 -- What the game says about an item: name, where it goes, its stats, and what was read (kept for /wsim dump).
 local function readItem(link)
   local item = { link = link }
@@ -71,13 +77,10 @@ local function readItem(link)
   if id and WL.TRINKET_FX[id] then                              -- its use effect, proc or bonus is counted in the fight
     local fx = WL.TRINKET_FX[id]
     item.unknown, item.fx = {}, fx
-    if fx.stats then                                            -- a zone trinket: its own stats, as the website counts them
-      local s = {}
-      for k, v in pairs(fx.stats) do s[(k == 'critPct' and 'crit') or (k == 'hitPct' and 'hit') or (k == 'hastePct' and 'haste') or k] = v end
-      item.stats = s
-    end
+    if fx.stats then item.stats = ownStats(fx) end               -- a zone trinket: its own stats, as the website counts them
   elseif id and WL.ITEM_FX and WL.ITEM_FX[id] then               -- other gear whose effect the fight plays (Blade of Eternal Darkness)
     item.unknown, item.fx = {}, WL.ITEM_FX[id]
+    if item.fx.stats then item.stats = ownStats(item.fx) end     -- sim v283: more in one kind of area, at night or standing still
   elseif id and WL.ITEM_HP5 and WL.ITEM_HP5[id] then             -- its health per 5 sec. regenerates in the fight (sim v238)
     for i = #item.unknown, 1, -1 do if item.unknown[i]:lower():find('health per 5', 1, true) then table.remove(item.unknown, i) end end
   end

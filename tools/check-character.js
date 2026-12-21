@@ -730,6 +730,22 @@ do
   check(spVs(sg, 'dragonkin') == 119 and spVs({ trinket2 = 17064, items = { [14] = 17064 } }, 'dragonkin') == 33, 'Scale of the Gods 2: ' .. spVs(sg, 'dragonkin'))
   check(spVs({ trinket1 = 291869, items = { [13] = 291869 } }, 'beast') == 53 and spVs({ trinket1 = 291869, items = { [13] = 291869 } }, 'dragonkin') == 0, "Wild God's Blessing")
   check(spVs({ trinket1 = 278419, items = { [13] = 278419 } }, 'elemental') == 35, 'Old Gloomlurker Eye')
+  -- sim v283: a bonus that was on the sheet while reading (standing still) is taken off, the fight adds it: counted once
+  local still = { items = { [7] = 278970 } }
+  local function readWith(sp, situ)
+    local g = WL.gearFromSheet({ int = 200, spi = 150, sta = 200, sp = sp, crit = 10, hit = 0, haste = 0, mp5 = 0 }, { raceKey = 'orc', talents = {}, buffs = {}, situSp = situ }, still)
+    local c = WL.copy(WL.DEFAULT_CONFIG); c.gear, c.gearBuilder = g, WL.wornGearBuilder(still)
+    for _, b in pairs(c.buffs) do b.on = false end
+    for _, x in pairs(c.consumables) do x.on = false end
+    return WL.computeStats({ talents = {}, rotation = {}, oil = 'none' }, 'orc', c).sp
+  end
+  check(math.abs(readWith(500, 15) - 500) < 1e-6 and math.abs(readWith(485) - 500) < 1e-6, 'Legwraps read standing still / moving: ' .. readWith(500, 15) .. ' / ' .. readWith(485))
+  local function txt(id, f) local c = WL.copy(WL.DEFAULT_CONFIG); if f then f(c.fight) end; return WL.fxCountedText(WL.ITEM_FX[id], c) end
+  check(txt(278501):find('+6% crit with your spells while the boss is below 25% health', 1, true), 'Blackthorne Boots: ' .. txt(278501))
+  check(txt(278970):find('while you have not moved for 5 s', 1, true), 'Legwraps: ' .. txt(278970))
+  check(txt(278203):find('set to Day, so it adds nothing', 1, true) and not txt(278203, function(f) f.timeOfDay = 'night' end):find('adds nothing', 1, true), 'Moonwoven: ' .. txt(278203))
+  check(txt(278223):find('only in Snowy areas', 1, true) and txt(278223):find('adds nothing', 1, true) and not txt(278223, function(f) f.zone = 'snowy' end):find('adds nothing', 1, true), 'Fang: ' .. txt(278223))
+  check(WL.ITEM_FX[278223].stats.sp == 61 and WL.ITEM_FX[279863].stats.sp == 4 and WL.ITEM_FX[278970].stats.critPct == 1, 'their own stats')
   -- a fight in it runs (the Life Tap mana itself: check-engine)
   local cfg = WL.copy(WL.DEFAULT_CONFIG); cfg.gearBuilder = WL.wornGearBuilder(dh5)
   local b = WL.copy(WL.BUILD_BY_KEY.wrack_ds)

@@ -512,10 +512,15 @@ function WL.computeStats(build, raceKey, cfg)
   if petActive and build.pet == 'imp' then mul('fire', 'Master Demonologist (Imp)', tv('masterDemonologist', 'schoolPct')) end
   if petActive then mul('all', 'Soul Link', tv('soulLink', 'dmgPct')) end
 
+  -- Sim v283: crit that counts only while the boss is below a share of its health (Blackthorne Boots); the fight adds it
+  -- (HL.lowCrit in Sim.lua), the sheet and your demon's crit leave it out.
+  local lowCrit = {}
+  for i = 1, #trEq do local q = trEq[i]; if q.critPct ~= 0 and q.belowPct ~= 0 then lowCrit[#lowCrit + 1] = { name = q.name, pct = q.critPct, belowPct = q.belowPct } end end
+
   local oilNames = {}
   for i = 1, #oils do oilNames[i] = oils[i].name end
   return {
-    race = raceKey, int = int, spi = spi, sta = sta, maxMana = maxMana, maxHealth = maxHealth,
+    lowCrit = lowCrit, race = raceKey, int = int, spi = spi, sta = sta, maxMana = maxMana, maxHealth = maxHealth,
     sp = sp, dkSp = dkSp, schoolSp = schoolSp, hitPct = hitPct, hitPctUncapped = hitRaw, critPct = critPct, hastePct = hastePct, speedMult = speedMult, mp5 = mp5, mp5Tick = mp5Tick, gearCritPct = gearCritPct, pierce = pierce, spellPen = spellPen,
     mult = mult, petActive = petActive, sacrificeActive = sacrificeActive,
     oilName = #oils > 0 and table.concat(oilNames, ' + ') or WL.OILS.none.name, breakdown = bd,
@@ -1167,7 +1172,19 @@ function WL.fxHolds(cfg, o)
     if not any then return false end
   end
   if o.zones and not (z and z ~= '' and o.zones[z] and o.zones[z] ~= 0) then return false end
+  if o.night and not WL.isNight(cfg) then return false end
+  if o.still and not (WL.stillShare(cfg, o.still) > 0) then return false end
   return true
+end
+-- Sim v283: fight.timeOfDay - an equip effect with night = 1 counts only at night (Moonwoven Leggings). Anything but 'night'
+-- is day (settings and codes from before have none).
+function WL.isNight(cfg) return (cfg and cfg.fight and cfg.fight.timeOfDay == 'night') and true or false end
+-- Sim v283: the share of the fight in which you have not moved for `secs` s (Legwraps of Gathering Flame): 1 without movement
+-- (the default); with it the time in each interval after the move and those seconds.
+function WL.stillShare(cfg, secs)
+  local f = cfg and cfg.fight or {}
+  local ev, du = tonumber(f.moveEvery) or 0, tonumber(f.moveDuration) or 0
+  return ev > 0 and du > 0 and max(0, (ev - du - secs) / ev) or 1
 end
 -- Sim v251 (data/trinkets.js): how many pieces of each set in WL.SET_FX the gear builder wears (on): { [set id] = n }.
 function WL.setPiecesWorn(cfg)
@@ -1227,7 +1244,7 @@ function WL.pickSchool(s, r)
   if type(s) ~= 'table' then return s end
   return s[math.min(#s, math.floor(r * #s) + 1)]
 end
--- The worn trinkets' equip effects that hold in this fight: { { name, sp, pierce, spellPen, mp5, petMp5, pet } }.
+-- The worn trinkets' equip effects that hold in this fight: { { name, sp, critPct, belowPct, pierce, spellPen, mp5, petMp5, pet } }.
 -- Sim v251: then other worn gear's equip effects (WL.ITEM_FX equip: Eventide Blade, Footwraps of the Fallen Watch, Gharalis'
 -- Nightmare), then the set bonuses' (WL.SET_FX equipAt: Demonheart Raiment 4, Scale of the Gods 2).
 function WL.trinketEquipFx(cfg)
@@ -1239,7 +1256,7 @@ function WL.trinketEquipFx(cfg)
   for i = 1, #all do
     local e = all[i].equip
     if e and WL.fxHolds(cfg, e) then
-      out[#out + 1] = { name = all[i].name, sp = e.sp or 0, pierce = e.pierce or 0, spellPen = e.spellPen or 0, mp5 = e.mp5 or 0, petMp5 = e.petMp5 or 0, pet = e.pet }
+      out[#out + 1] = { name = all[i].name, sp = (e.sp or 0) * (e.still and WL.stillShare(cfg, e.still) or 1), critPct = e.critPct or 0, belowPct = e.belowPct or 0, pierce = e.pierce or 0, spellPen = e.spellPen or 0, mp5 = e.mp5 or 0, petMp5 = e.petMp5 or 0, pet = e.pet }
     end
   end
   return out

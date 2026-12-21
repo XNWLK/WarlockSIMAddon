@@ -3,6 +3,21 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.26
+
+- From the website (its v283), effects of six items that were not counted, or counted everywhere:
+  - Blackthorne Boots: 6% more crit for your spells while the boss is below 25% health.
+  - Legwraps of Gathering Flame: 15 more spell power while you stand still. If you set movement in Raid setup, it counts
+    only for the part of the fight in which you have not moved for 5 seconds.
+  - Darlissa's Embrace: 35 more spell power against Demons.
+  - Moonwoven Leggings: 7 more spell power at night.
+  - Fang of the Forlorn (6 more in Snowy areas) and Black Horn Necklace (4 more in Strongholds and Cities): only there.
+- Raid setup: a **Time of day** setting (Day or Night) next to Boss type and Zone. Day is the default.
+- If one of these bonuses is on you while the addon reads your character (for example because you stand still), it is not
+  counted twice.
+- The Druid aura in Raid setup is now called "Moonkin / Feral aura": both give 3% crit and they do not add up. The addon
+  now also recognises Leader of the Pack on you.
+
 ## v0.19.25
 
 - From the website (its v280): 15 more items whose "+spell power against one kind of enemy" now counts when you fight that

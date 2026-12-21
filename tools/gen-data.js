@@ -108,7 +108,14 @@ const byId = o => '{\n' + Object.keys(o || {}).map(k => '  [' + num(+k) + '] = '
 out.push('WL.TRINKET_FX = ' + byId(WL.TRINKET_FX));
 out.push('WL.ENCHANT_FX = ' + byId(WL.ENCHANT_FX));
 out.push('WL.SET_FX = ' + byId(WL.SET_FX));
-out.push('WL.ITEM_FX = ' + byId(WL.ITEM_FX || {}));   // other gear with an effect (sim v202: Blade of Eternal Darkness)
+// sim v283: gear whose spell power is higher in a kind of area, at night or while standing still: the item's own stats too, as the
+// zone trinkets have them (the game's stat list may add the conditional part up, as Wowhead's did)
+const itemFx = {};
+Object.keys(WL.ITEM_FX || {}).forEach(id => {
+  const fx = WL.ITEM_FX[id], e = fx.equip, it = (WL.ITEMS || {})[id];
+  itemFx[id] = e && e.sp && (e.zones || e.night || e.still) && !fx.stats && it ? Object.assign({}, fx, { stats: it.stats }) : fx;
+});
+out.push('WL.ITEM_FX = ' + byId(itemFx));   // other gear with an effect (sim v202: Blade of Eternal Darkness)
 if (WL.ITEM_HP5) out.push('WL.ITEM_HP5 = ' + byId(WL.ITEM_HP5));   // sim v238: items with "Restores N health per 5 sec." (health regeneration in combat)
 if (WL.DEMON_ARMOR) out.push('WL.DEMON_ARMOR = ' + lua(WL.DEMON_ARMOR));   // sim v248: your Demon Armor (its HP5 regenerates in combat; WL.demonArmorOf in Engine.lua)
 if (WL.ITEM_SUMMON_DPS) out.push('WL.ITEM_SUMMON_DPS = ' + lua(WL.ITEM_SUMMON_DPS));   // sim v257: what an item's summon adds, rough DPS by item name (the item panel's note)
@@ -124,6 +131,7 @@ Object.keys(WL.ITEM_SETS || {}).forEach(id => {
 out.push('WL.ITEM_SETS = ' + byId(itemSets));
 out.push('WL.BOSS_TYPES = ' + lua(WL.BOSS_TYPES));
 out.push('WL.ZONE_TYPES = ' + lua(WL.ZONE_TYPES));
+out.push('WL.TIMES_OF_DAY = ' + lua(WL.TIMES_OF_DAY || []));   // sim v283
 out.push('WL.ACTION_META = ' + lua(actions));
 out.push('WL.CONFLAG_EXPIRE_S = ' + num(WL.CONFLAG_EXPIRE_S));
 out.push('WL.DOT_ACTIONS = ' + lua(WL.DOT_ACTIONS));

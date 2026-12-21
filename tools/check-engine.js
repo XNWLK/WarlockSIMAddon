@@ -668,6 +668,28 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp'], races: ['undead'], vs: [['extra.sta', 0]], has: ['vsDiff'] }),
   S('v281 Stamina weight test, Human and Orc: nothing', [['extra.sta', 200]],
     { builds: ['wrack_ds', 'aff_succ_sb'], races: ['human', 'orc'], vs: [['extra.sta', 0]], has: ['vsSame'] }),
+  // sim v283: crit while the boss is below 25% (Blackthorne Boots: your spells, item hits, the priority's estimates; not the
+  // demon's), spell power while standing still (Legwraps of Gathering Flame: x the share of the fight), at night (Moonwoven
+  // Leggings), in Snowy areas / cities (Fang of the Forlorn, Black Horn Necklace), against Demons (Darlissa's Embrace)
+  S('v283 Blackthorne Boots', [['gearBuilder', { on: true, slots: { feet: { id: 278501 } } }]],
+    { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp', 'aff_succ_sb', 'sm_ruin_classic'], races: ['human', 'undead'], fights: 8, vs: [['gearBuilder', { on: true, slots: {} }]], has: ['vsDiff'] }),
+  S('v283 Blackthorne Boots with item hits, 3 targets multi-DoT', [['gearBuilder', { on: true, slots: { feet: { id: 278501 }, trinket1: { id: 278990 }, trinket2: { id: 278304 } } }],
+    ['fight.targets', 3], ['fight.multiDot', true], ['fight.bossType', 'demon']],
+    { builds: ['destro_incin_ds', 'sm_ruin_classic', 'wrack_ds'], fights: 8, vs: [['gearBuilder', { on: true, slots: { trinket1: { id: 278990 }, trinket2: { id: 278304 } } }]], has: ['vsDiff', 'row:trinket:278990'] }),
+  S('v283 Legwraps of Gathering Flame, standing still', [['gearBuilder', { on: true, slots: { legs: { id: 278970 } } }]],
+    { builds: ['wrack_ds', 'destro_incin_imp'], races: ['orc'], vs: [['gearBuilder', { on: true, slots: {} }]], has: ['vsDiff'] }),
+  S('v283 Legwraps of Gathering Flame, a 5 s move every 30 s', [['gearBuilder', { on: true, slots: { legs: { id: 278970 } } }], ['fight.moveEvery', 30], ['fight.moveDuration', 5]],
+    { builds: ['wrack_ds', 'aff_succ_sb'], races: ['human'], vs: [['gearBuilder', { on: true, slots: {} }]], has: ['vsDiff'] }),
+  S('v283 Legwraps of Gathering Flame, never still for 5 s: nothing', [['gearBuilder', { on: true, slots: { legs: { id: 278970 } } }], ['fight.moveEvery', 8], ['fight.moveDuration', 4]],
+    { builds: ['wrack_ds'], races: ['human'], vs: [['gearBuilder', { on: true, slots: {} }]], has: ['vsSame'] }),
+  S('v283 Moonwoven Leggings at night', [['gearBuilder', { on: true, slots: { legs: { id: 278203 } } }], ['fight.timeOfDay', 'night']],
+    { builds: ['wrack_ds', 'demo_pact_fire'], races: ['troll'], vs: [['fight.timeOfDay', 'day']], has: ['vsDiff'] }),
+  S('v283 Fang of the Forlorn in a Snowy area', [['gearBuilder', { on: true, slots: { mainHand: { id: 278223 } } }], ['fight.zone', 'snowy']],
+    { builds: ['wrack_ds'], races: ['orc'], vs: [['fight.zone', 'city']], has: ['vsDiff'] }),
+  S('v283 Black Horn Necklace in a city', [['gearBuilder', { on: true, slots: { neck: { id: 279863 } } }], ['fight.zone', 'city']],
+    { builds: ['demo_pact_succ_sb'], races: ['orc'], vs: [['fight.zone', '']], has: ['vsDiff'] }),
+  S("v283 Darlissa's Embrace against a Demon", [['gearBuilder', { on: true, slots: { chest: { id: 278964 } } }], ['fight.bossType', 'demon']],
+    { builds: ['destro_incin_imp'], races: ['gnome'], vs: [['fight.bossType', '']], has: ['vsDiff'] }),
   // sim v257: Count item summons (cfg.itemSummons, off by default) - the items whose use summons a creature (Book of the Dead and
   // Ancient Cornerstone Grimoire: Summoned Skeleton; Zarla's Snack Pouch: Black Dragon Whelp; Cannonball Runner: Scarlet Cannon)
   // only use it with it on. Off: the same fights with it on differ (vsDiff), no summon row; on: the rows are there.

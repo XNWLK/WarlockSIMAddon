@@ -392,6 +392,15 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Sim v274: Life Tap costs (rank value + Spirit) health, the Spirit its mana uses (gear, buffs, trinket Spirit); set below
   -- once the trinkets are known (HL.tapHp()). Improved Life Tap raises only the mana. Before: a flat 424.
   HL.tapBase = SPELLS.lifeTap.healthCost or 0
+  -- Sim v283 (lowCrit in engine/sim.js): crit while the boss is below a share of its health (Blackthorne Boots: 6% below 25%);
+  -- extra targets follow the boss's health line. nil without such an item: nothing changes.
+  if stats.lowCrit and stats.lowCrit[1] then
+    HL.lowCrit = function()
+      local c, l = 0, stats.lowCrit
+      for i = 1, #l do if S.targetHpPct < l[i].belowPct then c = c + l[i].pct end end
+      return c
+    end
+  end
   -- Sim v238 [A83]: a leech (Drain Life, Siphon Life, Death Coil, Touch of the Grave) heals its damage x the factor the
   -- target sets (fight.leechFactor, default 1; a crit's heal follows the crit's damage).
   do
@@ -1017,7 +1026,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if xt then coe = xDebLeft(ti, 'coe') > 0 else coe = buff('coe') end
     if coe and COE_SCHOOLS[sc or 'fire'] then amt = amt * (1 + coePct / 100) end   -- not on Holy / Nature
     if sc == 'physical' then amt = amt * (1 - armorRed) end   -- Everlook Pathcarver: the boss's armor after debuffs
-    local crit = Rcrit() * 100 < stats.critPct
+    local crit = Rcrit() * 100 < stats.critPct + (HL.lowCrit and HL.lowCrit() or 0)
     if crit then amt = amt * cb.critMultiplier end
     deal(key, amt, crit, false, xt and ti or nil)
   end
@@ -1057,7 +1066,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
             local coe
             if ti > 1 then coe = xDebLeft(ti, 'coe') > 0 else coe = buff('coe') end
             if coe and COE_SCHOOLS[p.school] then amt = amt * (1 + coePct / 100) end
-            local crit = Rcrit() * 100 < stats.critPct
+            local crit = Rcrit() * 100 < stats.critPct + (HL.lowCrit and HL.lowCrit() or 0)
             if crit then amt = amt * cb.critMultiplier end
             deal(key, amt, crit, false, ti > 1 and ti or nil)
           end
@@ -1489,7 +1498,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if s.ramp then amt = amt * s.ramp[i + 1] end
     amt = amt * vulnMult(s.school, ti, true, key)
     local cx = Rcrit() * 100
-    local crit = CHC[key] or cx < e.critPct + (TRX and TR.crit(key, ti) or 0)
+    local crit = CHC[key] or cx < e.critPct + (TRX and TR.crit(key, ti) or 0) + (HL.lowCrit and HL.lowCrit() or 0)
     if crit then amt = amt * e.critMult end
     deal(rk, amt, crit, true, ti)
     nightfallRoll(key)
@@ -1521,7 +1530,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       end
       amt = amt * vulnMult(s.school, ti, false, key)
       local cx = Rcrit() * 100
-      local crit = CHC[key] or cx < e.critPct + (rev and TR.revPct or 0) + (TRX and TR.crit(key, ti) or 0)   -- Revelation on an extra target too
+      local crit = CHC[key] or cx < e.critPct + (rev and TR.revPct or 0) + (TRX and TR.crit(key, ti) or 0) + (HL.lowCrit and HL.lowCrit() or 0)   -- Revelation on an extra target too
       if TR.revRoll and not rev then TR.revRoll(crit) end
       if crit then amt = amt * e.critMult end
       deal(rk, amt, crit, false, ti)
@@ -1545,7 +1554,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     amt = amt * vulnMult(s.school, nil, true, key)
     local rvc = (isChannel and TR.revTick) and TR.revTick() or 0   -- a channel tick takes Revelation (crits) and spends it (sim v214)
     local cx = Rcrit() * 100
-    local crit = CHC[key] or cx < e.critPct + rvc + (TRX and TR.crit(key) or 0)
+    local crit = CHC[key] or cx < e.critPct + rvc + (TRX and TR.crit(key) or 0) + (HL.lowCrit and HL.lowCrit() or 0)
     if crit then amt = amt * e.critMult end
     deal(key, amt, crit, true)
     nightfallRoll(key)
@@ -1581,7 +1590,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         if DM.DRG and ti == 1 and s.school == 'fire' then amt = amt + DM.fbAdd(s.tickCoef) end   -- sim v250: on the boss only
         amt = amt * vulnMult(s.school, ti, false, key)
         local cx = Rcrit() * 100
-        local crit = CHC[key] or cx < e.critPct + rvc + (TRX and TR.crit(key, ti) or 0)
+        local crit = CHC[key] or cx < e.critPct + rvc + (TRX and TR.crit(key, ti) or 0) + (HL.lowCrit and HL.lowCrit() or 0)
         if first == nil then first = crit and true or false end
         if crit then amt = amt * e.critMult end
         deal(rk, amt, crit, true, ti)
@@ -1625,7 +1634,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if DM.DRG and s.school == 'fire' then amt = amt + DM.fbAdd(s.coef) end   -- sim v250: Flame Buffet's stacks on the boss
     amt = amt * vulnMult(s.school, nil, false, key)
     local cx = Rcrit() * 100
-    local crit = CHC[key] or cx < e.critPct + (rev and TR.revPct or 0) + (TRX and TR.crit(key) or 0)   -- Revelation: taken at the cast
+    local crit = CHC[key] or cx < e.critPct + (rev and TR.revPct or 0) + (TRX and TR.crit(key) or 0) + (HL.lowCrit and HL.lowCrit() or 0)   -- Revelation: taken at the cast
     if TR.revRoll and not rev then TR.revRoll(crit) end
     if crit then amt = amt * e.critMult end
     deal(key, amt, crit, false)
@@ -2461,7 +2470,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     for i = 1, #pr.dist do a = a + pr.dist[i].p * (1 + pr.dist[i].pct / 100) end
     return pr.landP * pr.flat * a
   end
-  local function expCrit(critPct, critMult) return 1 + max(0, min(100, critPct)) / 100 * (critMult - 1) end
+  local function expCrit(critPct, critMult) return 1 + max(0, min(100, critPct + (HL.lowCrit and HL.lowCrit() or 0))) / 100 * (critMult - 1) end
   local function lmult(key, ti, periodic)
     if (ti or 0) > 1 then return liveMultX(key, ti, periodic) end
     return liveMult(key, periodic)

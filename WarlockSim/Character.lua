@@ -12,7 +12,8 @@ local function round4(x) return math.floor(x * 10000 + 0.5) / 10000 end
 
 -- sheet: { int, spi, sta, sp, spShadow, spFire, hit, crit, haste, mp5, pierce, spellPen } - totals read off the character
 -- (spellPen: added up from the items worn).
--- state: { raceKey, talents, pet, sacrifice, buffs = { buffKey = true }, consumables = { key = true } (those the sim adds
+-- state: { situSp (sim v283: spell power of worn items' bonuses that hold only in one kind of area, at night or while standing
+-- still and that were on you while reading: the fight adds them itself where they hold), raceKey, talents, pet, sacrifice, buffs = { buffKey = true }, consumables = { key = true } (those the sim adds
 -- itself; any other that was on you stays in the numbers), prepull = true (an item's buff put up before the pull was on
 -- you), hitHasSuppression } - as it was while reading.
 -- worn: what you wore while reading (WL.wornGearBuilder below). The buff of a worn item that is used before the pull is taken
@@ -43,7 +44,7 @@ function WL.gearFromSheet(sheet, state, worn)
   solve('int', function(s) return s.int end, sheet.int or 0)
   solve('spi', function(s) return s.spi end, sheet.spi or 0)
   solve('sta', function(s) return s.sta end, sheet.sta or 0)
-  solve('sp', function(s) return s.sp end, sheet.sp or 0)
+  solve('sp', function(s) return s.sp end, (sheet.sp or 0) - (state.situSp or 0))
   g.shadowSp = math.max(0, round4((sheet.spShadow or sheet.sp or 0) - (sheet.sp or 0)))
   g.fireSp = math.max(0, round4((sheet.spFire or sheet.sp or 0) - (sheet.sp or 0)))
   local supp = WL.talentValue(build, 'suppression', 'hitPct')
@@ -425,6 +426,16 @@ function WL.fxCountedText(fx, cfg)
     for _, bt in ipairs(WL.BOSS_TYPES or {}) do if bt.key ~= '' and p.vs[bt.key] then names[#names + 1] = bt.name end end
     t = t .. ', only against ' .. table.concat(names, ' or ') .. ' (Boss type in Raid setup)'
     if cfg and not WL.fxHolds(cfg, p) then t = t .. ': the boss type set now is not that, so it adds nothing' end
+  elseif p == fx.equip then                                      -- sim v283: where, when or while what it holds
+    if p.critPct and p.belowPct then t = string.format('+%s%% crit with your spells while the boss is below %s%% health', p.critPct, p.belowPct) end
+    if type(p.zones) == 'table' then
+      local names = {}
+      for _, z in ipairs(WL.ZONE_TYPES or {}) do if z.key ~= '' and p.zones[z.key] then names[#names + 1] = z.name end end
+      t = t .. ', its bonus only in ' .. table.concat(names, ' or ') .. ' areas (Zone in Raid setup)'
+      if cfg and not WL.fxHolds(cfg, p) then t = t .. ': the zone set now is not that, so it adds nothing' end
+    end
+    if p.night then t = t .. ', its bonus only at night (Time of day in Raid setup)' .. ((cfg and not WL.isNight(cfg)) and ': it is set to Day, so it adds nothing' or '') end
+    if p.still then t = t .. ', its bonus while you have not moved for ' .. p.still .. ' s (always, unless you set movement in Raid setup)' end
   end
   return t
 end
