@@ -210,6 +210,14 @@ do
   n = n + 1; if not (sc and sc.fx and sc.names[1]:find('4 -> 5', 1, true)) then bad[#bad + 1] = 'Demonheart Raiment 4 -> 5 (Life Tap): no set change' end
   sc = WL.setChange({ [13] = 17064 }, { [13] = 17064, [14] = 278476 })
   n = n + 1; if not (sc and sc.fx) then bad[#bad + 1] = 'Scale of the Gods 1 -> 2: no set change' end
+  -- sim v285: the PvP sets' faster Immolate starts at 3 epic / 4 blue pieces, no other step before the 6th changes the fight
+  for _, x in ipairs({ { 345, 4 }, { 346, 4 }, { 391, 3 }, { 392, 3 }, { 1734, 3 }, { 1746, 3 } }) do
+    local function wear(k) local w = {}; for i = 1, k do w[({ 1, 3, 5, 7, 8, 10 })[i]] = WL.SET_FX[x[1]].pieces[i] end; return w end
+    for k = 1, 6 do
+      sc = WL.setChange(wear(k - 1), wear(k))
+      n = n + 1; if (sc and sc.fx or false) ~= (k == x[2]) then bad[#bad + 1] = 'set ' .. x[1] .. ' ' .. (k - 1) .. ' -> ' .. k .. ': faster Immolate ' .. tostring(sc and sc.fx) end
+    end
+  end
 end
 -- every equip location maps to slots that exist
 for loc, slots in pairs(WL.ITEM_SLOTS) do n = n + 1; for _, s in ipairs(slots) do if s < 1 or s > 18 then bad[#bad + 1] = loc .. ' slot ' .. s end end end

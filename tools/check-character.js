@@ -746,6 +746,23 @@ do
   check(txt(278203):find('set to Day, so it adds nothing', 1, true) and not txt(278203, function(f) f.timeOfDay = 'night' end):find('adds nothing', 1, true), 'Moonwoven: ' .. txt(278203))
   check(txt(278223):find('only in Snowy areas', 1, true) and txt(278223):find('adds nothing', 1, true) and not txt(278223, function(f) f.zone = 'snowy' end):find('adds nothing', 1, true), 'Fang: ' .. txt(278223))
   check(WL.ITEM_FX[278223].stats.sp == 61 and WL.ITEM_FX[279863].stats.sp == 4 and WL.ITEM_FX[278970].stats.critPct == 1, 'their own stats')
+  -- sim v285: the PvP sets' faster Immolate (3 epic or 4 blue pieces): kept as an effect, named, in the cache key, in the cast time
+  for _, x in ipairs({ { 345, 4 }, { 346, 4 }, { 391, 3 }, { 392, 3 }, { 1734, 3 }, { 1746, 3 } }) do
+    local sid, need = x[1], x[2]
+    local function wear(k) local w = { items = {} }; for i = 1, k do w.items[({ 1, 3, 5, 7, 8, 10 })[i]] = WL.SET_FX[sid].pieces[i] end; return w end
+    local gb1 = WL.wornGearBuilder(wear(need))
+    check(gb1 and WL.gearCastRed({ gearBuilder = gb1 }, 'immolate') == 0.2 and WL.gearCastRed({ gearBuilder = gb1 }, 'shadowBolt') == 0, 'set ' .. sid .. ' with ' .. need .. ': Immolate 0.2 s faster')
+    check(WL.wornGearBuilder(wear(need - 1)) == nil, 'set ' .. sid .. ' with ' .. (need - 1) .. ': nothing in the fight')
+    local nm = WL.wornEffectNames(wear(need))
+    check(#nm == 1 and nm[1] == WL.SET_FX[sid].name .. ' (set bonus)', 'set ' .. sid .. ' named once: ' .. table.concat(nm, ', '))
+    check(WL.fxKey({ gearBuilder = gb1 }) ~= WL.fxKey({ gearBuilder = { on = true, slots = {}, enchants = {} } }), 'set ' .. sid .. ' in the cache key')
+    local cf = WL.copy(WL.DEFAULT_CONFIG); cf.gearBuilder = gb1
+    for _, bn in ipairs({ { 5, 1.3 }, { 0, 1.8 } }) do
+      local b = WL.copy(WL.BUILD_BY_KEY.destro_incin_succ); b.talents.bane = bn[1]
+      local c1 = WL.buildSpellTable(b, WL.computeStats(b, 'orc', cf), cf).immolate.cast
+      check(math.abs(c1 - bn[2]) < 1e-9, 'set ' .. sid .. ', Bane ' .. bn[1] .. ': ' .. c1 .. ' s')
+    end
+  end
   -- a fight in it runs (the Life Tap mana itself: check-engine)
   local cfg = WL.copy(WL.DEFAULT_CONFIG); cfg.gearBuilder = WL.wornGearBuilder(dh5)
   local b = WL.copy(WL.BUILD_BY_KEY.wrack_ds)

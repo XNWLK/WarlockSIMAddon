@@ -690,6 +690,18 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['demo_pact_succ_sb'], races: ['orc'], vs: [['fight.zone', '']], has: ['vsDiff'] }),
   S("v283 Darlissa's Embrace against a Demon", [['gearBuilder', { on: true, slots: { chest: { id: 278964 } } }], ['fight.bossType', 'demon']],
     { builds: ['destro_incin_imp'], races: ['gnome'], vs: [['fight.bossType', '']], has: ['vsDiff'] }),
+  // sim v285: the PvP sets' "Immolate casts 0.2 s faster" (WL.SET_FX castAt, WL.gearCastRed): 3 epic / 4 blue pieces, on top of
+  // Bane, before haste; vs: one piece less. Without Bane every cast is shorter; with Bane 5/5 it is below the global cooldown.
+  S("v285 Warlord's Threads 3, no Bane", [['gearBuilder', V285_SET(391, 3)]],
+    { builds: ['destro_incin_succ', 'demo_pact_fire', 'destro_incin_imp'], races: ['orc', 'troll'], mod: b => { b.talents.bane = 0; }, vs: [['gearBuilder', V285_SET(391, 2)]], has: ['vsDiff', 'row:immolate'] }),
+  S("v285 Champion's Threads 4 (blue), Bane 2/5", [['gearBuilder', V285_SET(345, 4)]],
+    { builds: ['destro_incin_ds', 'demo_pact_fire'], races: ['undead'], mod: b => { b.talents.bane = 2; }, vs: [['gearBuilder', V285_SET(345, 3)]], has: ['vsDiff', 'row:immolate'] }),
+  S("v285 Field Marshal's Threads 6, the builds' own Bane", [['gearBuilder', V285_SET(392, 6)]],
+    { builds: ['destro_incin_imp', 'destro_incin_succ', 'demo_pact_fire'], races: ['human', 'gnome'], has: ['row:immolate'] }),
+  S("v285 Lieutenant Commander's Threads 3 (blue): nothing yet", [['gearBuilder', V285_SET(346, 3)]],
+    { builds: ['destro_incin_imp'], races: ['human'], mod: b => { b.talents.bane = 0; }, vs: [['gearBuilder', { on: true, slots: {} }]], has: ['vsSame', 'row:immolate'] }),
+  S("v285 the older Warlord's Threads 3, multi-DoT on 3 targets", [['gearBuilder', V285_SET(1734, 3)], ['fight.targets', 3], ['fight.multiDot', true]],
+    { builds: ['destro_incin_ds', 'demo_pact_fire'], races: ['orc'], mod: b => { b.talents.bane = 0; }, vs: [['gearBuilder', V285_SET(1734, 2)]], has: ['vsDiff', 'row:immolate'] }),
   // sim v257: Count item summons (cfg.itemSummons, off by default) - the items whose use summons a creature (Book of the Dead and
   // Ancient Cornerstone Grimoire: Summoned Skeleton; Zarla's Snack Pouch: Black Dragon Whelp; Cannonball Runner: Scarlet Cannon)
   // only use it with it on. Off: the same fights with it on differ (vsDiff), no summon row; on: the rows are there.
@@ -754,6 +766,8 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
 // sim v251: the Undead gear (neck, feet, main hand); Demonheart Raiment with n pieces (head, shoulder, chest, hands, legs, feet)
 function V251_UN() { return { on: true, slots: { neck: { id: 278504 }, feet: { id: 278254 }, mainHand: { id: 278221 } } }; }
 function V251_DH(n) { const s = {}; [['head', 280887], ['shoulder', 280882], ['chest', 280883], ['hands', 280888], ['legs', 280886], ['feet', 280889]].slice(0, n).forEach(x => { s[x[0]] = { id: x[1] }; }); return { on: true, slots: s }; }
+// sim v285: the first n pieces of a PvP set, each in a slot of its own (the bonus counts pieces wherever they are)
+function V285_SET(sid, n) { const s = {}; WL.SET_FX[sid].pieces.slice(0, n).forEach((id, i) => { s[['head', 'shoulder', 'chest', 'hands', 'legs', 'feet'][i]] = { id }; }); return { on: true, slots: s }; }
 // sim v250: switch the Draconic Infused Emblem's oneBuff in the sim's data (vsFx); returns the undo
 function emblemOneBuff() { const p = WL.TRINKET_FX[22268].proc, was = p.oneBuff; p.oneBuff = !was; return () => { p.oneBuff = was; }; }
 

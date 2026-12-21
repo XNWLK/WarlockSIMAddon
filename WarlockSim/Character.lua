@@ -362,6 +362,7 @@ function WL.wornGearBuilder(worn)
   local c = { gearBuilder = gb }
   if #WL.equippedTrinkets(c) == 0 and #WL.equippedEnchantFx(c) == 0 and #WL.equippedSetFx(c) == 0 and #WL.equippedItemFx(c) == 0
     and #WL.setEquipFx(c) == 0 and WL.gearTapPct(c) == 0                       -- sim v251: set bonuses against a kind of enemy, Life Tap's mana
+    and WL.gearCastRed(c, 'immolate') == 0                                        -- sim v285: the PvP sets' faster Immolate
     and not (WL.gearHp5 and WL.gearHp5(c) > 0) then return nil end                -- sim v238: health per 5 sec. of worn items regenerates in the fight
   return gb
 end
@@ -458,12 +459,12 @@ function WL.wornEffectNames(worn, inFight, cfg)
   local s = WL.equippedSetFx(c)
   for i = 1, #s do out[#out + 1] = s[i].fx.name .. ' (set bonus)' end
   -- sim v251: set bonuses against a kind of enemy (Demonheart Raiment 4, Scale of the Gods 2) and Life Tap's mana (Demonheart
-  -- Raiment 5): the set's name once
+  -- Raiment 5), sim v285: a faster Immolate (the PvP sets): the set's name once
   local n, had = WL.setPiecesWorn(c), {}
   for i = 1, #s do had[s[i].fx.name] = true end
   for sid, cnt in pairs(n) do
     local sf = WL.SET_FX[sid]
-    for _, t in ipairs({ sf.equipAt or {}, sf.tapAt or {} }) do
+    for _, t in ipairs({ sf.equipAt or {}, sf.tapAt or {}, sf.castAt or {} }) do
       for k in pairs(t) do if cnt >= tonumber(k) and not had[sf.name] then had[sf.name] = true; out[#out + 1] = sf.name .. ' (set bonus)' end end
     end
   end
@@ -482,7 +483,7 @@ function WL.fxKey(cfg)
   local se, it = WL.setEquipFx(cfg), WL.equippedItemFx(cfg)    -- sim v251: set bonuses against a kind of enemy, Life Tap's mana, other gear's effects
   for i = 1, #se do sk = sk .. ',' .. se[i].name end
   for i = 1, #it do sk = sk .. ',i' .. it[i].id end
-  sk = sk .. ',tap' .. WL.gearTapPct(cfg)
+  sk = sk .. ',tap' .. WL.gearTapPct(cfg) .. ',immo' .. WL.gearCastRed(cfg, 'immolate')
   return lv .. '|fx:' .. id(s.trinket1) .. ',' .. id(s.trinket2) .. ',' .. id(s.mainHand) .. ',' .. id(gb.enchants and gb.enchants.mainHand) .. ',' .. id(s.offHand) .. sk ..
     (WL.gearHp5 and ('|hp5:' .. WL.gearHp5(cfg)) or '')                       -- sim v238: health regeneration of worn items
 end

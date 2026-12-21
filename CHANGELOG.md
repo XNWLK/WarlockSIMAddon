@@ -3,6 +3,14 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.19.27
+
+- From the website (its v285): the PvP sets' "Reduces the casting time of your Immolate spell by 0.2 sec" now counts in the
+  fight. It needs 3 pieces of the epic sets (Warlord's Threads, Field Marshal's Threads) or 4 of the blue Premier ones
+  (Champion's Threads, Lieutenant Commander's Threads). With Bane 5/5 it is worth about nothing: Immolate is as short as
+  the global cooldown already.
+- The item panel shows it as a set bonus when an item completes or breaks one of these sets.
+
 ## v0.19.26
 
 - From the website (its v283), effects of six items that were not counted, or counted everywhere:

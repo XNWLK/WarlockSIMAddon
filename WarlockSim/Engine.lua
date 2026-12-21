@@ -554,11 +554,13 @@ end
 function WL.buildSpellTable(build, stats, cfg)
   local function tv(k, f) return WL.talentValue(build, k, f) end
   local tbl, SPELLS = {}, WL.spellsFor(cfg, build)          -- sim v238: with the build's own spell ranks
+  local immoRed = WL.gearCastRed(cfg, 'immolate')           -- sim v285: the PvP sets' bonus
   local function entryOf(key, s)
       local e = { key = key, spell = s }
 
       local cast = s.cast or 0
       if key == 'shadowBolt' or key == 'immolate' or key == 'incinerate' then cast = cast - tv('bane', 'castRed') end
+      if key == 'immolate' and immoRed ~= 0 then cast = cast - immoRed end
       if key == 'soulFire' then cast = cast - tv('bane', 'sfCastRed') end
       if key == 'corruption' then cast = cast - tv('improvedCorruption', 'castRed') end
       e.cast = max(0, roundTo(cast, 1000))
@@ -1238,6 +1240,17 @@ function WL.gearTapPct(cfg)
     for _, k in ipairs(needsOf(t)) do if (n[sid] or 0) >= tonumber(k) then pct = pct + t[k] end end
   end
   return pct
+end
+-- Sim v285: the seconds the sets you wear take off a spell's cast time, before haste and on top of Bane (WL.SET_FX castAt, the
+-- PvP sets: Immolate 0.2 with 3 epic or 4 blue pieces).
+function WL.gearCastRed(cfg, key)
+  local n, red = WL.setPiecesWorn(cfg), 0
+  if next(n) == nil then return 0 end
+  for _, sid in ipairs(setIds()) do
+    local t = WL.SET_FX[sid].castAt
+    for _, k in ipairs(needsOf(t)) do if (n[sid] or 0) >= tonumber(k) then red = red + (t[k][key] or 0) end end
+  end
+  return red
 end
 -- A school list = one of them at random each time (sim v251, Prism of Duality: Nature or Arcane); r in [0, 1).
 function WL.pickSchool(s, r)

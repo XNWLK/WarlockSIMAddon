@@ -253,7 +253,7 @@ function WL.setChange(before, after)
     end
     local sf = WL.SET_FX and WL.SET_FX[sid]
     if sf then
-      for _, t in ipairs({ sf.at, sf.equipAt or {}, sf.tapAt or {} }) do   -- sim v251: equipAt (against a kind of enemy), tapAt (Life Tap's mana)
+      for _, t in ipairs({ sf.at, sf.equipAt or {}, sf.tapAt or {}, sf.castAt or {} }) do   -- sim v251: equipAt (against a kind of enemy), tapAt (Life Tap's mana); v285: castAt (Immolate's cast time)
         for k in pairs(t) do local need = tonumber(k); if (n0 >= need) ~= (n1 >= need) then changed, fx = true, true end end
       end
     end
