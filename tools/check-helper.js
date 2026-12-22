@@ -5,6 +5,8 @@
 // Then trash (a dungeon group, alone in the open world, and with the target's health hidden) and a dungeon boss: no Bane of
 // Doom on a target that dies within 60 s, no Curse of the Elements / Bane of Agony on one that dies within 10 s, hardly a
 // cast cut by its target's death, the time to kill close after 3 s of watching.
+// Then what a real raid does (the arena's switches): another Warlock's DoTs, hits that push casts back, the demon's mana, adds
+// and target switches, a fight longer than the Raid setup says, a boss pulled out of trash, a respec, a resisted Searing Pain.
 //   node tools/check-helper.js            quick
 //   node tools/check-helper.js compare    + casts per spell: helper / sim (slower)
 const { reset, step, lua } = require('./arena-server.js');
@@ -437,6 +439,201 @@ function trashRun(build, mode, seed, extra) {
   }
   const avg = (L, k) => L.reduce((a, x) => a + (x[k] || 0), 0) / Math.max(1, L.length);
   if (bad === before) console.log(`ok   trash, everywhere: dungeon group ${sum[1].length} runs ${avg(sum[1], 'dps').toFixed(0)} DPS, ${avg(sum[1], 'wasted').toFixed(1)} casts cut by a death, time to kill off by ${avg(sum[1], 'ttkError').toFixed(1)} s; alone ${sum[2].length} runs ${avg(sum[2], 'dps').toFixed(0)} DPS, ${avg(sum[2], 'wasted').toFixed(1)} cut, off by ${avg(sum[2], 'ttkError').toFixed(1)} s; no Bane of Doom on trash; dungeon boss: ${boss.join('; ')}; raid bosses only stays off there; DoTs follow a target switch`);
+}
+// What a real raid does. H: the helper, F: its fight, A: the practice boss; each line of `want` must be true.
+{
+  const before = bad;
+  const J = code => { try { return JSON.parse(lua(`local H, A = WLX.helper, ARENA; local F, SP = H.F, WLX.SPELLS
+    local function go(s) for _ = 1, math.floor(s * 10 + 0.5) do A.step(0.1) end; F = H.F end
+    local function id(k) return SP[k].id end
+    ${code}`)); } catch (e) { return { ran: false, error: e.message.split('\n')[0] }; } };
+  const start = (build, set) => { reset({ build, race: 'orc', set: Object.assign({ auto: false, length: 150, raidDps: 3500 }, set || {}) }); step({ dt: 0.2 }); step({ dt: 0.1, pull: true }); };
+  const yes = (name, r) => { const no = Object.keys(r).filter(k => r[k] === false); if (no.length) fail(name + ': not ' + no.join(', not ') + '  ' + JSON.stringify(r)); };
+  const play = (n, watch) => { let s; for (let i = 0; i < n; i++) { s = JSON.parse(step({ dt: 0.5 })); if (s.helper.error) { fail(s.helper.error); break; } if (watch) watch(s); if (s.result && !s.combat) break; } return s; };
+
+  // another Warlock's DoTs are not yours - also when the game does not say whose they are; your own stay
+  start('wrack_ds', { others: true });
+  yes('another Warlock on the boss', J(`go(1); local none = next(F.dots) == nil
+    A.press('corruption'); go(0.4); local mine = math.abs((F.dots.corruption or 0) + F.t0 - A.boss.debuffs.corruption.expires) < 0.3
+    A.boss.debuffs = {}; go(0.2); local gone = F.dots.corruption == nil
+    local real = C_UnitAuras.GetAuraDataByIndex
+    C_UnitAuras.GetAuraDataByIndex = function(u, i, f) local a = real(u, i, f); if a and u ~= 'player' then a.sourceUnit = nil end; return a end
+    go(2); local unknownNone = F.dots.siphonLife == nil and F.dots.corruption == nil
+    A.press('siphonLife'); go(0.4); local unknownMine = F.dots.siphonLife ~= nil and F.dots.corruption == nil
+    A.boss.debuffs.coe = { name = SP.curseOfElements.name, id = id('curseOfElements'), expires = A.now + 100 }; go(0.2)
+    return WLX.jsonEncode({ none = none, mine = mine, gone = gone, unknownNone = unknownNone, unknownMine = unknownMine, curseOfAnyone = (F.buffs.coe or 0) > 0 })`));
+  start('wrack_ds', { others: true, auto: true, length: 60 });
+  { const c = play(400).result.casts; if (!c.corruption || !c.siphonLife || !c.baneOfAgony) fail('another Warlock on the boss: your own DoTs were left out: ' + JSON.stringify(c)); }
+
+  // a raid boss that lives longer than the Raid setup's fight length: never "0 s" while it has health, back from an add too
+  for (const adds of [false, true]) {
+    start('demo_pact_succ_sb', { auto: true, length: 150, setup: 45, adds });
+    let low = 999, off = 0, n = 0, swaps = 0;
+    const s = play(700, x => {
+      const b = JSON.parse(lua(`local A, v = ARENA, WLX.helper.view; return WLX.jsonEncode({ add = A.boss.add == true, left = A.main.hp / (A.set.raidDps + 500), since = A.now - (A.main.targetedAt or A.now), ttk = v.ttk or -1, hp = A.main.hp / A.main.max })`));
+      if (b.add) swaps++;
+      if (!x.combat || b.add || b.hp < 0.1 || b.hp > 0.93 || b.ttk < 0) return;
+      low = Math.min(low, b.ttk / b.left); off += Math.abs(b.ttk - b.left) / b.left; n++;
+    });
+    if (!s.result) fail('fight longer than set up: it never ended');
+    if (low < 0.4 || off / n > 0.25 || (adds && !swaps)) fail(`fight longer than set up${adds ? ', with adds' : ''}: time to kill ${(100 * low).toFixed(0)}% of the real one at the lowest, off by ${(100 * off / n).toFixed(0)}% on average`);
+  }
+  start('wrack_ds', { length: 300, setup: 60 });
+  yes('the boss stands still', J(`go(100); local before = H.view.ttk; A.set.raidDps = 0; go(25)
+    return WLX.jsonEncode({ moving = before > 100, still = H.view.ttk > 60 and H.view.ttk < 1000, ttk = H.view.ttk })`));
+
+  // your demon's mana: Life Tap for it only below two of its spells, with the real cost
+  start('demo_pact_fire', { petMana: true });
+  yes('Life Tap for the demon', J(`go(1); local cost = WLX.cfg.pets.imp.spell.cost
+    local function tap(m) A.p.petMana = m; A.p.petCast = A.now + 99; H.readGame(H.ctx, F, A.now)
+      local P = { t = 30, now = 30, rNow = 90, hpNow = 80, slope = -1, mana = 500, tapMana = 0, manaStart = 5000, dots = {}, cds = {}, buffs = {}, brandCharges = 0, shards = 3, lastSpend = 0,
+        petMana = H.ctx.petCost and F.petMana, petMax = F.petMax, petManaPct = F.petManaPct }
+      local S = H.newS(H.ctx, P); H.sync(S, P); local k = WLX.actionOf('lifeTapPet', H.ctx.build).pick(S); H.effects(H.ctx, P, 'lifeTap', 30); return k, P.petMana end
+    local full, after = tap(2 * cost + 60); local low = tap(2 * cost - 60)
+    return WLX.jsonEncode({ cost = H.ctx.petCost == cost, full = full == nil, low = low == 'lifeTap', share = after > 2 * cost + 60 })`));
+  start('demo_pact_fire', { petMana: true, auto: true, length: 60 });
+  { const r = play(400).result; if (!r || (r.casts.lifeTap || 0) > 6) fail('Life Tap for the demon: ' + (r ? r.casts.lifeTap + ' Life Taps in a minute' : 'the fight never ended')); }
+
+  // a hit pushes the cast back, a channel ends sooner: what comes next moves with it
+  start('destro_incin_succ');
+  yes('cast pushed back', J(`go(1); A.press('immolate'); go(0.3); local c = A.p.cast; A.hit(); go(0.1)
+    local moved = math.abs(F.cast.finish - c.finish) < 0.01; A.hit(); go(c.finish - A.now - 0.1); local still = H.view.wait > 0
+    return WLX.jsonEncode({ moved = moved, still = still })`));
+  start('wrack_ds');
+  yes('channel hit', J(`go(1); A.press('wrack'); go(0.3); local c = A.p.channel; A.hit(); go(0.1)
+    return WLX.jsonEncode({ sooner = math.abs(F.channel.finish - c.finish) < 0.01 })`));
+  start('destro_incin_succ', { auto: true, pushback: true, length: 60 });
+  { const s = play(400); if (!s.result) fail('pushback: the fight never ended'); }
+
+  // new talents, gear or a level: read again out of combat, once, never in combat
+  reset({ build: 'wrack_ds', race: 'orc', set: { auto: false, length: 150, raidDps: 3500 } }); step({ dt: 0.2 });
+  yes('a respec', J(`go(3); local n, real = 0, WLX.doReadCharacter; WLX.doReadCharacter = function() n = n + 1; return real() end
+    go(5); local quiet = n == 0; local old = H.ctx.title
+    MOCK.talents = WLX.BUILD_BY_KEY.destro_incin_ds.talents; WLX.db.options.template = nil
+    for _ = 1, 20 do MOCK.fire('PLAYER_TALENT_UPDATE'); MOCK.fire('TRAIT_CONFIG_UPDATED', 1) end
+    go(4); local once, new = n == 1, (H.ctx.build.talents.conflagrate or 0) > 0
+    MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 13, false); go(2); local gear = n == 2
+    MOCK.fire('PLAYER_LEVEL_UP', 60); go(2); local level = n == 3
+    A.pull(); MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 13, false); go(5); local fight = n == 3
+    return WLX.jsonEncode({ quiet = quiet, once = once, new = new, gear = gear, level = level, notInCombat = fight, was = old })`));
+
+  // a second on an add does not open the cooldowns that wait for Bane of Doom on the boss
+  start('demo_pact_succ_sb', { auto: true, length: 115 }); play(16);
+  yes('cooldowns after a look at an add', J(`local shut = not F.actOpen; A.addComes(2e5); go(8); A.set.auto = false; A.switchTo(A.main); go(1)
+    return WLX.jsonEncode({ shut = shut, still = not F.actOpen, doom = F.dots.baneOfDoom ~= nil })`));
+
+  // the boss is pulled out of trash that still fights: a new fight, with what is still true
+  start('wrack_ds', { mode: 1 });
+  yes('a boss pulled out of trash', J(`for _, m in ipairs(A.mobs) do m.hp, m.max = 9e9, 9e9 end; go(1); A.press('corruption'); go(100); A.press('baneOfAgony'); F.cds.deathCoil = nil
+    A.p.mana = 1500; go(1.5); F.actOpen = true
+    A.set.mode = 0; A.pack = nil; local trashMob = A.boss; A.boss = { id = 1, name = 'Boss', debuffs = {} }; A.resetBoss(); A.mobs = { A.boss }; A.main = A.boss
+    MOCK.fire('PLAYER_TARGET_CHANGED'); go(0.2); A.press('corruption'); go(0.2); F.cds.racial = F.t + 60; F.cast = nil; local racial, dot = F.cds.racial + F.t0, F.dots.corruption + F.t0
+    MOCK.fire('ENCOUNTER_START', 9999, 'Boss', 9, 40)
+    local kept = math.abs(F.cds.racial + F.t0 - racial) < 0.01 and math.abs(F.dots.corruption + F.t0 - dot) < 0.01
+    local mana = F.manaStart < 2000; local shut = not F.actOpen; go(1)
+    return WLX.jsonEncode({ time = F.t0 > A.now - 1.5, kept = kept, stillThere = F.dots.corruption ~= nil, mana = mana, shut = shut, ttk = H.view.ttk > 100 })`));
+
+  // a resisted Searing Pain gives no Decimation; one that lands does; Curse of Exhaustion is cast once
+  start('demo_pact_fire');
+  yes('Decimation', J(`A.boss.hp = 0.2 * A.boss.max; go(0.3); A.missNext = true; A.press('searingPain'); go(2); local resisted = F.buffs.decimation == nil
+    A.C.stats.hitPct = 200; for _ = 1, 3 do A.press('searingPain'); go(2); if F.buffs.decimation then break end end
+    return WLX.jsonEncode({ resisted = resisted, landed = F.buffs.decimation ~= nil })`));
+  start('demo_pact_fire', { hideAuras: true });
+  yes('Decimation, buffs hidden, the cast time shown', J(`C_Spell.GetSpellInfo = function(i) for k, s in pairs(SP) do if s.id == i then return { castTime = A.castTime(k) * 1000 } end end end
+    A.boss.hp = 0.2 * A.boss.max; go(0.3); A.missNext = true; A.press('searingPain'); go(2); local resisted = F.buffs.decimation == nil
+    A.C.stats.hitPct = 200; for _ = 1, 3 do A.press('searingPain'); go(2); if F.buffs.decimation then break end end
+    return WLX.jsonEncode({ resisted = resisted, landed = F.buffs.decimation ~= nil })`));
+  start('wrack_ds');
+  yes('Curse of Exhaustion', J(`local C = H.ctx; C.build = WLX.copy(C.build); local s = SP.curseOfExhaustion
+    C.tbl.curseOfExhaustion = { cost = s.cost, cast = 0, cd = 0, critPct = 0, critMult = 1 }
+    C.rot = { 'curseOfExhaustion', 'wrack' }; C.acts = { WLX.actionOf('curseOfExhaustion', C.build), WLX.actionOf('wrack', C.build) }
+    local P = { t = 20, now = 20, rNow = 100, hpNow = 90, slope = -1, mana = C.stats.maxMana, tapMana = 0, manaStart = C.stats.maxMana, dots = {}, cds = {}, buffs = {}, brandCharges = 0, shards = 3, lastSpend = 0 }
+    local S = H.newS(C, P); local a = H.decide(C, P, S); H.effects(C, P, a, P.t); P.t = P.t + 1.5; local b = H.decide(C, P, S)
+    P.t = P.t + s.duration; local c = H.decide(C, P, S)
+    return WLX.jsonEncode({ first = a == 'curseOfExhaustion', once = b == 'wrack', again = c == 'curseOfExhaustion' })`));
+
+  // Demonic Brand is over when the demon has spent its charges; the mana you start with is the one you have
+  start('demo_pact_succ_sb');
+  yes('Demonic Brand', J(`A.C.stats.hitPct = 200; for _ = 1, 4 do A.press('searingPain'); go(0.3); if A.boss.debuffs.brand then break end; go(1.5) end
+    local on = F.buffs.brand ~= nil; A.boss.debuffs.brand = nil; go(0.2)
+    return WLX.jsonEncode({ on = on, spent = F.buffs.brand == nil })`));
+  reset({ build: 'wrack_ds', race: 'orc', set: { auto: false, length: 150, raidDps: 3500 } }); step({ dt: 0.2 });
+  yes('mana at the start', J(`A.p.mana = 1000; go(0.2); A.pull(); go(0.2); return WLX.jsonEncode({ start = math.abs(F.manaStart - 1000) < 60 })`));
+  if (bad === before) console.log('ok   in a real raid: another Warlock\'s DoTs, a fight longer than the Raid setup, adds, hits, the demon\'s mana, a respec, a boss pulled out of trash, resists, Curse of Exhaustion, Demonic Brand, mana at the start');
+}
+// ---- reading you again: another demon, dead, a short buff; a friend targeted; the guessed DPS; an encounter that never ends ----
+{
+  const before = bad;
+  const J = code => { try { return JSON.parse(lua(`local W, H, A = WLX, WLX.helper, ARENA
+    local function go(s) for _ = 1, math.floor(s * 10 + 0.5) do A.step(0.1) end end
+    local function pet(k) MOCK.pet = k and A.PET_NPC[k] or nil; MOCK.fire('UNIT_PET', 'player') end
+    local function sac(k) for i = #MOCK.auras, 1, -1 do for _, s in pairs(A.SAC_AURA) do if MOCK.auras[i] and MOCK.auras[i].spellId == s[1] then table.remove(MOCK.auras, i) end end end
+      if k then MOCK.auras[#MOCK.auras + 1] = { name = A.SAC_AURA[k][2], spellId = A.SAC_AURA[k][1] } end end
+    local function is(p, s) return W.char.pet == p and W.char.sacrifice == s end
+    local dead = false; UnitIsDeadOrGhost = function() return dead end
+    ${code}`)); } catch (e) { return { ran: false, error: e.message.split('\n')[0] }; } };
+  const start = (build, set) => { reset({ build, race: 'orc', set: Object.assign({ auto: false, length: 150, raidDps: 3500 }, set || {}) }); step({ dt: 0.2 }); };
+  const yes = (name, r) => { const no = Object.keys(r).filter(k => r[k] === false); if (no.length) fail(name + ': not ' + no.join(', not ') + '  ' + JSON.stringify(r)); };
+
+  // after a wipe the demon is made again and sacrificed: quickly or slowly, with and without Demonic Pact
+  for (const b of ['wrack_ds', 'destro_incin_ds']) for (const slow of [3, 25]) {
+    start(b);
+    yes(b + ', the demon sacrificed again after ' + slow + ' s', J(`go(3); local was = is(nil, 'imp') or W.char.sacrifice; local S = W.char.sacrifice; dead = true; sac(nil); go(5); local kept = is(nil, S); dead = false; go(3)
+      MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 16, false); go(3); local alive = is(nil, S)            -- a repair or a new weapon before that
+      pet(S); go(${slow}); local out = ${slow} < 10 and is(nil, S) or ${slow} > 10 and is(S, nil); sac(S); pet(nil); go(3); local back = is(nil, S)
+      A.pull(); go(1); return W.jsonEncode({ was = was ~= nil, kept = kept, alive = alive, out = out, back = back, bar = H.ctx.build.sacrifice == S and H.ctx.build.pet == nil })`));
+  }
+  start('demo_pact_succ_sb');
+  yes('Demonic Pact', J(`go(3); local P, S = W.char.pet, W.char.sacrifice; local both = P ~= nil and S ~= nil and P ~= S
+    pet(nil); go(20); local rides = is(P, S); MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 1, false); go(3); local read = is(P, S); pet(P); go(20); local returns = is(P, S)
+    sac(nil); pet(nil); go(3); pet(S); go(3); sac(S); pet(nil); go(3); local sacrificed = is(P, S); pet(P); go(20); local again = is(P, S)
+    sac(nil); pet(nil); go(2); pet(P); go(20); local without = is(P, nil)
+    return W.jsonEncode({ both = both, rides = rides, read = read, returns = returns, sacrificed = sacrificed, again = again, without = without })`));
+  start('destro_incin_succ');
+  yes('another demon', J(`go(3); local P = W.char.pet; pet(nil); go(20); local away = W.char.pet == P; pet('imp'); go(15); return W.jsonEncode({ away = away, imp = W.char.pet == 'imp' })`));
+
+  // dead or a ghost: not read; alive: read
+  start('wrack_ds');
+  yes('dead after the fight', J(`go(3); A.pull(); go(2); MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 16, false); go(1); local old, S = W.char, W.char.sacrifice; dead = true; sac(nil); A.combat = false; A.boss = nil; H.encounter = nil; MOCK.fire('PLAYER_REGEN_ENABLED'); go(20)
+    local kept = W.char == old; dead = false; go(3); return W.jsonEncode({ kept = kept, later = W.char ~= old, sacrifice = W.char.sacrifice == S })`));
+
+  // a trinket is still up after the fight: its spell power is not your gear's; hidden buffs: half a minute; never for ever
+  const after = `go(3); local gear, g = W.char.gear.sp, GetSpellBonusDamage; A.pull(); go(2); MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 13, false); go(1); local old = W.char
+    GetSpellBonusDamage = function(s) return g(s) + 175 end
+    local function calm() A.combat = false; A.boss = nil; H.encounter = nil; MOCK.fire('PLAYER_REGEN_ENABLED') end`;
+  start('wrack_ds');
+  yes('a trinket still up', J(`${after}; MOCK.auras[#MOCK.auras + 1] = { name = 'Ephemeral Power', spellId = 23271, expirationTime = A.now + 12 }; calm(); go(10); local waits = W.char == old
+    table.remove(MOCK.auras); GetSpellBonusDamage = g; go(6); return W.jsonEncode({ waits = waits, read = W.char ~= old, sp = W.char.gear.sp == gear })`));
+  start('wrack_ds');
+  yes('buffs hidden', J(`${after}; local real = C_UnitAuras.GetAuraDataByIndex; C_UnitAuras.GetAuraDataByIndex = function(u, i, f) local a = real(u, i, f); if a and u == 'player' then a = W.copy(a); a.expirationTime = A.SECRET end; return a end
+    calm(); go(20); local waits = W.char == old; go(15); return W.jsonEncode({ waits = waits, read = W.char ~= old })`));
+  start('wrack_ds');
+  yes('a short buff again and again', J(`${after}; local a = { name = 'Renew', spellId = 25315, expirationTime = A.now + 15 }; MOCK.auras[#MOCK.auras + 1] = a; calm()
+    for _ = 1, 11 do go(10); a.expirationTime = A.now + 15 end; local waits = W.char == old; go(15); return W.jsonEncode({ waits = waits, read = W.char ~= old })`));
+
+  // a friend targeted: the boss is followed through its own frame, with your DoTs on it
+  start('destro_incin_succ');
+  yes('a friend targeted', J(`A.pull(); A.C.stats.hitPct = 200; A.press('corruption'); go(2); local F = H.F; local had = F.dots.corruption ~= nil
+    local can, guid, aura, boss, class = UnitCanAttack, UnitGUID, C_UnitAuras.GetAuraDataByIndex, UnitIsBossMob, UnitClassification
+    UnitCanAttack = function(p, u) if u == 'target' then return false end; return can(p, u) end; UnitGUID = function(u) if u == 'target' then return 'Player-1-2' end; return guid(u) end
+    C_UnitAuras.GetAuraDataByIndex = function(u, i, f) if u == 'target' then return nil end; return aura(u, i, f) end
+    MOCK.fire('PLAYER_TARGET_CHANGED'); go(1); local unit, still = F.unit == 'boss1', F.dots.corruption ~= nil
+    UnitCanAttack, UnitGUID, C_UnitAuras.GetAuraDataByIndex = can, guid, aura; MOCK.fire('PLAYER_TARGET_CHANGED'); go(1)
+    return W.jsonEncode({ had = had, unit = unit, still = still, back = F.unit == 'target' and F.dots.corruption ~= nil })`));
+
+  // your DPS in the sim is worked out again for other talents and another demon
+  start('demo_pact_succ_sb');
+  yes('the guessed DPS', J(`go(1); local function dps(k, v) local ch = W.char; if k then W.char = W.copy(ch); W.char[k] = v end; local d = H.dpsOf(H.context()); W.char = ch; return d end
+    local t = W.copy(W.char.talents); t.ruin = nil; local a = dps(); local same = dps() == a; local c, b = dps('talents', t), dps('pet', nil)
+    return W.jsonEncode({ same = same, demon = b ~= a, talents = c ~= a and c ~= b })`));
+
+  // you left the raid while the others fight on: the bar goes, you are read again; a loading screen inside the raid ends nothing
+  start('destro_incin_succ');
+  yes('left the raid in a fight', J(`go(2); A.pull(); go(3); MOCK.fire('PLAYER_ENTERING_WORLD'); local inside = H.encounter ~= nil and H.F ~= nil
+    A.combat = false; A.boss = nil; MOCK.fire('PLAYER_REGEN_ENABLED'); go(1); local on = H.encounter ~= nil; UnitExists = function() return false end; A.set.mode = 2; MOCK.fire('PLAYER_ENTERING_WORLD'); go(1)
+    local old = W.char; local over = H.encounter == nil and H.F == nil and not H.view.active; MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 13, false); go(4)
+    return W.jsonEncode({ inside = inside, on = on, over = over, read = W.char ~= old })`));
+  if (bad === before) console.log('ok   reading you again: the demon after a wipe, dead, a trinket still up, hidden buffs; a friend targeted; the guessed DPS; a raid left in the fight');
 }
 console.log(bad ? 'FAIL: ' + bad + ' problems' : 'OK: the helper played ' + (builds.length * 2 + trashRuns) + ' fights without a problem');
 process.exit(bad ? 1 : 0);

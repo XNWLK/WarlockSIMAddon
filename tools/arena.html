@@ -100,6 +100,11 @@
     </div>
     <div class="card">
       <h2>Play</h2>
+      <label class="chk"><input type="checkbox" id="pushback"><span>You get hit<small>Your casts are pushed back, your channels end sooner.</small></span></label>
+      <label class="chk"><input type="checkbox" id="adds"><span>Adds<small>Every 20 s an add comes: you switch to it, and back to the boss once it is dead.</small></span></label>
+      <label class="chk"><input type="checkbox" id="others"><span>Another Warlock<small>He keeps his own DoTs on the boss; they must not count as yours.</small></span></label>
+      <label class="chk"><input type="checkbox" id="petMana"><span>Demon's mana shown<small>As on the pet frame; without it the helper leaves Life Tap for the demon out.</small></span></label>
+      <label class="row">Raid setup's fight length <span><input id="setup" type="number" min="0" max="600" step="10" value="0"> s (0: as it is)</span></label>
       <label class="chk"><input type="checkbox" id="auto"><span>Auto-play<small>Presses whatever the helper shows, the moment you could cast.</small></span></label>
       <label class="row">Speed <span class="seg" id="speed"><button data-v="1" class="on">1&times;</button><button data-v="2">2&times;</button><button data-v="4">4&times;</button><button data-v="8">8&times;</button></span></label>
       <div class="btns"><button class="primary" id="pull">Pull</button><button id="reset">New fight</button><button id="pause">Pause</button></div>
@@ -155,7 +160,8 @@ const SHORT = { shadowBolt: 'SB', immolate: 'Imm', corruption: 'Cor', baneOfAgon
 let speed = 1, paused = false, busy = false, queue = [], pullReq = false, st = null, idInfo = {};
 
 function settings() {
-  return { mode: +$('mode').value, raidDps: +$('raid').value, length: +$('length').value, hideHealth: $('hideHealth').checked, hideAuras: $('hideAuras').checked, hideMana: $('hideMana').checked, auto: $('auto').checked };
+  return { mode: +$('mode').value, raidDps: +$('raid').value, length: +$('length').value, hideHealth: $('hideHealth').checked, hideAuras: $('hideAuras').checked, hideMana: $('hideMana').checked, auto: $('auto').checked,
+    pushback: $('pushback').checked, adds: $('adds').checked, others: $('others').checked, petMana: $('petMana').checked, setup: +$('setup').value };
 }
 async function api(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -338,7 +344,7 @@ function drawChart() {
 $('raid').oninput = () => $('raidv').textContent = (+$('raid').value).toLocaleString('en-US');
 $('raid').oninput();
 $('reset').onclick = reset;
-$('mode').onchange = reset; $('build').onchange = reset; $('race').onchange = reset; $('length').onchange = reset;
+$('mode').onchange = reset; $('build').onchange = reset; $('race').onchange = reset; $('length').onchange = reset; $('setup').onchange = reset;
 $('pull').onclick = () => { pullReq = true; };
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; };
 document.querySelectorAll('#speed button').forEach(b => b.onclick = () => {

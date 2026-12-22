@@ -19,7 +19,7 @@ function state() { return lua('return WLX.jsonEncode(ARENA.state())'); }
 
 // A fresh game: the addon loaded, a character with the talents, demon and race of a ready build read, the helper on.
 function reset(opt) {
-  host = newLua();
+  host = newLua(host);                  // the same Lua process every time, with a new state
   host.run("debug.sethook()");          // the upvalue counter of the checks is not needed here, and slows every call
   host.run(fs.readFileSync(path.join(__dirname, 'wow-mock.lua'), 'utf8'), '@wow-mock.lua');
   host.run(fs.readFileSync(path.join(__dirname, 'arena.lua'), 'utf8'), '@arena.lua');

@@ -17,6 +17,9 @@
 -- list, in the helper only (the sim's own rules are not changed): a cast that cannot end before the target dies is
 -- skipped, and so are Bane of Doom, Curse of the Elements and Life Tap where a short fight does not pay them back
 -- (H.veto, H.finisher).
+-- What belongs to one enemy (its health as it went down, your DoTs, the curse, whether the cooldowns wait) is kept for each
+-- (by its GUID) while you look at another one (H.retarget). New talents, gear or a level: your character is read again, once
+-- and out of combat (H.reread); another demon: only that is taken over.
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
@@ -32,6 +35,8 @@ local SAFE = 0.85                  -- casts are checked against 85% of the time 
 local JUMP = 5                     -- health that goes UP by more than this (percent) between two looks: another unit, watched anew
 local MATCH = 0.8                  -- share of a ready build's talent points your talents must have
 local SHADOW_TRANCE = 17941        -- the buff Nightfall gives
+local DECIMATION, DECIMATION_TALENT = 440873, 440870   -- the buff Decimation gives (10 s: Soul Fire faster, no shard); the talent's own spell has the same name
+local BRAND = 1293696              -- Demonic Brand on its target (10 s, or until its charges are spent)
 local SOUL_SHARD = 6265
 local DECIMATION_S, ISB_S, SNF_S = 10, 12, 20   -- the sim's durations (Sim.lua, land)
 -- Actions that are never "the filler instead" (Sim.lua NOT_ALT)
@@ -79,7 +84,10 @@ function H.context()
   if not WL.db or not WL.char then return nil, 'Read your character first (type /wsim).' end
   local build, _, tpl = WL.characterBuildNow()
   if not build or not tpl then return nil, 'Read your character first (type /wsim).' end
-  if not H.match(WL.char.talents, tpl) then return nil, 'Your talents fit none of the sim\'s builds.' end
+  if not H.match(WL.char.talents, tpl) then
+    if WL.findTemplate(WL.db.options.template) then return nil, 'Your talents do not fit the rotation you picked (My DPS).' end
+    return nil, 'Your talents fit none of the sim\'s builds.'
+  end
   local cfg = WL.characterConfig()
   cfg.fight.targets = 1; cfg.fight.multiDot = false            -- one boss
   cfg.fight.distance = 0                                        -- sim v249: the game does not tell how far you stand; every spell reaches (the game refuses one that does not)
@@ -120,6 +128,8 @@ function H.context()
   C.trinkets = WL.equippedTrinkets(cfg)
   C.precast = WL.precastOf(build, cfg, tbl)
   C.castsDoom = indexOf(C.rot, 'bane') ~= nil
+  local ps = cfg.options.includePetDamage and build.pet and cfg.pets[build.pet] and cfg.pets[build.pet].spell
+  C.petCost = ps and ps.cost or nil                             -- mana of your demon's own spell (Life Tap for the demon, as Sim.lua's S.petSpellCost)
   return C
 end
 
@@ -127,7 +137,8 @@ end
 -- the copy of the fight
 -- ---------------------------------------------------------------------------------------------------------------------
 -- F (the fight as it happens) and P (a look ahead) share these fields: t (fight seconds), mana, tapMana, manaStart,
--- dots[key] / cds[key] / buffs[name] = fight second it ends, brandCharges, shards, lastSpend, actOpen, doomSeen.
+-- dots[key] / cds[key] / buffs[name] = fight second it ends, brandCharges, shards, lastSpend, actOpen, doomSeen, coeMine (the
+-- Curse of the Elements on the target is yours), petMana / petMax (your demon's, where the game shows it).
 function H.haste(C, P)
   local r = C.racial
   if r and r.hastePct and up(P, 'berserking') then return C.haste * (1 + r.hastePct / 100) end
@@ -176,6 +187,10 @@ function H.effects(C, P, k, t)
   if k == 'lifeTap' then
     local before = P.mana
     P.mana = min(C.stats.maxMana, P.mana + C.tapGain); P.tapMana = P.tapMana + (P.mana - before)
+    if P.petMana then                                           -- Demonic Energies: your demon gets a share of it
+      P.petMana = min(P.petMax, P.petMana + (P.mana - before) * WL.talentValue(C.build, 'demonicEnergies', 'tapPct') / 100)
+      P.petManaPct = 100 * P.petMana / P.petMax
+    end
     return
   end
   if e.cost > 0 then P.mana = P.mana - e.cost; P.lastSpend = t end
@@ -189,7 +204,12 @@ function H.effects(C, P, k, t)
     P.dots[k] = t + s.duration
     if k == 'baneOfDoom' then P.doomSeen = true end
   end
-  if k == 'curseOfElements' then P.buffs.coe = t + s.duration end
+  -- one curse of yours per target (the sim's DM.curseOn)
+  if k == 'curseOfElements' then P.buffs.coe = t + s.duration; P.coeMine = true; P.buffs.coex = nil
+  elseif k == 'curseOfExhaustion' then
+    P.buffs.coex = t + s.duration
+    if P.coeMine then P.buffs.coe = nil; P.coeMine = nil end
+  end
   local exec = H.hpAt(P, t) < C.cfg.fight.executePct
   if (k == 'shadowBolt' or k == 'searingPain') and exec and tv('decimation') ~= 0 then P.buffs.decimation = t + DECIMATION_S end
   -- Improved Shadow Bolt comes from a Shadow Bolt crit; the game does not say which bolt crit, so every bolt counts.
@@ -321,8 +341,9 @@ function H.newS(C, P)
   S.manaNeedLeft = function() if P.t < 6 then return huge end; return max(0, (P.manaStart - P.mana + P.tapMana) / P.t) * S.remaining end
   S.tapGain = function() return C.tapGain end
   S.petMana = function() return P.petMana or huge end
-  S.petSpellCost = function() return P.petCost or huge end
+  S.petSpellCost = function() return C.petCost or huge end
   S.petManaPct = function() return P.petManaPct or 100 end
+  S.ownCoe = function() return P.coeMine and up(P, 'coe') or false end
   S.xDotLeft = function() return 0 end
   S.xDebLeft = function() return 0 end
   S.isMoving = function() return false end
@@ -478,7 +499,7 @@ function H.activesOpen(C, P, S, key, fill)
       open = toBoom > S.remaining or toBoom <= H.occupies(C, P, key) + EPS
     end
   else open = true end
-  P.actOpen = open
+  if not P.small then P.actOpen = open end                      -- an add opens them for itself only, never for the boss
   return open
 end
 -- Waiting for Bane of Doom to explode (sim v234): not for a cooldown that would lose more than a quarter of a use before the
@@ -609,7 +630,9 @@ end
 
 -- Another unit to follow (or the same one come back at full health): its health is watched anew, and your DoTs, Curse of
 -- the Elements and Improved Shadow Bolt are those on it - read from its debuffs at once where the game shows them; if it
--- hides them, those you put on that same unit before (known by its GUID) that still run, else none.
+-- hides them, those you put on that same unit before (known by its GUID) that still run, else none. On a unit you had before
+-- the cooldowns wait or not as they did; a raid boss also keeps its health samples, first look and last good rate (the raid goes
+-- on hitting it while you look away; nobody may have touched another mob meanwhile, so that one is watched anew).
 -- What the last target showed: the damage per second it took (all of you together), once it was watched 3 s or more and
 -- its health is a number. Kept as a running mean per group size (H.prior uses it for the next target).
 function H.learn(F, now)
@@ -624,12 +647,25 @@ function H.learn(F, now)
 end
 function H.retarget(F, now, u, guid, fresh)
   H.learn(F, now)
-  if F.guid then F.dotsBy[F.guid] = { dots = F.dots, coe = F.buffs.coe, isb = F.buffs.isb } end
-  local old = not fresh and guid and F.dotsBy[guid] or nil
-  F.dots = old and copyT(old.dots) or {}
-  F.buffs.isb = old and old.isb or nil
-  if not F.coeOther then F.buffs.coe = old and old.coe or nil end
-  F.unit, F.guid, F.seen, F.samples, F.first, F.hpKnown, F.hpPct = u, guid, now, {}, nil, false, nil
+  local b, o = F.buffs, nil
+  if F.guid then
+    F.dotsBy[F.guid] = { dots = F.dots, sent = F.sent, buffs = { coe = b.coe, coex = b.coex, isb = b.isb, brand = b.brand }, coeMine = F.coeMine, brandCharges = F.brandCharges,
+                         watch = F.raidBoss and F.hpPct and { samples = F.samples, first = F.first, seen = F.seen, hpPct = F.hpPct, good = F.good } or nil, actOpen = F.actOpen, doomSeen = F.doomSeen }
+  end
+  if not fresh then
+    o = guid and F.dotsBy[guid] or nil
+    if guid then F.actOpen, F.doomSeen = o and o.actOpen, o and o.doomSeen end   -- without a GUID it cannot be told from the last one: as they were
+  end
+  if guid then F.dotsBy[guid] = nil end                         -- it is the one in F from here on
+  local ob = o and o.buffs or {}
+  F.dots, F.sent = o and o.dots or {}, o and o.sent or {}
+  b.isb, b.coex, b.brand = ob.isb, ob.coex, ob.brand
+  if not F.coeOther then b.coe = ob.coe end
+  F.coeMine, F.brandCharges = o and o.coeMine, o and o.brandCharges or 0
+  local w = o and o.watch or nil
+  F.unit, F.guid, F.seen, F.samples, F.first, F.good = u, guid, w and w.seen or now, w and w.samples or {}, w and w.first, w and w.good
+  F.hpPct = w and w.hpPct
+  F.hpKnown = w ~= nil
 end
 -- The unit's health, kept as samples over the last 20 seconds, and what kind of fight it is.
 function H.sample(F, now)
@@ -638,7 +674,7 @@ function H.sample(F, now)
   local same
   if guid and F.guid then same = guid == F.guid else same = u == F.unit and not F.switched end
   if not same then H.retarget(F, now, u, guid) end
-  F.switched = nil
+  F.unit, F.switched = u, nil                                   -- the same boss can be another unit now (a friend targeted: boss1)
   local raid = inRaid()
   F.inRaid = raid
   F.unitBoss = u ~= nil and H.isBoss(u)
@@ -675,12 +711,13 @@ function H.slope(s, from)
 end
 
 -- Your DPS as the sim plays your character (two 60-second fights), for the first guess of how long a target lives. Worked
--- out again only when the build or your numbers change (a few milliseconds).
+-- out again only when the build, your talents, your demon or your numbers change (a few milliseconds).
 function H.dpsOf(C)
   if C.dps ~= nil then return C.dps or nil end
   local st = C.stats
   local key = table.concat({ tostring(C.title), table.concat(C.rot, ','), tostring(C.race), floor(st.sp or 0), floor((st.critPct or 0) * 10),
-                             floor((st.hitPct or 0) * 10), floor((st.hastePct or 0) * 10), floor(st.maxMana or 0) }, ':')
+                             floor((st.hitPct or 0) * 10), floor((st.hastePct or 0) * 10), floor(st.maxMana or 0),
+                             WL.encodeBuild(C.build) }, ':')      -- the talents and the demon (asked once for each H.context)
   local c = H.dpsCache
   if not (c and c.key == key) then
     local sum, n = 0, 0
@@ -732,9 +769,20 @@ function H.rate(F, now, watched)
   if since then r = (r + max(0, since)) / 2 end
   return r > 1e-4 and r or nil
 end
+-- A raid boss whose health does not tell right now (just targeted, or it stands still): seconds left at the mean rate since you
+-- first saw it (6 s or more), else at its last good rate, else what is left of the fight length - never less than its health's
+-- share of that length, so a fight that lasts longer than Raid setup says does not count as over. Second result: that mean rate
+-- (percent a second; 0: none).
+function H.steadyLeft(F, now, dur, t)
+  local f = F.first
+  local avg = (f and now - f.t >= 6) and max(0, f.p - F.hpPct) / (now - f.t) or 0
+  local rate = avg > 1e-3 and avg or F.good
+  if rate then return min(3600, F.hpPct / rate), avg end
+  return max(dur - t, dur * F.hpPct / 100), avg
+end
 -- Seconds the target has left, the health now, the slope (percent a second), and whether it comes from the target's health.
--- A raid boss (and a boss encounter with nothing to follow): as since the start - the slope over the last 20 s, the first
--- 6 s leaning on the fight length of the Fight tab, which is also all there is without its health.
+-- A raid boss (and a boss encounter with nothing to follow): the slope over the last 20 s, the first 6 s of it leaning on
+-- steadyLeft below; without its health only the fight length of the Fight tab is known.
 -- Anything else: health / a rate in which the first guess's rate (health / H.prior) weighs TAU / (TAU + seconds watched)
 -- and the measured rate (H.rate) the rest; health not going down: the first guess. Without its health: the first guess less the time watched
 -- (never below half of it), in grey.
@@ -742,17 +790,18 @@ function H.timeToKill(C, F, now)
   if F.raidBoss then
     local dur = C.cfg.fight.duration
     local t = now - F.t0
-    local fall = max(0, dur - t)
     if F.hpKnown then
+      local steady, avg = H.steadyLeft(F, now, dur, t)
       local sl, span = H.slope(F.samples)
-      if sl and sl < -1e-4 and span >= 2 then
+      if sl and sl < -max(1e-4, 0.1 * avg) and span >= 2 then   -- slower than a tenth of its mean: it stands still
+        if span >= 6 then F.good = -sl end
         local ttk = min(3600, F.hpPct / -sl)
-        local w = min(1, span / 6)                              -- the first seconds lean on the fight length
-        return w * ttk + (1 - w) * fall, F.hpPct, sl, true
+        local w = min(1, span / 6)
+        return w * ttk + (1 - w) * steady, F.hpPct, sl, true
       end
-      return fall, F.hpPct, -F.hpPct / max(1, fall), true
+      return steady, F.hpPct, -F.hpPct / max(1, steady), true
     end
-    return fall, 100 * (1 - min(t, dur) / dur), -100 / dur, false
+    return max(0, dur - t), 100 * (1 - min(t, dur) / dur), -100 / dur, false
   end
   local watched = max(0, now - (F.seen or now))
   local pr, learned = H.prior(C, F)
@@ -773,7 +822,9 @@ function H.timeToKill(C, F, now)
 end
 
 -- The auras of a unit as the game lists them (the list your buff frame and the target frame show): name, spell id, end
--- time, yours or not. nil only if the game hides them from addons right now (a field comes back hidden).
+-- time, yours or not (mine: true / false; nil when the game does not say who cast it). "From a player or a player's pet" is
+-- true for every other Warlock's DoT too, so only its "no" says something. nil only if the game hides them from addons right
+-- now (a field comes back hidden).
 local function scanAuras(unit, filter)
   if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return nil end
   local out = {}
@@ -783,51 +834,86 @@ local function scanAuras(unit, filter)
     if type(a) ~= 'table' then break end
     local name, exp, id, src, own = a.name, a.expirationTime, a.spellId, a.sourceUnit, a.isFromPlayerOrPlayerPet
     if isSecret(name) or isSecret(exp) or isSecret(id) then return nil end
-    local mine = (not isSecret(src) and (src == 'player' or src == 'pet')) or (not isSecret(own) and own == true)
+    local mine
+    if type(src) == 'string' and not isSecret(src) then mine = src == 'player' or src == 'pet'
+    elseif not isSecret(own) and own == false then mine = false end
     out[#out + 1] = { name = name, id = id, exp = type(exp) == 'number' and exp or 0, mine = mine }
   end
   return out
 end
 H.scanAuras = scanAuras
+-- Shadow Trance and Decimation among your own buffs: whether the game shows your buffs, then the game time each ends (nil: not on you).
+local function ownBuffs(now)
+  if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return false end
+  local tn, dn, trance, dec = spellName(SHADOW_TRANCE), spellName(DECIMATION), nil, nil
+  for i = 1, 40 do
+    local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, 'player', i, 'HELPFUL')
+    if not ok or isSecret(a) then return false end
+    if type(a) ~= 'table' then break end
+    local name, exp, id = a.name, a.expirationTime, a.spellId
+    if isSecret(name) or isSecret(exp) or isSecret(id) then return false end
+    local ends = type(exp) == 'number' and exp > 0 and exp or nil
+    if id == SHADOW_TRANCE or (tn and name == tn) then trance = ends or now + 10
+    elseif id == DECIMATION or (dn and name == dn and ends and id ~= DECIMATION_TALENT) then dec = ends or now + DECIMATION_S end
+  end
+  return true, trance, dec
+end
+-- The cast time the game gives for a spell of yours right now (s), or nil.
+local function gameCast(C, k)
+  local info = call(C_Spell and C_Spell.GetSpellInfo, C.SPELLS[k].id)
+  local ct = type(info) == 'table' and info.castTime
+  if type(ct) == 'number' and not isSecret(ct) then return ct / 1000 end
+  return nil
+end
 
 -- Your buffs and the boss's debuffs, read from the game. Only if it hides them does the copy of the fight keep what it
 -- worked out from your casts.
 function H.readAuras(C, F, now)
   local t0 = F.t0
-  -- Shadow Trance: your buff; else the Shadow Bolt's cast time (0 while it is up)
-  if C.tbl.shadowBolt and WL.talentValue(C.build, 'nightfall') ~= 0 then
-    local mine = scanAuras('player', 'HELPFUL')
-    if mine then
-      local trance = spellName(SHADOW_TRANCE)
-      F.buffs.shadowTrance = nil
-      for i = 1, #mine do
-        local a = mine[i]
-        if a.id == SHADOW_TRANCE or (trance and a.name == trance) then F.buffs.shadowTrance = (a.exp > 0 and a.exp or now + 10) - t0 end
-      end
+  -- Shadow Trance and Decimation: your buffs; else the cast time of Shadow Bolt (0 while Shadow Trance is up) and of Soul Fire
+  -- (shorter while Decimation is up: a resisted Searing Pain gives none). Decimation is only looked for where it can be up.
+  local nf = C.tbl.shadowBolt and WL.talentValue(C.build, 'nightfall') ~= 0
+  local dm = C.tbl.soulFire and WL.talentValue(C.build, 'decimation') ~= 0
+    and (F.buffs.decimation ~= nil or not F.hpKnown or F.hpPct < C.cfg.fight.executePct)
+  if nf or dm then
+    local shown, trance, dec = ownBuffs(now)
+    if shown then
+      if nf then F.buffs.shadowTrance = trance and trance - t0 or nil end
+      if dm then F.buffs.decimation = dec and dec - t0 or nil end
     else
-      local info = call(C_Spell and C_Spell.GetSpellInfo, C.SPELLS.shadowBolt.id)
-      local ct = type(info) == 'table' and info.castTime
-      if type(ct) == 'number' and not isSecret(ct) then
-        if ct == 0 then F.buffs.shadowTrance = F.buffs.shadowTrance or (now - t0 + 10) else F.buffs.shadowTrance = nil end
-      end
+      local ct = nf and gameCast(C, 'shadowBolt')
+      if ct == 0 then F.buffs.shadowTrance = F.buffs.shadowTrance or (now - t0 + 10) elseif ct then F.buffs.shadowTrance = nil end
+      ct = F.buffs.decimation and dm and gameCast(C, 'soulFire')
+      if ct and ct > C.tbl.soulFire.cast / H.haste(C, F) * (1 - WL.talentValue(C.build, 'decimation', 'sfCastRedPct') / 200) then F.buffs.decimation = nil end
     end
   end
   -- the boss's debuffs: your DoTs, Improved Shadow Bolt, Curse of the Elements
   local list = F.unit and scanAuras(F.unit, 'HARMFUL')
   F.auraSeen = list ~= nil
   if not list then return end
-  local found, isbName = {}, spellName(17800)
+  -- your DoTs only: another Warlock's do not count. Where the game does not say whose one is, it is yours when it ends as your
+  -- own last cast on this target does. Curse of the Elements, Curse of Exhaustion and Improved Shadow Bolt: anyone's.
+  local found, isbName, brandName, coeMine = {}, spellName(17800), spellName(BRAND), nil
   for i = 1, #list do
     local a = list[i]
-    local k = C.byId[a.id] or C.byName[a.name]
-    if k and (a.mine or k == 'curseOfElements') then found[k] = a.exp - t0 end
-    if a.id == 17800 or (isbName and a.name == isbName) then found.isb = a.exp - t0 end
+    local k, e = C.byId[a.id] or C.byName[a.name], a.exp - t0
+    if a.id == 17800 or (isbName and a.name == isbName) then k = 'isb' elseif a.id == BRAND or (brandName and a.name == brandName) then k = 'brand' end
+    if k == 'curseOfElements' or k == 'curseOfExhaustion' or k == 'isb' then
+      found[k] = max(e, found[k] or e)
+      if k == 'curseOfElements' and a.mine ~= nil then coeMine = coeMine or a.mine end
+    elseif k == 'brand' then if a.mine ~= false then found.brand = e end
+    elseif k and (a.mine or (a.mine == nil and F.sent[k] and math.abs(F.sent[k] - e) <= 2)) then found[k] = e end
   end
   for k, s in pairs(C.SPELLS) do
     if (s.kind == 'dot' or s.kind == 'hybrid') and C.tbl[k] then F.dots[k] = found[k] end
   end
   if found.curseOfElements then F.buffs.coe = found.curseOfElements elseif not (C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on) then F.buffs.coe = nil end
+  if not found.curseOfElements then F.coeMine = nil elseif coeMine ~= nil then F.coeMine = coeMine or nil end
+  F.buffs.coex = found.curseOfExhaustion
   if WL.talentValue(C.build, 'improvedShadowBolt') ~= 0 then F.isbSeen = true; F.buffs.isb = found.isb end
+  -- Demonic Brand goes when your demon has spent its charges. Its debuff is trusted to be missing once it was seen.
+  if found.brand then H.brandShown = true; F.buffs.brand = found.brand; F.brandCharges = max(1, F.brandCharges)
+  elseif H.brandShown then F.buffs.brand = nil end
 end
 
 function H.readCooldown(F, k, id)
@@ -850,7 +936,8 @@ function H.readGame(C, F, now)
   end
   F.lastRead = now
   local pm, pmx = num(UnitPower, 'pet', 0), num(UnitPowerMax, 'pet', 0)
-  F.petMana, F.petManaPct = pm, (pm and pmx and pmx > 0) and 100 * pm / pmx or nil
+  if not (pm and pmx and pmx > 0) then pm, pmx = nil, nil end   -- hidden, or no demon out
+  F.petMana, F.petMax, F.petManaPct = pm, pmx, pm and 100 * pm / pmx or nil
   F.shards = num(C_Item and C_Item.GetItemCount, SOUL_SHARD) or huge
   for i = 1, #C.items do
     local it = C.items[i]
@@ -882,18 +969,35 @@ function H.startFight(now, t0)
   local C, err = H.context()
   H.ctx, H.err = C, err
   local dur = C and C.cfg.fight.duration or 180
-  local F = { t0 = t0 or now, dots = {}, cds = {}, buffs = {}, samples = {}, tapMana = 0, lastSpend = -huge, gcdUntil = 0, brandCharges = 0, shards = huge,
+  local F = { t0 = t0 or now, dots = {}, sent = {}, cds = {}, buffs = {}, samples = {}, tapMana = 0, lastSpend = -huge, gcdUntil = 0, brandCharges = 0, shards = huge,
               t = 0, now = 0, rNow = dur, hpNow = 100, slope = -100 / dur }
   F.t = now - F.t0
   F.mana = (C and num(UnitPower, 'player', 0)) or (C and C.stats.maxMana) or 0
-  F.manaStart = C and C.stats.maxMana or 0
+  F.manaStart = F.mana                                          -- what you really start with (Life Tap by need)
   if C and C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on then F.buffs.coe = huge; F.coeOther = true end
-  F.dotsBy, F.seen = {}, now                                    -- your DoTs per unit (by GUID) when the game hides debuffs
+  F.dotsBy, F.seen = {}, now                                    -- what belongs to each unit you had as a target (by GUID: H.retarget)
   for k, t in pairs(H.keptCds or {}) do if t > now then F.cds[k] = t - F.t0 end end
   F.unit = H.targetUnit(); F.guid = guidOf(F.unit)
   H.F = F
   H.casts = {}
   return F
+end
+-- A boss is pulled while you still fight something else (its trash): a new fight from here on - its time, the health samples,
+-- the mana you start with, the cooldowns that wait. What is still true stays: your DoTs, buffs, curses and spell cooldowns
+-- (fight seconds: moved to the new start), and the cast that runs.
+function H.restart(F, now)
+  local d = now - F.t0
+  local function shift(t) for k, e in pairs(t) do t[k] = e - d end end
+  shift(F.dots); shift(F.sent); shift(F.buffs); shift(F.cds)
+  for _, o in pairs(F.dotsBy) do
+    shift(o.dots); shift(o.sent); shift(o.buffs)
+    o.watch, o.actOpen, o.doomSeen = nil, nil, nil
+  end
+  F.t0, F.t, F.lastSpend = now, 0, F.lastSpend - d
+  F.samples, F.first, F.good, F.seen = {}, nil, nil, now
+  F.tapMana, F.manaStart = 0, F.mana
+  F.actOpen, F.doomSeen = nil, (F.dots.baneOfDoom or 0) > 0 or nil
+  H.casts = {}
 end
 -- Cooldowns stay over the end of a fight (the next pack of trash): kept as game time.
 function H.endFight()
@@ -943,6 +1047,12 @@ function H.onCast(event, unit, castGUID, spellID)
     F.channel = { key = k, finish = type(endMs) == 'number' and endMs / 1000 or now + (s and s.duration or 0), idx = H.channelLine(C, k) }
   elseif event == 'UNIT_SPELLCAST_CHANNEL_STOP' then
     F.channel = nil
+  elseif event == 'UNIT_SPELLCAST_DELAYED' then                 -- pushed back by a hit: the cast ends later
+    local _, _, _, _, endMs = call(UnitCastingInfo, 'player')
+    if F.cast and type(endMs) == 'number' then F.cast.finish = endMs / 1000 end
+  elseif event == 'UNIT_SPELLCAST_CHANNEL_UPDATE' then          -- a channel that was hit ends sooner
+    local _, _, _, _, endMs = call(UnitChannelInfo, 'player')
+    if F.channel and type(endMs) == 'number' then F.channel.finish = endMs / 1000 end
   elseif event == 'UNIT_SPELLCAST_STOP' or event == 'UNIT_SPELLCAST_FAILED' or event == 'UNIT_SPELLCAST_INTERRUPTED' then
     if F.cast and (castGUID == nil or F.cast.guid == nil or F.cast.guid == castGUID) then F.cast = nil end
   elseif event == 'UNIT_SPELLCAST_SUCCEEDED' then
@@ -951,6 +1061,11 @@ function H.onCast(event, unit, castGUID, spellID)
     if wasCast then F.cast = nil
     elseif C.SPELLS[k] then F.gcdUntil = now + H.gcd(C, F) end    -- an instant (or a channel) starts the GCD now
     H.effects(C, F, k, now - F.t0)
+    local s = C.SPELLS[k]
+    if s and (s.kind == 'dot' or s.kind == 'hybrid') then       -- what your own casts say (H.readAuras)
+      if s.bane then F.sent.baneOfAgony, F.sent.baneOfDoom = nil, nil end
+      F.sent[k] = F.dots[k]
+    end
     H.casts[#H.casts + 1] = { t = now - F.t0, key = k }
   end
 end
@@ -967,7 +1082,8 @@ function H.plan(now)
   F.t, F.now, F.rNow, F.hpNow, F.slope = tNow, tNow, rNow, hpNow, slope
   local P = { t = tNow, now = tNow, rNow = rNow, hpNow = hpNow, slope = slope, mana = F.mana, tapMana = F.tapMana, manaStart = F.manaStart,
               dots = copyT(F.dots), cds = copyT(F.cds), buffs = copyT(F.buffs), brandCharges = F.brandCharges, shards = F.shards,
-              lastSpend = F.lastSpend, actOpen = F.actOpen, doomSeen = F.doomSeen, isbSeen = F.isbSeen, petMana = F.petMana, petManaPct = F.petManaPct }
+              lastSpend = F.lastSpend, actOpen = F.actOpen, doomSeen = F.doomSeen, isbSeen = F.isbSeen, coeMine = F.coeMine,
+              petMana = C.petCost and F.petMana or nil, petMax = F.petMax, petManaPct = F.petManaPct }
   H.kindOf(P, F, known)
   local S = H.newS(C, P)
   P.share = H.ownShare(C, F, P, S)
@@ -1036,8 +1152,9 @@ end
 -- expected to live (a raid boss: the fight length).
 function H.prePull(now)
   local C = H.ctx
-  local F = { t0 = now, dots = {}, cds = {}, buffs = {}, samples = {}, dotsBy = {}, tapMana = 0, lastSpend = -huge, gcdUntil = 0, brandCharges = 0, shards = huge,
-              mana = num(UnitPower, 'player', 0) or C.stats.maxMana, manaStart = C.stats.maxMana }
+  local F = { t0 = now, dots = {}, sent = {}, cds = {}, buffs = {}, samples = {}, dotsBy = {}, tapMana = 0, lastSpend = -huge, gcdUntil = 0, brandCharges = 0, shards = huge,
+              mana = num(UnitPower, 'player', 0) or C.stats.maxMana }
+  F.manaStart = F.mana
   if C.cfg.debuffs.coeOther and C.cfg.debuffs.coeOther.on then F.buffs.coe = huge; F.coeOther = true end
   H.sample(F, now)
   local rNow, hpNow, slope, known = H.timeToKill(C, F, now)
@@ -1062,10 +1179,44 @@ local function inCombat()
   return call(UnitAffectingCombat, 'player') == true
 end
 
+-- Your talents, gear or level changed (H.stale: when the game last said so): the helper plays the character as it was last read,
+-- so it is read again - once, a second after the last of these reports (they come in bursts), never in combat, never while
+-- you are dead, and not while a short buff is in your numbers (WL.waitToRead). Without a character nothing is read here
+-- (Core.lua reads you after an update of the addon).
+function H.reread()
+  H.stale, H.askAt = nil, nil
+  if WL.char and WL.doReadCharacter then pcall(WL.doReadCharacter, true) end
+  H.preAt = nil                                                 -- the plan before the pull is made from it at once
+end
+-- Your demon came or went (H.demonAt: when to look): only the demon and the sacrifice are taken over, so no short buff is in
+-- the way. With Demonic Sacrifice one that is out may be there to be sacrificed: it gets some seconds for that.
+local SACRIFICE_S = 10
+function H.petChanged(now)
+  local ch = WL.char
+  if not ch then return end
+  local out, sacrifices = WL.demonOut(), ((ch.talents or {}).demonicSacrifice or 0) > 0
+  if sacrifices then H.demonAt = now + (out and SACRIFICE_S or 1)
+  elseif out and out ~= ch.pet then H.demonAt = now + 1 end     -- none out: away for a moment (you ride, it died)
+end
+-- What waits to be read, out of combat and alive.
+function H.readings(now)
+  H.outAt = H.outAt or now                                      -- out of combat since
+  if not (H.stale or H.demonAt) or call(UnitIsDeadOrGhost, 'player') == true then return end
+  if H.stale and now - H.stale >= 1 and now >= (H.askAt or 0) then
+    if WL.waitToRead(now - H.outAt, now - max(H.outAt, H.stale)) <= 0 then H.reread() else H.askAt = now + 1 end
+  end
+  if H.demonAt and now >= H.demonAt then
+    H.demonAt = nil
+    local ok, new = pcall(WL.readDemon)
+    if ok and new then H.preAt = nil end
+  end
+end
+
 -- One look at the game: called ten times a second while the helper is on.
 function H.tick(now)
   if not H.enabled() then H.F = nil; H.view = { keys = {}, extras = {} }; return H.view end
   local fighting = inCombat()
+  if fighting or H.encounter then H.outAt = nil else H.readings(now) end
   local boss = H.encounter ~= nil or H.targetUnit() ~= nil      -- something to fight: any target you can attack (or a raid boss only)
   if H.F and not fighting and not H.encounter then H.endFight() end
   if not H.F and fighting and boss then H.startFight(now, H.encounter and H.encounter.start or nil) end
@@ -1232,23 +1383,34 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- events
 -- ---------------------------------------------------------------------------------------------------------------------
+-- (these come for you alone)
 local CAST_EVENTS = { 'UNIT_SPELLCAST_START', 'UNIT_SPELLCAST_STOP', 'UNIT_SPELLCAST_FAILED', 'UNIT_SPELLCAST_INTERRUPTED', 'UNIT_SPELLCAST_SUCCEEDED',
-                      'UNIT_SPELLCAST_CHANNEL_START', 'UNIT_SPELLCAST_CHANNEL_STOP' }
+                      'UNIT_SPELLCAST_CHANNEL_START', 'UNIT_SPELLCAST_CHANNEL_STOP', 'UNIT_SPELLCAST_DELAYED', 'UNIT_SPELLCAST_CHANNEL_UPDATE', 'UNIT_PET' }
 local OTHER_EVENTS = { 'ENCOUNTER_START', 'ENCOUNTER_END', 'PLAYER_REGEN_ENABLED', 'PLAYER_TARGET_CHANGED', 'ACTIONBAR_SLOT_CHANGED', 'UPDATE_BINDINGS', 'PLAYER_ENTERING_WORLD' }
+local READ_EVENTS = { PLAYER_TALENT_UPDATE = true, CHARACTER_POINTS_CHANGED = true, TRAIT_CONFIG_UPDATED = true, PLAYER_EQUIPMENT_CHANGED = true, PLAYER_LEVEL_UP = true }
 local watcher = CreateFrame('Frame')
 local registered, since, bindingsDirty = false, 0, true
 watcher:SetScript('OnEvent', function(_, event, a, b, c, d)
   if sub(event, 1, 15) == 'UNIT_SPELLCAST_' then H.onCast(event, a, b, c); return end
-  if event == 'PLAYER_TARGET_CHANGED' then
+  if READ_EVENTS[event] then H.stale = GetTime()                -- another character than the one that was read (H.reread)
+  elseif event == 'UNIT_PET' then
+    if a == 'player' then H.petChanged(GetTime()) end
+  elseif event == 'PLAYER_TARGET_CHANGED' then
     if H.F then H.F.switched = true end                         -- another target: its health and DoTs are watched anew (H.sample)
   elseif event == 'ENCOUNTER_START' then
-    if H.everywhere() or inRaid() then H.encounter = { id = a, name = b, start = GetTime() } end   -- raid bosses only: in a raid
+    if H.everywhere() or inRaid() then                          -- raid bosses only: in a raid
+      H.encounter = { id = a, name = b, start = GetTime() }
+      if H.F then H.restart(H.F, H.encounter.start) end
+    end
   elseif event == 'ENCOUNTER_END' then
     H.encounter = nil; H.endFight()
   elseif event == 'PLAYER_REGEN_ENABLED' then
     if not H.encounter then H.endFight() end
     if bindingsDirty then H.readBindings(); bindingsDirty = false end
   else
+    -- you left the raid while the others fight on: the end of that fight is not told any more. (A world boss is fought where no
+    -- loading screen comes, and after a /reload no encounter is known.)
+    if event == 'PLAYER_ENTERING_WORLD' and H.encounter and not call(IsInInstance) then H.encounter = nil; H.endFight() end
     bindingsDirty = true
     if not inCombat() then H.readBindings(); bindingsDirty = false end
   end
@@ -1269,12 +1431,13 @@ function H.update()
       if watcher.RegisterUnitEvent then watcher:RegisterUnitEvent(CAST_EVENTS[i], 'player') else watcher:RegisterEvent(CAST_EVENTS[i]) end
     end
     for i = 1, #OTHER_EVENTS do watcher:RegisterEvent(OTHER_EVENTS[i]) end
+    for e in pairs(READ_EVENTS) do watcher:RegisterEvent(e) end
     registered = true
     if not inCombat() then H.readBindings(); bindingsDirty = false end
   elseif not on and registered then
     if watcher.UnregisterAllEvents then watcher:UnregisterAllEvents() end
     registered = false
-    H.F, H.encounter = nil, nil
+    H.F, H.encounter, H.outAt, H.demonAt = nil, nil, nil, nil
   end
   if on then watcher:Show() else
     watcher:Hide(); H.unlocked = false
@@ -1284,6 +1447,7 @@ end
 function H.toggle(v)
   if v == nil then v = not H.enabled() end
   WL.db.options.helper = v and true or false
+  if v then H.stale = GetTime() end                             -- what changed while it was off was not heard of
   H.update()
   return WL.db.options.helper
 end

@@ -215,7 +215,8 @@ step('a sim of the kills with a wait (the page\'s: in combat, the page not shown
   assert(HI.pending() == 2 and HI.list()[1].simDps and not HI.list()[2].simDps, 'kept: ' .. HI.pending()); hold = false; assert(HI.start(function() return hold end)); T.pump(); assert(HI.pending() == 0 and T.result.kind == 'history')`);
 step('a sim that stops with an error: said on that kill, the others go on; the same error twice', `T.clear(); for i = 1, 3 do T.kill('Boss ' .. i, 8, 9000) end; T.wait(35); local was, n = WL.simulate, 0
   WL.simulate = function(...) n = n + 1; if n ~= 2 then coroutine.yield(); error('made up', 0) end; return was(...) end; T.result = nil; assert(HI.start()); T.pump(); WL.simulate = was
-  local l = HI.list(); assert(HI.pending() == 0 and T.result and n == 3, 'reached ' .. n); assert(l[1].noSim and l[2].simDps and not l[2].noSim and l[3].noSim, 'which'); assert(HI.start() == false)
+  local l = HI.list(); assert(HI.pending() == 0 and T.result and n == 4, 'reached ' .. n); assert(l[1].noSim and l[2].simDps and not l[2].noSim and l[3].noSim, 'which'); assert(HI.start() == false)
+  assert(l[2].real.why and HI.view(l[2]).second:find('No second number', 1, true), 'the second sim of a kill stopped with an error')
   local v = HI.view(l[1]); assert(v.costNote:find('could not be simmed', 1, true) and not T.has(v.notes, 'could not be simmed') and v.costs == nil)`);
 step('spells: other ranks, demons, melee, racial, a trinket, an unknown one', `T.clear(); MOCK.spellNames[99001] = 'Shadow Bolt'; MOCK.spellNames[99002] = 'Firebolt'; MOCK.spellNames[99003] = 'Strange Ray'; MOCK.spellNames[6603] = 'Auto Attack'; MOCK.spellNames[99004] = 'Claw'
   MOCK.itemSpells = { [10577] = { 'Mortar Shot', 13237 } }
@@ -343,11 +344,118 @@ step('a kill is simmed at its own length: no length variation, whether Raid setu
       T.kill('Ragnaros', 12, 40000); assert(T.start()); T.pump()
     end
   end)
-  WL.simulate = sim; WL.cfg = WL.newConfig(); assert(ok, err); assert(#got == 3, 'sims: ' .. #got)
+  WL.simulate = sim; WL.cfg = WL.newConfig(); assert(ok, err); assert(#got == 6, 'sims: ' .. #got)   -- two for each kill
   for _, c in ipairs(got) do for i = 0, 9 do
     local _, d = WL.fightParams(c, i); assert(math.abs(d - c.fight.duration) < 1e-9, c.fight.durationVarMode .. ': fight ' .. i .. ' lasts ' .. d .. ' instead of ' .. c.fight.duration)
   end end
   return string.format('%s s every fight', got[1].fight.duration)`);
+step('a DoT on an add by mouseover or focus is not on the boss; other bosses, a friend and an unknown one', `T.clear(); local real = UnitName
+  UnitName = function(u) if (u == 'mouseover' or u == 'focus') and not MOCK.units[u] then return nil end return real(u) end
+  local ok, err = pcall(function()
+    -- the encounter has another name than the boss; the add is only under the mouse
+    MOCK.units = { target = { name = 'Vek lor', class = 'worldboss' }, mouseover = { name = 'Qiraji Scorpion', class = 'elite' } }
+    T.pull('Twin Emperors'); T.bar('shadowBolt', 2.5, nil, 'Vek lor'); T.now('corruption', 'Qiraji Scorpion'); T.now('siphonLife', 'Vek lor')
+    MOCK.units.mouseover = nil; MOCK.units.focus = { name = 'Qiraji Scarab', class = 'elite' }; T.now('baneOfAgony', 'Qiraji Scarab')
+    MOCK.units.focus = { name = 'Vek nilash', class = 'worldboss' }; T.now('immolate', 'Vek nilash'); MOCK.units.focus = nil; T.bar('shadowBolt', 2.5, nil, 'Vek nilash')
+    MOCK.units.Healer = { name = 'Healer' }; T.now(99123, 'Healer')
+    for i = 1, 3 do T.bar('shadowBolt', 2.5, nil, 'Vek lor') end
+    T.over(1, 'Twin Emperors'); T.meter('Twin Emperors', 20, 9000); T.calm(); T.wait(3)
+    local e = HI.list()[1]; assert(e.up.corruption == nil and e.up.baneOfAgony == nil, 'a DoT on an add counts as the boss: ' .. tostring(e.up.corruption) .. ' ' .. tostring(e.up.baneOfAgony))
+    assert((e.up.siphonLife or 0) > 5 and (e.up.immolate or 0) > 5 and e.offBoss == 2 and e.bosses == 2, 'off ' .. e.offBoss .. ' bosses ' .. e.bosses)
+    -- no boss known yet: as before, it counts
+    T.clear(); MOCK.units = {}; T.pull('Twin Emperors'); T.now('corruption', 'Somebody'); T.wait(5); T.over(1, 'Twin Emperors'); T.meter('Twin Emperors', 6, 900); T.calm(); T.wait(3)
+    e = HI.list()[1]; assert(e.up.corruption and e.offBoss == 0, 'not known')
+  end)
+  UnitName = real; MOCK.units = {}; assert(ok, err)`);
+step('your character is only read again where the boss died', `T.clear(); local keepA, keepG, sp, now = MOCK.auras, GetInstanceInfo, GetSpellBonusDamage, 0
+  GetSpellBonusDamage = function(...) return sp(...) + now end
+  local function sheet() return HI.list()[1].snap.ch.sheet.sp end
+  local ok, err = pcall(function()
+    local at = 409; GetInstanceInfo = function() return 'Raid', MOCK.zoneType or 'raid', 9, '40', 40, 0, false, at end
+    local function go(from, id, to, id2) T.clear(); MOCK.zoneType, at, now = from, id, 0; T.kill('Ragnaros', 8, 9000); local first = sheet(); now = 50; MOCK.zoneType, at = to, id2; T.wait(35)
+      assert(not HI.list()[1].waiting and HI.pending() == 1, 'still waiting'); return sheet() - first end
+    assert(go('raid', 409, 'raid', 409) == 50, 'the same raid'); assert(go('raid', 409, 'none', 1) == 0, 'left the raid'); assert(go('raid', 409, 'raid', 469) == 0, 'another raid')
+    assert(go('raid', 409, 'party', 33) == 0, 'a dungeon'); assert(go('none', 0, 'none', 1) == 50, 'a world boss'); assert(go('none', 0, 'raid', 409) == 0, 'from a world boss into a raid')
+  end)
+  GetInstanceInfo, GetSpellBonusDamage, MOCK.zoneType = keepG, sp, nil; assert(ok, err)`);
+step('the second number: only what was really on you', `T.clear(); WL.cfg = WL.newConfig(); local keepA, sim, got = MOCK.auras, WL.simulate, {}
+  WL.simulate = function(b, r, cfg, opt) got[#got + 1] = cfg; return sim(b, r, cfg, opt) end
+  local C, B = WL.cfg.consumables, WL.cfg.buffs
+  for _, c in pairs(C) do c.on = false end; for _, b in pairs(B) do b.on = false end
+  C.flaskSupremePower.on, C.bakedSalmon.on, C.majorManaPotion.on, C.demonicRune.on, C.buildOil.on, C.worldBuff.on = true, true, true, true, true, true
+  B.arcaneIntellect.on, B.fortitude.on, B.innervate.on = true, true, true
+  MOCK.itemSpells = { [13512] = { 'Supreme Power', 17628 }, [13444] = { 'Restore Mana', 17531 }, [12662] = { 'Demonic Rune', 16666 } }
+  MOCK.auras = { { name = 'Arcane Intellect', spellId = 10157 }, { name = 'Greater Blessing of Kings', spellId = 25898 }, { name = 'Well Fed', spellId = 24870 } }
+  local cd = GetSpellBaseCooldown; GetSpellBaseCooldown = function(id) if id == 17531 or id == 16666 then return 120000, 0 end return cd and cd(id) end
+  local function fight(set) T.pull(); T.bar('shadowBolt', 2.5); T.now(17531); for i = 1, 7 do T.bar('shadowBolt', 2.5) end; T.over(1); T.meter('Ragnaros', 21.5, 9000); T.calm(); T.wait(3) end
+  local ok, err = pcall(function()
+    fight(); local e = HI.list()[1]; assert(e.had and not e.had.why, e.had and e.had.why or 'nothing noted')
+    table.insert(MOCK.auras, { name = 'Power Word: Fortitude', spellId = 10938 })                 -- put on after the kill: not in the fight
+    assert(T.start()); T.pump(); e = HI.list()[1]
+    assert(#got == 2 and e.sim and e.real and e.real.dps, 'sims ' .. #got); local one, two = got[1], got[2]
+    assert(one.buffs.fortitude.on and one.consumables.flaskSupremePower.on and one.consumables.demonicRune.on, 'the first number is no longer the whole Raid setup')
+    assert(two.buffs.arcaneIntellect.on and two.buffs.blessingOfKings.on and not two.buffs.fortitude.on and two.buffs.innervate.on, 'raid buffs')
+    local c = two.consumables; assert(not c.flaskSupremePower.on and not c.bakedSalmon.on and c.majorManaPotion.on and not c.demonicRune.on and c.buildOil.on == one.consumables.buildOil.on and not c.worldBuff.on, 'consumables')
+    assert(two.fight.duration == one.fight.duration and WL.jsonEncode(two.gear) == WL.jsonEncode(one.gear) and WL.jsonEncode(two.debuffs) == WL.jsonEncode(one.debuffs), 'the rest differs')
+    assert(math.abs(e.real.pct - 100 * e.dps / e.real.dps) < 1e-9 and math.abs(e.pct - 100 * e.dps / e.sim.dps) < 1e-9 and HI.pending() == 0)
+    assert(table.concat(e.real.missing, ',') == 'Demonic / Dark Rune,Flask of Supreme Power,Power Word: Fortitude' and table.concat(e.real.extra, ',') == 'Blessing of Kings' and table.concat(e.real.open, ',') == 'Innervate',
+      table.concat(e.real.missing, ',') .. ' | ' .. table.concat(e.real.extra, ',') .. ' | ' .. table.concat(e.real.open, ','))
+    local v = HI.view(e); assert(v.second:find('with only the buffs you really had', 1, true) and v.secondPct == e.real.pct and T.has(v.notes, 'not on you or not used: Demonic / Dark Rune, Flask') and T.has(v.notes, 'cannot be seen and counts as ticked: Innervate') and T.has(v.notes, 'world buff'))
+    -- saved and loaded again: the same; one saved before: no second number, and it is not simmed again
+    local s = WL.charStore(true); s.history = WL.copy(s.history); e = HI.list()[1]; assert(e.real.pct and HI.pending() == 0 and HI.view(e).secondPct, 'after a reload')
+    s.history = WL.copy(s.history); s.history[1].had, s.history[1].real = nil, nil; e = HI.list()[1]; assert(e.simDps and HI.pending() == 0 and HI.view(e).second == 'No second number (the reason is below)' and T.has(HI.view(e).notes, 'No second number: this kill was saved before'), 'an old kill')
+    -- a cast the game hid: the rune may have been used, it counts as ticked
+    T.clear(); T.pull(); T.ev('SUCCEEDED', 'x', MOCK.secret()); fight(); assert(T.start()); T.pump(); e = HI.list()[1]; assert(e.hidden > 0 and T.has(e.real.open, 'Demonic') and not T.has(e.real.missing, 'Demonic'), 'hidden casts')
+    -- all of it on you: one number
+    T.clear(); got = {}; B.fortitude.on, B.innervate.on, B.blessingOfKings.on, B.arcaneIntellect.on = true, false, true, true; C.demonicRune.on, C.flaskSupremePower.on, C.worldBuff.on = false, false, false
+    fight(); assert(T.start()); T.pump(); e = HI.list()[1]; assert(#got == 1 and e.real.same and HI.view(e).second == 'Everything ticked in your Raid setup was on you.', 'the same: ' .. #got .. ' ' .. tostring(HI.view(e).second) .. WL.jsonEncode(e.real))
+    -- not known: died, read too late, buffs hidden
+    local function why() T.wait(40); assert(HI.start()); got = {}; T.pump(); e = HI.list()[1]; assert(#got == 1 and e.simDps and not e.real, 'simmed ' .. #got); local v = HI.view(e); assert(v.second == 'No second number (the reason is below)' and v.secondSays[1] == T.has(v.notes, 'No second number: '), 'the reason is not among the notes'); return v.secondSays[1] end
+    T.clear(); T.pull(); T.bar('shadowBolt', 2.5); MOCK.fire('PLAYER_DEAD'); T.wait(3); MOCK.fire('PLAYER_ALIVE'); for i = 1, 8 do T.bar('shadowBolt', 2.5) end; T.over(1); T.meter('Ragnaros', 26, 9000); T.calm(); T.wait(3); assert(why():find('you died', 1, true), 'died')
+    T.clear(); T.pull(); for i = 1, 8 do T.bar('shadowBolt', 2.5) end; T.over(1); T.meter('Ragnaros', 20, 9000); T.wait(60); T.calm(); T.wait(3); assert(why():find('too long after', 1, true), 'late')
+    T.clear(); local real = C_UnitAuras.GetAuraDataByIndex; C_UnitAuras.GetAuraDataByIndex = function(u, i, f) local a = real(u, i, f); if a then a = WL.copy(a); a.name = MOCK.secret() end; return a end
+    fight(); C_UnitAuras.GetAuraDataByIndex = real; assert(why():find('did not show the buffs', 1, true), 'hidden')
+  end)
+  WL.simulate = sim; MOCK.auras, MOCK.itemSpells, GetSpellBaseCooldown = keepA, nil, cd; WL.cfg = WL.newConfig(); T.clear(); assert(ok, err)`);
+step('another flask of yours than the ticked one, and world buffs no number of the sim counts: said', `T.clear(); WL.cfg = WL.newConfig(); local keepA = MOCK.auras; local C = WL.cfg.consumables
+  for _, c in pairs(C) do c.on = false end; for _, b in pairs(WL.cfg.buffs) do b.on = false end
+  local flask, cry, bless = { name = 'Flask of Natural Aggression' }, { name = 'Rallying Cry of the Dragonslayer', spellId = 22888 }, { name = "Warchief's Blessing", spellId = 16609 }
+  local function kill(auras, dead) T.clear(); MOCK.auras = auras; T.pull(); if dead then MOCK.fire('PLAYER_DEAD'); T.wait(3); MOCK.fire('PLAYER_ALIVE') end
+    for i = 1, 8 do T.bar('shadowBolt', 2.5) end; T.over(1); T.meter('Ragnaros', 20, 9000); T.calm(); T.wait(3); assert(T.start()); T.pump(); local e = HI.list()[1]; return HI.view(e), e end
+  local WORLD = "World buffs on you that the sim's numbers do not count, while your DPS has them: "
+  local ok, err = pcall(function()
+    C.flaskSupremePower.on = true
+    local v, e = kill({ flask }); assert(e.real.same and not v.second:find('ticked', 1, true) and v.second:find('the same number', 1, true), 'the line: ' .. v.second)
+    assert(T.has(v.notes, 'another of its kind was on you, which counts instead: Flask of Supreme Power.') and not T.has(v.notes, WORLD), 'the flask is not said')
+    WL.charStore(true).history = WL.copy(WL.charStore(true).history); assert(T.has(HI.view(HI.list()[1]).notes, 'Flask of Supreme Power.'), 'after a reload')
+    v = kill({ { name = 'Flask of Supreme Power', spellId = 17628 } }); assert(v.second == 'Everything ticked in your Raid setup was on you.' and not T.has(v.notes, 'another of its kind'), v.second)
+    -- a world boss: outside
+    C.flaskSupremePower.on = false; MOCK.zoneType = 'none'; local h = UnitSpellHaste; UnitSpellHaste = function() return 17.3 end
+    v = kill({ cry, bless }); assert(T.has(v.notes, WORLD .. "Rallying Cry of the Dragonslayer, Warchief's Blessing / Might of Stormwind."), 'not said: ' .. table.concat(v.notes, ' | '))
+    v = kill({ cry }, true); assert(T.has(v.notes, 'you died') and T.has(v.notes, WORLD .. 'Rallying Cry of the Dragonslayer.'), 'without a second number')
+    C.worldBuff.on = true; v = kill({ cry, bless }); assert(T.has(v.notes, WORLD .. 'Rallying Cry of the Dragonslayer.') and T.has(v.notes, 'The world buff is ticked'), 'ticked: ' .. table.concat(v.notes, ' | '))
+    C.worldBuff.on = false; MOCK.zoneType = nil                                      -- in a raid: they do nothing there
+    v = kill({ cry, bless }); assert(not T.has(v.notes, 'World buffs on you'), 'in a raid')
+    -- read outside with them, dead when the boss died in the raid: only the one that works in a raid
+    MOCK.zoneType = 'none'; MOCK.auras = { cry, { name = 'Spirit of Zandalar', spellId = 24425 } }; WL.doReadCharacter(); MOCK.zoneType = nil; MOCK.dead = true
+    T.pull(); for i = 1, 8 do T.bar('shadowBolt', 2.5) end; T.over(1); T.meter('Ragnaros', 20, 9000); T.calm(); T.wait(3); local e = HI.list()[1]; assert(e and e.oldRead, 'read before the raid'); assert(HI.start()); T.pump()
+    v = HI.view(e); assert(T.has(v.notes, WORLD .. 'Spirit of Zandalar.'), table.concat(v.notes, ' | ')); UnitSpellHaste = h
+  end)
+  MOCK.dead, MOCK.zoneType, MOCK.auras = nil, nil, keepA; WL.cfg = WL.newConfig(); WL.doReadCharacter(); T.clear(); assert(ok, err)`);
+step('dead when the boss died and no character known: it waits for you to live, up to a minute', `T.clear(); local ch = WL.char
+  local function kill() WL.char = nil; T.pull(); for i = 1, 8 do T.bar('shadowBolt', 2.5) end; MOCK.dead = true; MOCK.fire('PLAYER_DEAD'); T.over(1); T.meter('Ragnaros', 20, 9000); T.calm(); T.wait(20) end
+  kill(); assert(#HI.list() == 0, 'settled while dead'); local list = MOCK.meter.sessions; MOCK.meter.sessions = {}; MOCK.dead = nil; MOCK.fire('PLAYER_ALIVE'); T.wait(3)
+  local e = HI.list()[1]; assert(e and e.snap and not e.noSim and e.dps, 'no character: ' .. tostring(e and e.noSim)); assert(T.start()); T.pump(); assert(e.simDps and HI.view(e).secondSays[1]:find('you died', 1, true), 'not simmed')
+  T.clear(); kill(); T.wait(45); e = HI.list()[1]; assert(e and e.noSim and e.noSim:find('Read your character first', 1, true) and e.dps, 'dead for good'); MOCK.dead = nil; WL.char = ch; T.clear()`);
+step('many short fights are spread over the frames: the clock is asked once per fight at least; no number changes', `local tick, n = WL.onTick, 0; local cfg = WL.newConfig(); cfg.fight.duration, cfg.fight.durationVarSec, cfg.fight.durationVarPct = 5, 0, 0
+  local b = WL.BUILD_BY_KEY.wrack_ds; WL.onTick = function() n = n + 1 end
+  local ok, err = pcall(function()
+    local one = WL.simulate(b, 'orc', cfg, { iterations = 30 }); assert(n >= 30, 'asked ' .. n .. ' times in 30 fights'); n = 0
+    local x, y = WL.pairedRun(b, 'orc', cfg, WL.copy(cfg), 30); assert(n >= x.iterations and n > 0, 'What if: asked ' .. n .. ' times')
+    WL.onTick = nil; local two = WL.simulate(b, 'orc', cfg, { iterations = 30 }); local z = WL.pairedRun(b, 'orc', cfg, WL.copy(cfg), 30)
+    for i = 1, 30 do assert(one.dpsList[i] == two.dpsList[i]) end; assert(z.dps == x.dps) end)
+  WL.onTick = tick; assert(ok, err)
+  assert(WL.simulate(b, 'orc', cfg, { iterations = 2 }).dps > 0, 'outside a job')`);
 console.log(host.limits());
 console.log(bad ? 'FAIL: ' + bad + ' steps failed' : 'OK: ' + done + ' steps of the History page\'s data pass');
 process.exit(bad ? 1 : 0);

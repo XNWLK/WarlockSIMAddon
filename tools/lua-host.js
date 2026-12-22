@@ -50,7 +50,7 @@ function newJit(files) {
     for (let at = 0; at < n;) { const k = fs.readSync(fd, b, at, n - at, null); if (!k) throw new Error('LuaJIT ended'); at += k; }
     return b;
   };
-  return function run(code, name) {
+  function run(code, name) {
     const c = Buffer.from(code), m = Buffer.from(name || '=chunk'), h = Buffer.alloc(8);
     h.writeInt32LE(m.length, 0); h.writeInt32LE(c.length, 4);
     const all = Buffer.concat([h, m, c]);
@@ -63,7 +63,14 @@ function newJit(files) {
       case 9: throw new Error('Lua: ' + v.toString());
       default: return null;
     }
+  }
+  // the same process with a new, empty Lua state (about 0.3 s less than a new process); throws when the process is gone
+  run.fresh = () => {
+    const h = Buffer.alloc(8);
+    h.writeInt32LE(-1, 0);
+    try { fs.writeSync(fd, h, 0, 8, null); read(5); } catch (e) { try { fs.closeSync(fd); } catch (e2) { /* closed */ } throw e; }
   };
+  return run;
 }
 // The game's Lua has no jit, ffi, table.unpack ...; `bit` gives unsigned numbers, as in fengari below.
 const JIT_PRELUDE = `
@@ -139,11 +146,15 @@ function mostUpvalues(files) {
   return { n, where };
 }
 
-function newLua() {
+// old: a runner of before that is not needed any more; its process is used again (it must not be asked anything after this).
+function newLua(old) {
   const want = process.env.LUA_HOST || '';
   const files = want === 'fengari' ? false : findJit();
   if (!files && want === 'luajit') throw new Error('LuaJIT is not here (OBS Studio\'s lua51.dll and the C# compiler of Windows are needed)');
-  const run = files ? newJit(files) : newFengari(), loaded = [];
+  let run = null;
+  if (files && old && old.run.fresh) try { old.run.fresh(); run = old.run; } catch (e) { /* its process ended: a new one */ }
+  if (!run) run = files ? newJit(files) : newFengari();
+  const loaded = [];
   run(files ? JIT_PRELUDE : FENGARI_PRELUDE, '=prelude');
   const long = s => { let e = ''; while (s.indexOf(']' + e + ']') >= 0) e += '='; return '[' + e + '[\n' + s + ']' + e + ']'; };
   return {

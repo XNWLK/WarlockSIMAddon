@@ -219,6 +219,31 @@ do
     end
   end
 end
+-- a comma as decimal point (other client languages), a comma between thousands; "Mana" with a capital; healing and damage in
+-- one line: its damage is spell power, once, also beside the game's own stat list, and the line is not "not counted"
+do
+  local STR = { ITEM_MOD_CRIT_SPELL_RATING = 'Improves spell critical strike by %s.', ITEM_MOD_SPELL_POWER = 'Increases spell power by %s.' }
+  local HD = 'Equip: Increases healing done by up to 44 and damage done by up to 15 for all magical spells and effects'
+  local PLAIN = 'Equip: Increases damage and healing done by magical spells and effects by up to 20.'
+  local function item(what, api, lines, want, left)
+    local st, unk = WL.itemStats(api, lines, function(name) return STR[name] or S(name) end, pct)
+    check(what, st, want)
+    n = n + 1; if table.concat(unk, ' / ') ~= (left or '') then bad[#bad + 1] = what .. ', not counted: ' .. table.concat(unk, ' / ') end
+  end
+  item('1,3% crit', nil, { 'Equip: Improves spell critical strike by 1,3%.' }, { crit = 1.3 })
+  item('1,234 spell power', nil, { 'Equip: Increases spell power by 1,234.' }, { sp = 1234 })
+  item('Mana with a capital', nil, { 'Equip: Restores 7 Mana per 5 sec.' }, { mp5 = 7 })
+  item('healing and damage', nil, { HD .. '.' }, { sp = 15 })
+  item('healing and damage, in the stat list too', { ITEM_MOD_SPELL_POWER_SHORT = 15 }, { HD .. '.' }, { sp = 15 })
+  item('healing and damage beside spell power', nil, { PLAIN, HD .. '.' }, { sp = 35 })
+  item('both in the stat list', { ITEM_MOD_SPELL_POWER_SHORT = 35 }, { PLAIN, HD .. '.' }, { sp = 35 })
+  item('only the other one in the stat list', { ITEM_MOD_SPELL_POWER_SHORT = 20 }, { PLAIN, HD .. '.' }, { sp = 35 })
+  item('doubled by day', nil, { HD .. '. This effect is doubled during the Day.' }, { sp = 15 }, 'This effect is doubled during the Day.')
+  item('only in Snowy areas', nil, { HD .. ' while in Snowy areas.' }, {}, HD .. ' while in Snowy areas.')
+  item('for a party', nil, { HD .. ' of all party members within 30 yards.' }, {}, HD .. ' of all party members within 30 yards.')
+  local st = WL.enchantStats('+1,3% Spell Hit / +10 Spirit', S, pct)
+  check('an enchant with a decimal comma', st or {}, { hit = 1.3, spi = 10 })
+end
 -- every equip location maps to slots that exist
 for loc, slots in pairs(WL.ITEM_SLOTS) do n = n + 1; for _, s in ipairs(slots) do if s < 1 or s > 18 then bad[#bad + 1] = loc .. ' slot ' .. s end end end
 return n .. '|' .. table.concat(bad, '\\n')

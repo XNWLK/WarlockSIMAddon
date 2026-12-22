@@ -69,7 +69,7 @@ the window, and its bottom right corner to make it bigger or smaller. It opens o
 | **Items** | The last 10 items you simmed, newest first, with their answer; click one to sim it again. Also: the numbers on your character sheet on or off, the click that sims an item and how many fights it plays. |
 | **Builds** | *Rank builds* plays every build of the website with **your** gear numbers and puts them in order — which build is best for your gear. Your own character, with the talents you have now, is in the list in gold. Click a build for its spells; *Use this rotation* makes its priority list yours. |
 | **Raid setup** | The website's three presets — *Default*, *Self-buffed*, *Full buffs* — or your own raid buffs, debuffs on the boss and consumables (each list opens with a click). The fight: length, 1–3 targets, when cooldowns and trinkets are used, boss type and zone; under *More fight settings* precast, movement, hits taken and latency. |
-| **History** | Your last 10 raid boss kills (world bosses too, no dungeon bosses; wipes are not kept). Open the page and they are simmed with your character and Raid setup as they were then, for the same time. Click a kill: your percentage of the sim, what it cost you (biggest mistake first), DoT uptimes, Life Taps, casts and damage per spell beside the sim's. Your damage comes from the game's own damage meter, so it has to be on. |
+| **History** | Your last 10 raid boss kills (world bosses too, no dungeon bosses; wipes are not kept). Open the page and they are simmed with your character and Raid setup as they were then, for the same time. Click a kill: your percentage of the sim, a second one against the sim with only the buffs you really had, what it cost you (biggest mistake first), DoT uptimes, Life Taps, casts and damage per spell beside the sim's. Your damage comes from the game's own damage meter, so it has to be on. |
 | **Codes** | Paste a settings code or a build code from the website, or make one to open there (*My settings*, *My build*). *My gear* makes a gear code of everything you wear (items and enchants) for the website's gear builder. Loaded builds are listed, each with a *Remove* button. |
 | **Options** | Number of fights, stopping early once the result is exact enough, stat weights on or off, how much of each frame the sim may take, the helper bar (on, where it works, where it sits), the minimap button. |
 
@@ -115,9 +115,10 @@ you can see what was counted.
 - **An item that drops for a roll:** beside the Need / Greed popup there is a small **Sim** button (the popup's item
   icon only takes left clicks, so the right-click does not work there).
 
-Enchants and set bonuses are left out on both sides. A trinket the sim knows brings its "Use:" effect with it; other "Use:"
-and "Chance on hit:" effects are not simulated (the
-panel names them).
+Enchants are left out on both sides. When the item starts or ends a set bonus, the panel shows the item alone, the set
+bonus and the total. An effect the sim knows goes with its item, whatever slot it is in: the new item's is played in the
+fight, and that of the item it replaces is taken out. Any other "Use:", "Equip:" or "Chance on hit:" effect is not simulated,
+and the panel names it.
 
 The click can be changed on the Items page ("Sim an item with": Alt + right-click, Alt + left-click and others, or off) if
 Shift + right-click is taken by another addon or gets in your way.
@@ -144,6 +145,8 @@ Shift + right-click is taken by another addon or gets in your way.
 - **Your numbers are read as they are.** Raid buffs the addon recognises on you are taken off again, so that Raid
   setup alone decides which buffs the sim uses. Anything else that is on you while reading — a flask, food, a weapon stone
   or oil — stays inside your numbers and counts as gear. My DPS lists what it found (hover the line under your name).
+  World buffs (Rallying Cry of the Dragonslayer, Songflower Serenade, Spirit of Zandalar and the others) are taken off
+  as well and are not counted; Warchief's Blessing / Might of Stormwind counts only when you tick it in Raid setup.
 - **Level 60.** The sim plays level-60 spells against a level-63 boss. Below level 60 the DPS shown is what a level 60
   Warlock with your numbers would do, not what you do now; item and stat comparisons still give a rough idea (hit counts
   for more there than against enemies of your own level).

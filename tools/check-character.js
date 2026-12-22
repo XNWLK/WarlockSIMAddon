@@ -548,6 +548,49 @@ do
       end
     end
   end
+  -- World buffs on you (Xn, 2026-12-22): the sheet with them on, made from known gear, gives that gear back. One by one, several
+  -- at once, and Songflower with Blessing of Kings (its 15 to all stats are raised by it too; the crit of the Intellect goes once).
+  local cpi = WL.DEFAULT_CONFIG.combat.critPerInt
+  local worlds = { { 'rallyingCry', sp = 80, crit = 10 }, { 'rallyingCryCrit', crit = 10 }, { 'fengus', sp = 115 }, { 'songflower', crit = 5, all = 15 }, { 'slipkik', crit = 3 }, { 'moldar', sta = 1.15 },
+    { 'zandalar', int = 1.15, spi = 1.15, sta = 1.15 }, { 'saygeInt', int = 1.1 }, { 'saygeSpi', spi = 1.1 }, { 'saygeSta', sta = 1.1 }, { 'saygeDamage' }, {}, { 'gone', 7, true },
+    { 'rallyingCry', 'songflower', 'fengus', sp = 195, crit = 15, all = 15 },
+    { 'rallyingCry', 'fengus', 'songflower', 'slipkik', 'moldar', 'zandalar', 'saygeInt', sp = 195, crit = 18, all = 15, int = 1.15 * 1.1, spi = 1.15, sta = 1.15 * 1.15 } }
+  for _, bk in ipairs({ 'wrack_ds', 'destro_incin_succ' }) do
+    local build = WL.copy(WL.BUILD_BY_KEY[bk]); build.oil = 'none'
+    for _, race in ipairs({ 'human', 'gnome' }) do
+      for bi, buffs in ipairs({ {}, { blessingOfKings = true }, buffSets[2] }) do
+        for _, w in ipairs(worlds) do
+          local with = WL.copy(gears[2]); for _, f in ipairs({ 'int', 'spi', 'sta' }) do with[f] = with[f] + (w.all or 0) end
+          local bare, sheet = sheetOf(build, race, config(gears[2], buffs, {})), sheetOf(build, race, config(with, buffs, {}))
+          for _, f in ipairs({ 'int', 'spi', 'sta' }) do sheet[f] = sheet[f] * (w[f] or 1) end
+          for _, f in ipairs({ 'sp', 'spShadow', 'spFire' }) do sheet[f] = sheet[f] + (w.sp or 0) end
+          sheet.crit = bare.crit + (w.crit or 0) + (sheet.int - bare.int) * cpi
+          local g = WL.gearFromSheet(sheet, { raceKey = race, talents = build.talents, pet = build.pet, sacrifice = build.sacrifice, buffs = buffs, world = { unpack(w) } })
+          for _, f in ipairs(fields) do
+            n = n + 1
+            if math.abs(g[f] - gears[2][f]) > 0.001 then bad[#bad + 1] = 'world buffs ' .. tostring(w[1]) .. ' (' .. #w .. ') ' .. bk .. ' ' .. race .. ' buffs ' .. bi .. ' ' .. f .. ': ' .. tostring(g[f]) .. ' instead of ' .. tostring(gears[2][f]) end
+          end
+        end
+      end
+    end
+  end
+  for _, junk in ipairs({ 'x', 5, true }) do n = n + 1; if WL.worldBuffStats(junk) ~= nil then bad[#bad + 1] = 'a broken saved list of world buffs: ' .. tostring(junk) end end
+  -- a zone trinket's bonus on the sheet while reading: its Spell Pierce and mana per 5 s come off as its spell power does
+  do
+    local b = WL.BUILD_BY_KEY.wrack_ds
+    local s = sheetOf(b, 'gnome', config(gears[2], {}, {}))
+    local g = WL.gearFromSheet(s, { raceKey = 'gnome', talents = b.talents, pet = b.pet, sacrifice = b.sacrifice, buffs = {}, situSp = 15, situPierce = 7, situMp5 = 10 })
+    n = n + 1; if math.abs(g.sp - gears[2].sp + 15) > 0.001 or math.abs(g.pierce - gears[2].pierce + 7) > 0.001 or math.abs(g.mp5 - gears[2].mp5 + 10) > 0.001 then bad[#bad + 1] = 'zone bonuses taken off: ' .. g.sp .. ' ' .. g.pierce .. ' ' .. g.mp5 end
+  end
+  -- the pieces of a set counted from other items than the effects (an item sim: the new item with your sets as they were)
+  do
+    local was, new = { items = { [13] = 17064 } }, { trinket1 = 17064, trinket2 = 278476, items = { [13] = 17064, [14] = 278476 } }
+    local full, alone = WL.wornGearBuilder(new), WL.wornGearBuilder(new, was)
+    local c = function(gb) return { gearBuilder = gb } end
+    n = n + 1; if #WL.setEquipFx(c(full)) == #WL.setEquipFx(c(alone)) then bad[#bad + 1] = 'Scale of the Gods: the set as it was still has its bonus' end
+    n = n + 1; if #WL.equippedTrinkets(c(full)) ~= #WL.equippedTrinkets(c(alone)) then bad[#bad + 1] = 'Scale of the Gods: the new trinket is not in' end
+    n = n + 1; if WL.fxKey(c(full)) == WL.fxKey(c(alone)) then bad[#bad + 1] = 'Scale of the Gods: the same cache key' end
+  end
   local build = WL.copy(WL.BUILD_BY_KEY.wrack_ds); build.oil = 'none'
   local function stats(buffs, cons) return WL.computeStats(build, 'human', config(gears[2], buffs, cons)) end
   local function same(got, want, what) n = n + 1; if math.abs(got - want) > 0.001 then bad[#bad + 1] = what .. ': ' .. got .. ' instead of ' .. want end end

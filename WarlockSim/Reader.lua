@@ -45,6 +45,12 @@ local BUFF_NAMES = {
   moonkinAura = { 'Moonkin Aura', 'Moonkin Form', 'Leader of the Pack' },   -- sim v283: either Druid's aura, 3% crit; they do not add up
   atieshWarlock = {}, atieshMage = {}, atieshDruid = {},
 }
+-- The same buffs under other spell ids: the group versions (a name of their own) and the auras a totem or a form puts on
+-- you, from the client's data. With them the names are known in every language of the game: a lower rank has the same name.
+local BUFF_IDS = {
+  arcaneIntellect = { 23028 }, markOfTheWild = { 21849, 21850 }, fortitude = { 21562, 21564 }, divineSpirit = { 27681 },
+  blessingOfKings = { 25898 }, blessingOfWisdom = { 25894, 25918 }, manaSpring = { 5677, 10491, 10493, 10494 }, moonkinAura = { 24907, 24932 },
+}
 -- The Atiesh auras share one name, so only their spell id tells them apart. Blood Pact is not looked for: it can be
 -- your own Imp's, which the sim does not add, so it stays part of your numbers.
 local ID_ONLY = { atieshWarlock = true, atieshMage = true, atieshDruid = true }
@@ -60,19 +66,99 @@ end
 local PREPULL_AURA = { [13937] = 18264 }                   -- Headmaster's Charge
 -- Items whose bonus is a buff of its own on you only while it holds (sim v283; spell ids from the game's data) -> that spell:
 -- Fang of the Forlorn in Snowy areas, Black Horn Necklace in cities, Legwraps of Gathering Flame after 5 s without moving.
-local SITU_AURA = { [278223] = 1306905, [279863] = 1320332, [278970] = 1309243 }
+-- The zone trinkets the same way: each has a spell of its own for its bonus in Forest / Grassland (Briarwood Reed: Swamp)
+-- beside the one that always counts. By id only: both spells of an item have the same name.
+local SITU_AURA = { [278223] = 1306905, [279863] = 1320332, [278970] = 1309243,
+  [12930] = 1318327, [270225] = 1318002, [270276] = 1318003,                           -- spell power
+  [21565] = 1317444, [21566] = 1315971,                                                -- Spell Pierce
+  [271903] = 1318132, [271905] = 1316054, [272059] = 1316056, [272061] = 1318125 }     -- mana per 5 s
 
--- The buffs on you: a list of { name, id }.
+-- The buffs on you: a list of { name, id }, and whether they could be read. One whose name the game hides is kept by its id;
+-- the third value counts those with neither.
 local function readAuras()
-  local list = {}
+  local list, hidden = {}, 0
   if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return list, false end
   for i = 1, 80 do
     local a = try(C_UnitAuras.GetAuraDataByIndex, 'player', i, 'HELPFUL')
     if type(a) ~= 'table' then break end
     local name, id = a.name, a.spellId
-    if type(name) == 'string' and not isSecret(name) then list[#list + 1] = { name = name, id = num(id) } end
+    if isSecret(name) or type(name) ~= 'string' then name = nil end
+    id = num(id)
+    if name or id then list[#list + 1] = { name = name, id = id } else hidden = hidden + 1 end
   end
-  return list, true
+  return list, true, hidden
+end
+
+-- Is a buff on you that ends within `within` seconds? The seconds until the last of them is gone, 0 when there is none, nil
+-- when the game does not show it.
+function WL.shortBuffs(within)
+  local get, left = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex, 0
+  if not get then return nil end
+  for i = 1, 80 do
+    local ok, a = pcall(get, 'player', i, 'HELPFUL')
+    if not ok or isSecret(a) then return nil end
+    if type(a) ~= 'table' then break end
+    if isSecret(a.expirationTime) then return nil end
+    local s = (num(a.expirationTime) or 0) - GetTime()
+    if s > left and s <= within then left = s end
+  end
+  return left
+end
+-- The demon that is out now (the sim's key), or nil.
+function WL.demonOut()
+  local guid = try(UnitExists, 'pet') and try(UnitGUID, 'pet')
+  if type(guid) ~= 'string' or isSecret(guid) then return nil end
+  local _, _, _, _, _, npc = strsplit('-', guid)
+  return PET_BY_NPC[npc or '']
+end
+
+-- The world buffs on you (WL.WORLD_BUFFS): `on` = the keys of those that count, `idle` = the names of those that do nothing
+-- here, and `used` = { [index in auras] = true }. inRaid: you are in a raid instance: only one whose hidden aura with the
+-- stats is on you counts there, and one whose text names no raid. Both spells of one buff on you count once.
+function WL.worldBuffsOnYou(auras, inRaid)
+  local on, idle, used, known, had = {}, {}, {}, {}, {}
+  for _, w in ipairs(WL.WORLD_BUFFS) do for _, id in ipairs({ w.outer, w.outer2 or w.outer, w.inner or w.outer }) do known[id] = true end end
+  for _, w in ipairs(WL.WORLD_BUFFS) do
+    local own, seen, works = spellName(w.outer), false, false
+    for i, a in ipairs(type(auras) == 'table' and auras or {}) do
+      local named = not w.byId and not known[a.id or 0] and a.name ~= nil and (a.name == w.name or a.name == own)
+      if (w.inner and a.id == w.inner) or a.id == w.outer or (w.outer2 and a.id == w.outer2) or named then
+        seen, used[i] = true, true
+        if a.id == w.inner or w.anywhere or not inRaid then works = true end
+      end
+    end
+    if seen and not had[w.name] then
+      had[w.name] = true
+      if works then on[#on + 1] = w.key else idle[#idle + 1] = w.name end
+    end
+  end
+  return on, idle, used
+end
+-- What was taken off for them, in words: "Rallying Cry of the Dragonslayer (80 spell power, 10% crit)".
+local STAT_NAMES = { { 'int', 'Intellect' }, { 'spi', 'Spirit' }, { 'sta', 'Stamina' } }
+local function worldBuffWords(w)
+  local p, pct = {}, w.pct or {}
+  if w.sp then p[#p + 1] = w.sp .. ' spell power' end
+  if w.critPct then p[#p + 1] = w.critPct .. '% crit' end
+  if w.all then p[#p + 1] = w.all .. ' to all stats' end
+  if pct.int and pct.int == pct.spi and pct.int == pct.sta then p[#p + 1] = pct.int .. '% of all stats'
+  else for _, s in ipairs(STAT_NAMES) do if pct[s[1]] then p[#p + 1] = pct[s[1]] .. '% ' .. s[2] end end end
+  return w.name .. ' (' .. table.concat(p, ', ') .. ')'
+end
+local function worldBuffNotes(notes, on, idle, blessing)
+  local is, off = {}, {}
+  for _, k in ipairs(on) do is[k] = true end
+  for _, w in ipairs(WL.WORLD_BUFFS) do
+    if is[w.key] and w.damage then
+      notes[#notes + 1] = w.name .. ' is on you: its ' .. w.damage .. '% damage is in none of your numbers, so there was nothing to take off. It is not counted.'
+    elseif is[w.key] then off[#off + 1] = worldBuffWords(w) end
+  end
+  if #off > 0 then notes[#notes + 1] = 'World buffs on you, taken off your numbers and not counted: ' .. table.concat(off, ', ') .. '.' end
+  if blessing then
+    local c = WL.DEFAULT_CONFIG.consumables.worldBuff
+    notes[#notes + 1] = c.name .. ' is on you and was taken off your numbers. It counts only when you tick it in Raid setup (' .. c.cat .. ').'
+  end
+  if #idle > 0 then notes[#notes + 1] = 'World buffs that do nothing in a raid, so nothing was taken off: ' .. table.concat(idle, ', ') .. '.' end
 end
 
 -- The consumables of the Raid setup that can be in your character sheet's numbers: potions, runes and explosives are used
@@ -278,26 +364,28 @@ function WL.readCharacter()
 
   -- demon
   if try(UnitExists, 'pet') then
-    local guid = try(UnitGUID, 'pet')
-    raw.petGUID = guid
-    if type(guid) == 'string' then
-      local _, _, _, _, _, npc = strsplit('-', guid)
-      c.pet = PET_BY_NPC[npc or '']
+    raw.petGUID = try(UnitGUID, 'pet')
+    if type(raw.petGUID) == 'string' then
+      c.pet = WL.demonOut()
       if not c.pet then notes[#notes + 1] = 'Your pet is not a demon the sim knows; it is left out.' end
     end
   end
 
   -- buffs on you
-  local auras, aurasOk = readAuras()
+  local auras, aurasOk, hidden = readAuras()
   raw.auras = auras
-  if not aurasOk then notes[#notes + 1] = 'The buffs on you could not be read: buffs that give stats count as part of your gear.' end
+  local inside, zone = try(IsInInstance)
+  local inRaid = inside ~= nil and not isSecret(zone) and zone == 'raid'
   local buffs, used = {}, {}
   for key, names in pairs(BUFF_NAMES) do
     local b = WL.DEFAULT_CONFIG.buffs[key]
     local own = b and not ID_ONLY[key] and spellName(b.id)
+    local ids, idNames = BUFF_IDS[key] or {}, {}
+    for j = 1, #ids do idNames[j] = spellName(ids[j]) end
     for i = 1, #auras do
       local a = auras[i]
       local hit = (b and a.id == b.id) or (own and a.name == own)
+      for j = 1, #ids do if a.id == ids[j] or (a.name and a.name == idNames[j]) then hit = true end end
       if not hit then for j = 1, #names do if a.name == names[j] then hit = true end end end
       if hit and b then buffs[key] = true; used[i] = true end
     end
@@ -333,21 +421,32 @@ function WL.readCharacter()
       end
     end
   end
-  -- the spell power of such bonuses that was in the sheet's numbers while reading: taken off (WL.gearFromSheet), the fight
-  -- adds it where it holds. Night has no buff of its own (Moonwoven Leggings): the game says whether it is day.
-  local situSp = 0
+  -- the spell power (zone trinkets: also Spell Pierce, mana per 5 s) of such bonuses that was in the sheet's numbers while
+  -- reading: taken off (WL.gearFromSheet), the fight adds it where it holds. Night has no buff of
+  -- its own (Moonwoven Leggings): the game says whether it is day.
+  local situ = { sp = 0, pierce = 0, mp5 = 0 }
+  local function addSitu(e) for k in pairs(situ) do situ[k] = situ[k] + (e[k] or 0) end end
   local isDay = C_DateAndTime and C_DateAndTime.IsDayTime and try(C_DateAndTime.IsDayTime)
   for inv = 1, 18 do
     local id = num((try(GetInventoryItemID, 'player', inv)))
-    local e = id and WL.ITEM_FX[id] and WL.ITEM_FX[id].equip
-    if e and e.sp then
-      if e.night and isDay == false then situSp = situSp + e.sp end
-      if SITU_AURA[id] then for i = 1, #auras do if auras[i].id == SITU_AURA[id] then situSp = situSp + e.sp; used[i] = true; break end end end
+    local fx = id and (WL.ITEM_FX[id] or WL.TRINKET_FX[id])
+    local e = fx and fx.equip
+    if e then
+      if e.night and isDay == false then addSitu(e) end
+      if SITU_AURA[id] then for i = 1, #auras do if auras[i].id == SITU_AURA[id] then addSitu(e); used[i] = true; break end end end
     end
   end
+  -- the world buffs on you: taken off (WL.gearFromSheet), never added by the sim
+  local world, idle, wused = WL.worldBuffsOnYou(auras, inRaid)
+  for i in pairs(wused) do used[i] = true end
   local others = {}
-  for i = 1, #auras do if not used[i] then others[#others + 1] = auras[i].name end end
+  for i = 1, #auras do
+    if not used[i] then
+      if auras[i].name then others[#others + 1] = auras[i].name else hidden = hidden + 1 end
+    end
+  end
   c.otherAuras = others
+  if not aurasOk or hidden > 0 then notes[#notes + 1] = (aurasOk and 'Some of the' or 'The') .. ' buffs on you could not be read: buffs that give stats count as part of your gear.' end
 
   -- weapon: what it is (for /wsim dump) and a temporary effect on it (stone, oil)
   if itemID and C_Item and C_Item.GetItemInfoInstant then
@@ -375,17 +474,24 @@ function WL.readCharacter()
   -- Blasted Lands items and the Rumsey Rums do: it stays in your numbers like a flask.
   -- The world buff (sim v268) is taken off too: its 15% is a speed of its own in the sim (your demon gets it as well, your
   -- gear's haste it does not), so the haste read above is divided by it (WL.gearFromSheet), and its health and mana per 5 s
-  -- come off; the sim adds it back. Its tooltip says it does nothing in a raid instance: when the haste read is below its
-  -- 15% it is not working on you, so it is not counted as on you (nothing of it is in your numbers then).
+  -- come off; it counts again only when it is ticked in Raid setup (WL.consumablesRead). Its tooltip says it does nothing in
+  -- a raid instance: there (without its hidden aura on you), or when the haste read is below its 15%, it is not working on
+  -- you, so it is not counted as on you (nothing of it is in your numbers then).
   c.cons = WL.consumablesOnYou(auras)
-  local takenOff = {}
+  local takenOff, blessing = {}, false
+  local works = not inRaid
+  for i = 1, #auras do if auras[i].id == 1304594 or auras[i].id == 1304678 then works = true end end   -- its hidden aura, the one with the stats
   for i = #c.cons, 1, -1 do
     local x = WL.DEFAULT_CONFIG.consumables[c.cons[i]]
-    if x.speedPct and (sheet.haste or 0) < x.speedPct - 0.01 then table.remove(c.cons, i)
-    elseif x.elixirStats or x.critGroup or x.speedPct then takenOff[c.cons[i]] = true end
+    if x.speedPct and (not works or (sheet.haste or 0) < x.speedPct - 0.01) then
+      if not works then idle[#idle + 1] = x.name end
+      table.remove(c.cons, i)
+    elseif x.elixirStats or x.critGroup or x.speedPct then takenOff[c.cons[i]] = true; blessing = blessing or x.speedPct ~= nil end
   end
+  worldBuffNotes(notes, world, idle, blessing)
 
-  c.state = { situSp = situSp ~= 0 and situSp or nil, raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, prepull = prepull, hitHasSuppression = true }
+  c.state = { situSp = situ.sp ~= 0 and situ.sp or nil, situPierce = situ.pierce ~= 0 and situ.pierce or nil, situMp5 = situ.mp5 ~= 0 and situ.mp5 or nil,
+              world = #world > 0 and world or nil, raceKey = c.raceKey, talents = c.talents, pet = c.pet, sacrifice = c.sacrifice, buffs = buffs, consumables = takenOff, prepull = prepull, hitHasSuppression = true }
   -- hitHasSuppression: seen in the game (Xn's dump 2026-12-03, Suppression 5/5): GetSpellHitModifier() = 5 is the talent,
   -- GetCombatRatingBonus(CR_HIT_SPELL) = 3.8 the items (1.8 + 1 + 1). Before v0.19.6 the sim added Suppression a second time.
   return c

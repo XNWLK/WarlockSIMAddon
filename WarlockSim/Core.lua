@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.19.27'
+WL.VERSION = '0.20.0'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -37,6 +37,16 @@ function WL.newConfig()
   return cfg
 end
 
+-- What you pick on My DPS (the rotation, the demon, the sacrificed demon, the stone) is kept for each character
+-- (chars[you].choice); options holds the one of the character you play. template nil: automatic, the closest build.
+local CHOICE = { template = false, pet = 'auto', sacrifice = 'auto', stone = 'sheet' }
+local function choiceOf(t)
+  local c = {}
+  for k, v in pairs(CHOICE) do c[k] = type(t[k]) == 'string' and t[k] or v or nil end
+  return c
+end
+local openChars, openName                                 -- the character whose saved things are in use (WL.charStore)
+
 local function initDB()
   WarlockSimDB = type(WarlockSimDB) == 'table' and WarlockSimDB or {}
   local db = WarlockSimDB
@@ -52,6 +62,8 @@ local function initDB()
   for k, v in pairs(DEFAULT_OPTIONS) do if db.options[k] == nil then db.options[k] = v end end
   db.builds = type(db.builds) == 'table' and db.builds or {}        -- imported build codes: { { code = 'WFB1:...' }, ... }
   db.chars = type(db.chars) == 'table' and db.chars or {}
+  if type(db.choiceShared) ~= 'table' then db.choiceShared = choiceOf(db.options) end   -- up to v0.19.27 one choice for all your Warlocks: each takes it over once
+  openChars, openName = nil, nil
   WL.db = db
   WL.cfg = WL.newConfig()
   if type(db.settings) == 'table' then pcall(WL.applySettings, WL.cfg, copy(db.settings)) end
@@ -82,7 +94,12 @@ function WL.loadImported()
     if b then b.key = 'import' .. i; b.imported = true; b.slot = i; WL.imported[#WL.imported + 1] = b end
   end
 end
-function WL.saveSettings() if WL.db then WL.db.settings = copy(WL.settingsSnapshot(WL.cfg)) end end
+function WL.saveSettings()
+  if not WL.db then return end
+  WL.db.settings = copy(WL.settingsSnapshot(WL.cfg))
+  local e = WL.charStore(true)
+  if e then e.choice = choiceOf(WL.db.options) end
+end
 
 -- Every build a priority list can be taken from: the sim's ready builds, then the imported ones.
 function WL.templates()
@@ -108,14 +125,17 @@ function WL.addImportedBuild(code)
 end
 
 -- Removes one loaded build (its place in WarlockSimDB.builds). The builds after it move up one place, and so does the
--- rotation picked from one of them; the removed one, if picked, goes back to the closest ready build.
+-- rotation picked from one of them (by any of your characters); the removed one, if picked, goes back to automatic.
 function WL.removeImportedBuild(slot)
   if not WL.db.builds[slot] then return nil end
-  local picked = WL.db.options.template
   table.remove(WL.db.builds, slot)
   WL.loadImported()
-  local n = type(picked) == 'string' and tonumber(picked:match('^import(%d+)$'))
-  if n == slot then WL.db.options.template = nil elseif n and n > slot then WL.db.options.template = 'import' .. (n - 1) end
+  local function move(c)
+    local n = type(c) == 'table' and type(c.template) == 'string' and tonumber(c.template:match('^import(%d+)$'))
+    if n == slot then c.template = nil elseif n and n > slot then c.template = 'import' .. (n - 1) end
+  end
+  move(WL.db.options); move(WL.db.choiceShared)
+  for _, e in pairs(WL.db.chars) do if type(e) == 'table' then move(e.choice) end end
   return true
 end
 
@@ -125,7 +145,7 @@ local PRESET_GROUPS = { 'buffs', 'debuffs', 'consumables' }
 -- "None" (Xn, 2026-12-18: "i will add a 'none' button for buffs and cons"): nothing ticked at all, the addon's own preset
 -- next to the website's (not in WL.BUFF_PRESETS, which is generated).
 WL.PRESET_NONE = { key = 'none', name = 'None', buffs = {}, debuffs = {}, consumables = {},
-  tip = 'No raid buffs, no boss debuffs, no consumables: only your character as it is (what was on you when you were read stays in your numbers).' }
+  tip = 'No raid buffs, no boss debuffs, no consumables: only your character as it is. A flask, food or oil that was on you when you were read stays in your numbers; raid buffs and world buffs are taken off.' }
 local function presetList()
   local list = { WL.PRESET_NONE }
   for _, p in ipairs(WL.BUFF_PRESETS or {}) do list[#list + 1] = p end
@@ -158,6 +178,22 @@ function WL.presetNow()
   end
   return nil
 end
+-- Is ticked right now what the sim starts with (no preset: a new user has not chosen anything yet)?
+function WL.startingSetup()
+  for _, g in ipairs(PRESET_GROUPS) do
+    for k, x in pairs(WL.cfg[g]) do
+      local d = WL.DEFAULT_CONFIG[g][k]
+      if (x.on and true or false) ~= (d and d.on and true or false) then return false end
+    end
+  end
+  return true
+end
+-- The Raid setup in a few words, with the fight's length: shown with every result.
+function WL.setupWords()
+  local p = WL.presetNow()
+  local name = p and (p.key == 'none' and 'No buffs' or p.key == 'default' and 'Default buffs' or p.name) or WL.startingSetup() and 'Starting setup' or 'Own setup'
+  return string.format('%s, %d s', name, math.floor((WL.cfg.fight.duration or 0) + 0.5))
+end
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- the character as the sim plays it
@@ -165,9 +201,10 @@ end
 function WL.raceKey() return (WL.char and WL.char.raceKey) or WL.db.options.race or 'human' end
 
 -- What the consumables that were on you when you were read (ch.cons; they are in your numbers) mean for the ones ticked in
--- `base`. Returns on = { key = true }: to switch on (your numbers are without them: ch.state.consumables); off = { key =
--- true }: to switch off, as one of its kind is in your numbers; and of those the ticked ones, as lists of keys: the same
--- one was on you; another of its kind was.
+-- `base`. Returns on = { key = true }: to switch on (your numbers are without them: ch.state.consumables); not the world
+-- buff: it is taken off your numbers as well, but counts only when it is ticked (Xn, 2026-12-22); off = { key = true }: to
+-- switch off, as one of its kind is in your numbers; and of those the ticked ones, as lists of keys: the same one was on
+-- you; another of its kind was.
 function WL.consumablesRead(ch, base)
   local on, off, same, other = {}, {}, {}, {}
   local C = type(base) == 'table' and base.consumables
@@ -180,7 +217,8 @@ function WL.consumablesRead(ch, base)
   end
   for _, k in ipairs(WL.CONSUMABLE_ORDER) do
     local c = C[k]
-    if c and mine[k] and st[k] == true then on[k] = true
+    if c and mine[k] and st[k] == true then
+      if c.cat ~= 'World buff' then on[k] = true end
     elseif c and groups[c.group or ''] then
       off[k] = true
       if c.on then local list = mine[k] and same or other; list[#list + 1] = k end
@@ -292,16 +330,90 @@ function WL.sacrificeWarning(b, tpl)
   end
   return nil
 end
--- What is kept per character between sessions (WarlockSimDB.chars["Name-Realm"]): the character as last read and the
--- numbers on the character sheet, so both are there at once after a /reload or a login.
+-- What is kept per character between sessions (WarlockSimDB.chars["Name"]): the character as last read, the numbers on
+-- the character sheet, the item sims, the boss kills and the choices on My DPS, so all are there after a /reload or a login.
+-- By the name alone: there is one realm, and what Forever gives as its name is the server you are on just now (another one
+-- at the next login, often nothing yet at login). nil while the game does not know your name yet.
 function WL.charKey()
-  local ok, name, realm = pcall(function() return UnitName('player'), GetRealmName() end)
-  if not ok or type(name) ~= 'string' or (issecretvalue and issecretvalue(name)) then return nil end
-  return name .. '-' .. tostring(realm)
+  local ok, name = pcall(UnitName, 'player')
+  if not ok or type(name) ~= 'string' or (issecretvalue and issecretvalue(name)) or name == '' or name == _G['UNKNOWNOBJECT'] then return nil end
+  return name
+end
+local MAX_KEPT = 10                                        -- boss kills and item sims (as History.lua and ItemUI.lua keep them)
+local function goodNumber(v) return type(v) == 'number' and v == v and v or nil end
+-- Up to v0.19.27 the key was "Name-Realm", so a character could have several entries. They become one: the kills by their
+-- time and the item sims without doubles, everything else from the entry whose character was read last. The entries as
+-- they were stay in WarlockSimDB.charsOld (a later version can drop it).
+local function joinCharacter(db, name)
+  local list, old = {}, false
+  for key, e in pairs(db.chars) do
+    if type(key) == 'string' and key:match('^[^%-]*') == name then   -- a name has no "-"
+      list[#list + 1] = { key = key, e = e, at = type(e) == 'table' and type(e.char) == 'table' and goodNumber(e.char.readAt) or 0 }
+      old = old or key ~= name
+    end
+  end
+  if not old then return end
+  table.sort(list, function(a, b) if a.at ~= b.at then return a.at > b.at end; return a.key < b.key end)
+  local new, kills, killAt, items, itemSeen = {}, {}, {}, {}, {}
+  for i = 1, #list do
+    local e = type(list[i].e) == 'table' and copy(list[i].e) or {}
+    for _, h in pairs(type(e.history) == 'table' and e.history or {}) do
+      if type(h) == 'table' and h.v == 1 and type(h.name) == 'string' and goodNumber(h.at) and goodNumber(h.seconds) then
+        local id = h.at .. h.name
+        local n = killAt[id]
+        if not n then n = #kills + 1; killAt[id] = n; kills[n] = h
+        elseif h.sim and not kills[n].sim then kills[n] = h end   -- the same kill: the one that is simmed already
+      end
+    end
+    for _, x in ipairs(type(e.items) == 'table' and e.items or {}) do
+      if type(x) == 'table' and type(x.link) == 'string' then
+        local id = x.link .. (x.worn and '|worn' or '')
+        if not itemSeen[id] and #items < MAX_KEPT then itemSeen[id] = true; items[#items + 1] = x end
+      end
+    end
+    for k, v in pairs(e) do if new[k] == nil or (type(v) == 'table' and type(new[k]) ~= 'table') then new[k] = v end end
+  end
+  table.sort(kills, function(a, b) if a.at ~= b.at then return a.at > b.at end; return a.name < b.name end)
+  for i = #kills, MAX_KEPT + 1, -1 do kills[i] = nil end
+  new.history, new.items = kills, items
+  -- all is ready: only now are the saved entries changed
+  db.charsOld = type(db.charsOld) == 'table' and db.charsOld or {}
+  for i = 1, #list do
+    local key, n = list[i].key, 1
+    while db.charsOld[key] ~= nil do n = n + 1; key = list[i].key .. ' (' .. n .. ')' end
+    db.charsOld[key] = list[i].e
+    db.chars[list[i].key] = nil
+  end
+  db.chars[name] = new
+end
+-- The choice of a character that was used before each had its own: the one for all, but without its rotation when that is
+-- the closest build anyway (automatic does the same), or another Warlock's (yours has other talents).
+local function sharedChoice(db, name, e)
+  local c = choiceOf(db.choiceShared)
+  local ch, tpl = type(e.char) == 'table' and e.char, WL.findTemplate(c.template)
+  if not (tpl and ch and type(ch.talents) == 'table') then return c end
+  local others = false
+  for key in pairs(db.chars) do if tostring(key):match('^[^%-]*') ~= name then others = true end end
+  if WL.bestTemplate(ch.talents, WL.templates(), ch.pet) == c.template or (others and not WL.helper.match(ch.talents, tpl)) then c.template = nil end
+  return c
+end
+-- Once after each start, as soon as the game knows your name: before anything of your character is used.
+local function openCharacter(db, name)
+  openChars, openName = db.chars, name
+  local ok, err = pcall(joinCharacter, db, name)
+  if not ok then WL.lastError = 'saved characters: ' .. tostring(err) end
+  local e, c = db.chars[name], nil
+  if type(e) == 'table' then
+    if type(e.choice) == 'table' then c = e.choice
+    else ok, c = pcall(sharedChoice, db, name, e); if not ok then c = db.choiceShared end end
+  end
+  c = choiceOf(c or {})
+  for k in pairs(CHOICE) do db.options[k] = c[k] end
 end
 function WL.charStore(create)
   local key = WL.db and WL.charKey()
   if not key then return nil end
+  if openChars ~= WL.db.chars or openName ~= key then openCharacter(WL.db, key) end
   local e = WL.db.chars[key]
   if type(e) ~= 'table' then
     if not create then return nil end
@@ -314,8 +426,8 @@ local function saveCharacter(ch)
   if not e then return end
   local keep = {}
   for k, v in pairs(ch) do if k ~= 'raw' and k ~= 'restored' then keep[k] = v end end   -- `raw` (what the game returned) only goes into /wsim dump
-  keep.simCommit = WL.SIM_COMMIT                                       -- the rules it was read under
-  e.char = copy(keep)
+  keep.simCommit, keep.version = WL.SIM_COMMIT, WL.VERSION              -- the rules it was read under (a new version can read it differently: world buffs)
+  e.char, e.outdated = copy(keep), nil
 end
 -- The consumables of a saved character, made safe: keys the sim has, and as "the sim adds it" only what was on you. One saved
 -- before they were kept: worked out from the names of the buffs that were on you (all of them stay in the numbers).
@@ -338,11 +450,11 @@ end
 -- The character as last read, put back after a /reload or a login. Its gear numbers are worked out again from the saved
 -- sheet numbers (so a newer version of the addon uses its own rules); anything that does not fit any more is dropped.
 -- A character read under other game rules (a Forever patch the sim follows since) is dropped too: the sheet itself may
--- have changed with that patch, so it is read again.
+-- have changed with that patch, so it is read again - by itself, a few seconds after the login (e.outdated: readAfterUpdate).
 local function restoreCharacter()
   local e = WL.charStore(false)
   if not (e and type(e.char) == 'table' and e.char.class == 'WARLOCK' and type(e.char.sheet) == 'table' and type(e.char.state) == 'table') then return end
-  if e.char.simCommit ~= WL.SIM_COMMIT then e.char = nil; return end
+  if e.char.simCommit ~= WL.SIM_COMMIT or e.char.version ~= WL.VERSION then e.char, e.outdated = nil, true; return end
   local ch = copy(e.char)
   ch.raw, ch.notes, ch.restored = {}, type(ch.notes) == 'table' and ch.notes or {}, true
   local ok = pcall(function()
@@ -354,13 +466,85 @@ local function restoreCharacter()
   end)
   if not ok then WL.char = nil; e.char = nil end
 end
-function WL.doReadCharacter()
+-- A reading nobody asked for (the helper's, the one after an update) must not make a good character worse. With the same
+-- talents: nothing out and nothing sacrificed is a demon that is away for a moment (you ride, you fly, you died), so the
+-- demon and the sacrifice stay those of before; with Demonic Pact also the demon beside the one you just sacrificed.
+local function keepDemon(ch, old)
+  if not old or ch.pet then return end
+  for k, v in pairs(ch.talents) do if (old.talents[k] or 0) ~= v then return end end
+  for k, v in pairs(old.talents) do if (ch.talents[k] or 0) ~= v then return end end
+  if not ch.sacrifice then ch.pet, ch.sacrifice, ch.sacrificeAura = old.pet, old.sacrifice, old.sacrificeAura
+  elseif (ch.talents.demonicPact or 0) > 0 and old.pet ~= ch.sacrifice then ch.pet = old.pet end
+end
+local function deadNow()
+  local ok, v = pcall(UnitIsDeadOrGhost or function() end, 'player')
+  return ok and not (issecretvalue and issecretvalue(v)) and v == true
+end
+-- How many seconds such a reading had better wait (0: read now): while a buff on you ends within a minute (a trinket,
+-- Berserking, Power Infusion) its spell power would count as your gear's. When the game hides the buffs: until 30 s after
+-- the fight. out: seconds out of combat; waited: seconds it has waited out of combat - after two minutes it is read anyway.
+local SHORT_BUFF, HIDDEN_WAIT, PATIENCE = 60, 30, 120
+function WL.waitToRead(out, waited)
+  if waited >= PATIENCE then return 0 end
+  local left = WL.shortBuffs(SHORT_BUFF)
+  if not left then return math.max(0, HIDDEN_WAIT - out) end
+  return math.min(left, PATIENCE - waited)
+end
+-- Only which demon is out or sacrificed, taken over into the character as it was read (its numbers were worked out with the
+-- demon of then: ch.state). Returns true when it is another one.
+function WL.readDemon()
+  local old = WL.char
+  if not old or deadNow() then return false end
+  local now = WL.readCharacter()
+  if not now then return false end
+  keepDemon(now, old)
+  if now.pet == old.pet and now.sacrifice == old.sacrifice then return false end
+  local ch = {}
+  for k, v in pairs(old) do ch[k] = v end
+  ch.pet, ch.sacrifice, ch.sacrificeAura = now.pet, now.sacrifice, now.sacrificeAura
+  WL.char = ch
+  saveCharacter(ch)
+  return true
+end
+-- byItself: nobody asked for it (above); never while you are dead, as your buffs and the sacrifice are gone then.
+function WL.doReadCharacter(byItself)
+  if byItself and deadNow() then return nil, 'dead' end
   local ch, err = WL.readCharacter()
   if not ch then return nil, err end
+  if byItself then keepDemon(ch, WL.char) end
   ch.gear = WL.gearFromSheet(ch.sheet, ch.state, ch.worn)
   WL.char = ch
   saveCharacter(ch)
   return ch
+end
+-- After an update the character of before is not used any more (restoreCharacter): you are read once by itself, silently,
+-- 5 s after the login - alive, out of combat, no sim running; else a few more tries, each a little later. With a short buff
+-- on you the numbers are better than none, but are read once more without it (ch.short). Never when none was saved before.
+local LOOKS, AGAIN = { 5, 5, 10, 20, 40, 60 }, 10
+local function readAfterUpdate()
+  local e = WL.charStore(false)
+  if not (C_Timer and C_Timer.After) or not (e and e.outdated and not WL.char or WL.char and WL.char.short) then return end
+  local n, again, from = 1, 0, GetTime()
+  local look
+  local function later(sec) C_Timer.After(sec, look) end
+  function look()
+    if WL.char and not WL.char.short then return end         -- read meanwhile
+    local wait = 15
+    local fighting = InCombatLockdown and InCombatLockdown()
+    if fighting then from = GetTime() end
+    if not (fighting or deadNow() or WL.jobRunning()) then
+      local out = GetTime() - from
+      wait = WL.waitToRead(out, out)
+      if wait <= 0 or not WL.char then
+        local ch = WL.doReadCharacter(true)
+        if ch and wait <= 0 then return end
+        if ch then ch.short = true; saveCharacter(ch) end
+      end
+    end
+    if WL.char then again = again + 1; if again <= AGAIN then later(math.max(5, wait + 1)) end
+    else n = n + 1; if LOOKS[n] then later(LOOKS[n]) end end
+  end
+  later(LOOKS[1])
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -555,10 +739,11 @@ function WL.pairedRun(build, race, cfgA, cfgB, n, onFight)
   local tA, tB = WL.buildSpellTable(build, stA, cfgA), WL.buildSpellTable(build, stB, cfgB)
   local A, B = { dpsList = {}, bySpell = {}, dur = 0 }, { dpsList = {}, bySpell = {}, dur = 0 }
   local early, s, s2, played = WL.stopEarly(), 0, 0, 0
+  local preA, preB = {}, {}                                -- what all fights of a side share (runSetup in Sim.lua)
   for i = 0, n - 1 do
     local seed, dur = WL.fightParams(cfgA, i)
-    local a = WL.simulateOnce(build, race, cfgA, { stats = stA, table = tA, seed = seed, duration = dur })
-    local b = WL.simulateOnce(build, race, cfgB, { stats = stB, table = tB, seed = seed, duration = dur })
+    local a = WL.simulateOnce(build, race, cfgA, { stats = stA, table = tA, seed = seed, duration = dur, pre = preA })
+    local b = WL.simulateOnce(build, race, cfgB, { stats = stB, table = tB, seed = seed, duration = dur, pre = preB })
     for _, pair in ipairs({ { A, a }, { B, b } }) do
       local side, r = pair[1], pair[2]
       side.dpsList[i + 1] = r.dps; side.dur = side.dur + r.duration
@@ -566,6 +751,7 @@ function WL.pairedRun(build, race, cfgA, cfgB, n, onFight)
     end
     played = i + 1
     if onFight then onFight(); onFight() end
+    if WL.onTick then WL.onTick() end                      -- as in WL.simulate: short fights too are spread over the frames
     local d = b.dps - a.dps
     s, s2 = s + d, s2 + d * d
     if early and played >= MIN_FIGHTS and played < n then          -- the same rule as WL.pairedStop
@@ -591,6 +777,42 @@ function WL.pairedDiff(baseList, list)
   return mean, err, n
 end
 
+-- What a result was made with, apart from how many fights: the build, the race, the settings with your gear numbers and
+-- worn effects. result.with; the numbers of a page are those of now as long as it stays the same (WL.resultIsNow).
+local function madeWith(build, race, cfg) return race .. '|' .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg) end
+local function rankWith(list, race, cfg)
+  local key = race .. '|' .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
+  for i = 1, #list do key = key .. '|' .. WL.encodeBuild(list[i]) end
+  return key
+end
+-- The items you wear right now (their ids; the game tells them without reading your character): '' without a character.
+local function wearing()
+  if not WL.char then return '' end
+  local ids = {}
+  for inv = 1, 18 do
+    local ok, id = pcall(GetInventoryItemID, 'player', inv)
+    ids[inv] = ok and not (issecretvalue and issecretvalue(id)) and type(id) == 'number' and id or 0
+  end
+  return table.concat(ids, ',')
+end
+local function rankList()
+  local list = {}
+  local mine = WL.char and WL.characterBuildNow()
+  if mine and #WL.validateBuild(mine, true) == 0 then list[#list + 1] = mine end
+  local tpls = WL.templates()
+  for i = 1, #tpls do list[#list + 1] = tpls[i] end
+  return list
+end
+-- Would the same sim give this result now? false: settings, gear, talents or choices are others than they were - or the
+-- numbers read, which a buff that came or went can move a little (the game rounds them).
+function WL.resultIsNow(r)
+  r = r.back or r                                          -- a build picked from a ranking: the ranking's
+  if not r.with then return true end
+  if r.wearing ~= wearing() then return false end
+  if r.kind == 'rank' then return r.with == rankWith(rankList(), WL.raceKey(), WL.characterConfig()) end
+  local build = WL.characterBuildNow()
+  return build ~= nil and r.with == madeWith(build, WL.raceKey(), WL.characterConfig())
+end
 -- One build with stat weights (optional): result = { kind = 'single', res, weights, notes, build }.
 -- Results of the last sims, by everything that decides them: asking for the same thing again costs nothing.
 local remembered, REMEMBER = {}, 6
@@ -603,10 +825,10 @@ local function remember(key, result)
   remembered[REMEMBER + 1] = nil
 end
 local function answerFromMemory(result, notes)
-  if job and not job.background then return false end      -- a sim of yours is running; background work does not matter here
+  if WL.jobRunning() then return false end                 -- a sim of yours is running; background work and a job that waits do not matter here
   local r = {}
   for k, v in pairs(result) do r[k] = v end
-  r.remembered = true
+  r.remembered, r.setup, r.wearing = true, WL.setupWords(), wearing()
   if notes then r.notes = notes end                        -- the sentences of now: the numbers do not decide all of them
   if WL.onJobEnd then WL.onJobEnd(r) end
   return true
@@ -614,12 +836,14 @@ end
 function WL.simBuild(build, raceKey, cfg, label, notes)
   local n, weights = fights(), WL.db.options.weights
   local keys = WL.weightKeysFor(WL.STAT_WEIGHT_KEYS, raceKey)   -- sim v281: Stamina too for Undead (Touch of the Grave)
-  local key = 'single|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. raceKey .. '|' .. tostring(weights) .. '|' .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
+  local with, setup, worn = madeWith(build, raceKey, cfg), WL.setupWords(), wearing()
+  local key = 'single|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. tostring(weights) .. '|' .. with
   local known = recall(key)
   if known then return answerFromMemory(known, notes) end
   return startJob(label, n * (weights and (1 + #keys) or 1), function(j)
     local function onFight() j.done = j.done + 1 end
     local res = WL.simulate(build, raceKey, cfg, { iterations = n, onFight = onFight, stop = WL.singleStop() })
+    j.result.with, j.result.setup, j.result.wearing = with, setup, worn
     j.result.kind, j.result.res, j.result.build, j.result.notes, j.result.race = 'single', res, build, notes, raceKey
     if weights then
       -- the DPS and the spells are on screen now; the stat weights follow
@@ -669,7 +893,8 @@ function WL.simWhatIf(delta)
   local gear, d = WL.gearWithSwap(cfg.gear, delta, {}, cfg)
   local changed = copy(cfg)
   changed.gear = gear
-  local key = 'whatif|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. race .. '|' .. table.concat(parts, ',') .. '|' .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
+  local with, setup, worn = madeWith(build, race, cfg), WL.setupWords(), wearing()
+  local key = 'whatif|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. table.concat(parts, ',') .. '|' .. with
   local known = recall(key)
   if known then return answerFromMemory(known, notes) end
   return startJob('What if', 2 * n, function(j)
@@ -678,6 +903,7 @@ function WL.simWhatIf(delta)
     local r = j.result
     r.kind, r.base, r.res, r.build, r.race, r.delta, r.notes = 'whatif', base, res, build, race, d, notes
     r.diff, r.err = WL.pairedDiff(base.dpsList, res.dpsList)
+    r.with, r.setup, r.wearing = with, setup, worn
     remember(key, r)
   end)
 end
@@ -686,18 +912,15 @@ function WL.simRanking()
   -- your gear as it is right now (not possible in combat, and not for another class: then what was read last, or the settings' numbers)
   if not (InCombatLockdown and InCombatLockdown()) then WL.doReadCharacter() end
   local n, race, cfg = fights(), WL.raceKey(), WL.characterConfig()
-  local list = {}
-  local mine = WL.char and WL.characterBuildNow()
-  if mine and #WL.validateBuild(mine, true) == 0 then list[#list + 1] = mine end
-  local tpls = WL.templates()
-  for i = 1, #tpls do list[#list + 1] = tpls[i] end
-  local key = 'rank|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. race .. '|' .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
-  for i = 1, #list do key = key .. '|' .. WL.encodeBuild(list[i]) end
+  local list = rankList()
+  local with, setup, worn = rankWith(list, race, cfg), WL.setupWords(), wearing()
+  local key = 'rank|' .. n .. '|' .. tostring(WL.stopEarly()) .. '|' .. with
   local known = recall(key)
   if known then return answerFromMemory(known) end
   return startJob(#list .. ' builds', n * #list, function(j)
     local rows = {}
     j.result.kind, j.result.rows, j.result.race = 'rank', rows, race
+    j.result.with, j.result.setup, j.result.wearing = with, setup, worn
     for i = 1, #list do
       j.label = 'Builds: ' .. (list[i].short or list[i].key)
       local res = WL.simulate(list[i], race, cfg, { iterations = n, onFight = function() j.done = j.done + 1 end, stop = WL.singleStop() })
@@ -719,7 +942,7 @@ function WL.selfTest()
   local exp = WL.EXPECTED
   if not exp then return false, 'No expected values in this copy.' end
   if job and job.background then job = nil; driver:Hide() end   -- background work gives way
-  if job then return false, 'A sim is running - wait for it or type /wsim stop first.' end
+  if WL.jobRunning() then return false, 'A sim is running - wait for it or type /wsim stop first.' end
   local bad, lines, t0 = 0, {}, now()
   for i = 1, #exp.fights do
     local e = exp.fights[i]
@@ -793,6 +1016,7 @@ events:SetScript('OnEvent', function(_, event, name, extra)
   elseif event == 'PLAYER_LOGIN' then
     WL.loadConsumableItems()
     if WL.db and not WL.char then restoreCharacter() end
+    if WL.db then readAfterUpdate() end
     for i = 1, #WL.loginHooks do WL.loginHooks[i]() end    -- the minimap button, the numbers on the character sheet
     if WL.db and WL.db.options.minimapHint then WL.print('v' .. WL.VERSION .. ' loaded. Type /wsim to open it.' .. (WL.itemClickText() and (' ' .. WL.itemClickText() .. ' an item to sim what it is worth to you.') or '')) end
   elseif event == 'PLAYER_LOGOUT' then

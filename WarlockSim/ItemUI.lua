@@ -37,6 +37,17 @@ local function ownStats(fx)
   for k, v in pairs(fx.stats) do s[(k == 'critPct' and 'crit') or (k == 'hitPct' and 'hit') or (k == 'hastePct' and 'haste') or k] = v end
   return s
 end
+-- Has the game loaded this item? One it has not has no stats yet, so a sim of it would be wrong. Asks the game for it (once
+-- a second at most). When the game cannot say, it counts as loaded.
+local asked = {}
+local function itemLoaded(link)
+  local id = type(link) == 'string' and tonumber(link:match('item:(%d+)'))
+  if not id or try(C_Item.IsItemDataCachedByID, id) ~= false or try(C_Item.GetItemInfo, link) ~= nil then return true end
+  local t = GetTime()
+  if not asked[id] or t - asked[id] >= 1 or t < asked[id] then asked[id] = t; try(C_Item.RequestLoadItemDataByID, id) end
+  return false
+end
+WL.itemLoaded = itemLoaded
 -- What the game says about an item: name, where it goes, its stats, and what was read (kept for /wsim dump).
 local function readItem(link)
   local item = { link = link }
@@ -82,6 +93,7 @@ local function readItem(link)
     item.unknown, item.fx = {}, WL.ITEM_FX[id]
     if item.fx.stats then item.stats = ownStats(item.fx) end     -- sim v283: more in one kind of area, at night or standing still
   elseif id and WL.ITEM_HP5 and WL.ITEM_HP5[id] then             -- its health per 5 sec. regenerates in the fight (sim v238)
+    item.hp5 = WL.ITEM_HP5[id]
     for i = #item.unknown, 1, -1 do if item.unknown[i]:lower():find('health per 5', 1, true) then table.remove(item.unknown, i) end end
   end
   item.raw = { api = type(api) == 'table' and api or nil, lines = lines }
@@ -246,7 +258,7 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 local bases = {}                                          -- the runs "as you are", reused while nothing changed: bases[''] as you are,
                                                           -- bases[<enchants>] without the enchants named; bases.key = what they were played with
-local results = {}                                        -- what was shown for an item: results[key], key = link (+ "|worn")
+local results = {}                                        -- the answers: results[key] = { text, made }, key = link (+ "|worn"), made = what it was simmed with (madeWith)
 
 local function itemFights() return math.max(20, math.min(2000, math.floor(tonumber(WL.db.options.itemFights) or 150))) end
 WL.readItemInfo, WL.itemFights = readItem, itemFights     -- also used by the numbers on the character sheet (SheetUI.lua)
@@ -261,6 +273,18 @@ function WL.sharedBaseRun(key) return bases.key == key and bases[''] or nil end
 function WL.keepBaseRun(key, res)
   if bases.key ~= key then bases = { key = key } end
   bases[''] = res
+end
+
+-- What an answer was simmed with: the run as you are, and every item you wear. An answer is only shown while that is still so.
+local function wornLinks()
+  local t = {}
+  for inv = 1, 18 do local l = try(GetInventoryItemLink, 'player', inv); t[inv] = type(l) == 'string' and l or '-' end
+  return table.concat(t, '|')
+end
+local function madeWith(baseKey) return baseKey .. '|' .. tostring(WL.stopEarly()) .. '|' .. wornLinks() end
+local function madeNow()
+  local build = WL.char and WL.characterBuildNow()
+  return build and madeWith(WL.baseRunKey(build, WL.characterConfig(), WL.raceKey(), itemFights())) or nil
 end
 
 -- Spell Penetration on what you wear, items and enchants: the character sheet has no number for it (its "Spell
@@ -301,10 +325,24 @@ local function enchantsOn(items, mainHand)
   return e
 end
 
+-- The item and what you wear in the slots it could go into: all loaded by the game?
+local function allLoaded(link)
+  local ok = itemLoaded(link)
+  local _, _, _, equipLoc = try(C_Item.GetItemInfoInstant, link)
+  local list = WL.ITEM_SLOTS[equipLoc or ''] or {}
+  for i = 1, #list do
+    for _, inv in ipairs(list[i] == 16 and { 16, 17 } or { list[i] }) do
+      local l = try(GetInventoryItemLink, 'player', inv)
+      if type(l) == 'string' and not itemLoaded(l) then ok = false end
+    end
+  end
+  return ok
+end
 -- worn = the item was clicked on the character sheet (sim it against an empty slot).
--- Returns true when a sim was started, or false and a plain sentence.
+-- Returns true when a sim was started, or false, a plain sentence, and 'loading' when it only has to wait for the game.
 function WL.simItem(link, worn)
   if WL.jobRunning() then return false, 'A sim is running. Wait for it, or type /wsim stop.' end
+  if not allLoaded(link) then return false, 'The game has not loaded this item yet, so its stats are not known. Try again in a moment.', 'loading' end
   if not (InCombatLockdown and InCombatLockdown()) then
     local ch, err = WL.doReadCharacter()
     if not ch and not WL.char then return false, err end
@@ -320,6 +358,7 @@ function WL.simItem(link, worn)
   if #errs > 0 then return false, errs[1] end
   local cfg, race, n = WL.characterConfig(), WL.raceKey(), itemFights()
   local key = WL.baseRunKey(build, cfg, race, n)
+  local made = madeWith(key)
   if bases.key ~= key then bases = { key = key } end
   local B, plan, planned = bases, {}, {}                   -- plan: the runs as you are still to play
   for i = 1, #alts do
@@ -345,15 +384,13 @@ function WL.simItem(link, worn)
       local twice = WL.prepullTwice(WL.char, after)
       if twice then a.gear = WL.gearWithSwap(a.gear, {}, { twice }, cfg) end
       a.set = w and type(w.items) == 'table' and WL.setChange(w.items, after.items) or nil
-      if a.set then                                            -- it completes or breaks a set bonus: the item alone (the sets as
-        local alone = copy(after)                              -- they were), then with the set bonus's change as well
-        alone.items = w.items
-        a.fxSwap, a.gb = true, WL.wornGearBuilder(alone)
+      -- in every slot an item's effect goes with it, the new one's in and the old one's out (nil: nothing you wear then has one)
+      a.fxSwap = true
+      if a.set then                                            -- it completes or breaks a set bonus: the item alone (its own
+        a.gb = WL.wornGearBuilder(after, w)                    -- effect, the sets as they were), then with the set bonus's change as well
         a.setGear = WL.gearWithSwap(a.gear, a.set.gain, { a.set.lose }, cfg)
         a.setGb = WL.wornGearBuilder(after)
-      elseif WL.FX_SLOTS[a.slot] then                         -- a trinket or weapon: its effect goes with it
-        a.fxSwap, a.gb = true, WL.wornGearBuilder(after)
-      end
+      else a.gb = WL.wornGearBuilder(after) end
     end
   end
   -- kept for /wsim dump: what the game returned for the items of the last comparison
@@ -401,6 +438,7 @@ function WL.simItem(link, worn)
       end
     end
     j.result.kind, j.result.link, j.result.worn, j.result.item, j.result.alts, j.result.n = 'item', link, worn, item, alts, n
+    j.result.made = made
     -- the line "as you are": the plain run when a comparison used it, else the one without the enchant
     j.result.base, j.result.plain = alts[1].base, false
     for i = 1, #alts do if alts[i].sub == '' then j.result.base, j.result.plain = alts[i].base, true end end
@@ -421,6 +459,13 @@ local function setLines(lines, a, sign)
   for _, v in pairs(d) do if v ~= 0 then any = true end end
   lines[#lines + 1] = '|cffaaaaaaSet: ' .. table.concat(a.set.names, ', ') .. ' (' .. (any and what or '') .. (a.set.fx and ((any and ', ' or '') .. 'its effect in the fight') or '') .. ')|r'
 end
+-- stats in words; no stat, but an effect that is played in the fight (named below): said so, not "nothing"
+local NOTHING = WL.describeStats({}, false)
+local function hasEffect(it) return it ~= nil and (it.fx ~= nil or it.hp5 ~= nil) end
+local function statWords(d, signed, effect)
+  local t = WL.describeStats(d, signed)
+  return (effect and t == NOTHING) and 'no plain stats, only its effect (below)' or t
+end
 local function resultText(res)
   local lines = {}
   for i = 1, #res.alts do
@@ -431,7 +476,7 @@ local function resultText(res)
       -- an item you wear, against an empty slot: the loss without it is what it is worth
       lines[#lines + 1] = string.format('You are wearing this. It is worth%s:\n|cff40ff40%.1f DPS|r (%.1f%% of your damage)  |cff999999+-%.1f|r', a.set and ' in total' or '', -a.diff, -pct, a.err)
       if a.set then setLines(lines, a, -1) end
-      lines[#lines + 1] = '|cffaaaaaaIt gives: ' .. WL.describeStats(res.item.stats, false) .. '|r'
+      lines[#lines + 1] = '|cffaaaaaaIt gives: ' .. statWords(res.item.stats, false, hasEffect(res.item)) .. '|r'
     else
       local verdict
       if math.abs(a.diff) <= a.err then verdict = string.format('|cffcccccc%+.1f DPS: about the same|r', a.diff)
@@ -439,7 +484,9 @@ local function resultText(res)
       else verdict = string.format('|cffff5050%+.1f DPS|r (%+.1f%%)', a.diff, pct) end
       lines[#lines + 1] = string.format('Instead of %s:\n%s%s  |cff999999+-%.1f|r', a.label, a.set and 'Total: ' or '', verdict, a.err)
       if a.set then setLines(lines, a, 1) end
-      lines[#lines + 1] = '|cffaaaaaaChange: ' .. WL.describeStats(a.delta, true) .. '|r'
+      local effect = hasEffect(res.item)
+      for _, old in pairs(a.items or {}) do effect = effect or hasEffect(old) end
+      lines[#lines + 1] = '|cffaaaaaaChange: ' .. statWords(a.delta, true, effect) .. '|r'
     end
     if a.note then lines[#lines + 1] = '|cffaaaaaa' .. a.note .. '|r' end
     if a.ench then
@@ -456,16 +503,16 @@ local function resultText(res)
   end
   -- an effect the fight plays is no item stat: said here that it counts (a use before the pull that lasts the whole fight,
   -- Headmaster's Charge, in what it gives; a proc or use effect, Lord Sakrasis' Scepter or a trinket, as played in the fight)
-  local function counted(name, fx)
-    local t = WL.fxCountedText(fx, WL.cfg)
+  local function counted(name, it)
+    local t = WL.fxCountedText(it.fx, WL.cfg) or (it.hp5 and ('its ' .. it.hp5 .. ' health per 5 sec., played in the fight')) or nil
     if t then lines[#lines + 1] = '|cffaaaaaaCounted on ' .. name .. ': ' .. t .. '|r' end
   end
-  counted(res.item.name, res.item.fx)
+  counted(res.item.name, res.item)
   notCounted(res.item.name, res.item.unknown)
   local seen = {}
   for i = 1, #res.alts do
     for _, old in pairs(res.alts[i].items or {}) do
-      if not seen[old.link] then seen[old.link] = true; counted(old.name, old.fx); notCounted(old.name, old.unknown) end
+      if not seen[old.link] then seen[old.link] = true; counted(old.name, old); notCounted(old.name, old.unknown) end
     end
   end
   local fewest = res.n
@@ -486,7 +533,18 @@ local running                                             -- the key of the item
 local lastRefLink                                         -- the item the item link window showed last time we looked
 local panelUpdate                                         -- the panel's own look while it is shown (below)
 local WAIT = '|cffaaaaaaPlaying the fights...|r'
+local QUEUED = '|cffaaaaaaIts turn comes after the sim that is running.|r'
+local LOADING = '|cffaaaaaaThe game is still loading this item...|r'
+local CHANGED = '|cffaaaaaaYour settings, gear or buffs have changed since this item was simmed. Press the button for the new number.|r'
+local LOAD_WAIT = 5                                       -- seconds an item may take to load
 local function keyOf(link, worn) return link .. (worn and '|worn' or '') end
+-- One item can wait its turn (the newest click takes the place of the one before): for the sim that is running, or for the
+-- game to load it. { link, worn, left = seconds it still waits for the game }. Looked at 5 times a second, only then.
+local waiting
+local waiter, waitSince = CreateFrame('Frame'), 0
+waiter:Hide()
+local function stopWaiting() waiting = nil; waiter:Hide() end
+local function waits(link, worn) return waiting ~= nil and keyOf(waiting.link, waiting.worn) == keyOf(link, worn) end
 
 local function layout(text)
   local head = (shown and shown.pinned) and 18 or 0
@@ -497,11 +555,47 @@ local function layout(text)
   local h = (text and text ~= '') and ((panel.text.GetStringHeight and panel.text:GetStringHeight() or 40) + 8) or 0
   panel:SetHeight(30 + head + h)
 end
+-- a text for an item, if the panel is showing that item
+local answer                                              -- the answer on the panel: results[key], nil while it shows something else
+local function say(link, worn, text)
+  if panel and shown and keyOf(shown.link, shown.worn) == keyOf(link, worn) then answer = nil; layout(text) end
+end
+-- The waiting item's turn? Returns true when it no longer waits (its sim started, or it cannot be simmed).
+local function tryWaiting()
+  local w = waiting
+  if WL.jobRunning() then say(w.link, w.worn, QUEUED); return false end
+  local ok, err, why = WL.simItem(w.link, w.worn)
+  if not ok and why == 'loading' and w.left > 0 then say(w.link, w.worn, LOADING); return false end
+  stopWaiting()
+  if ok then running = keyOf(w.link, w.worn); say(w.link, w.worn, WAIT)
+  else say(w.link, w.worn, '|cffffb060' .. tostring(err) .. '|r') end
+  return true
+end
+waiter:SetScript('OnUpdate', function(_, elapsed)
+  waitSince = waitSince + (elapsed or 0)
+  if waitSince < 0.2 then return end
+  local dt = waitSince
+  waitSince = 0
+  if not waiting or not WL.db or WL.db.options.itemClick == 'off' then stopWaiting(); return end
+  if not WL.jobRunning() then waiting.left = waiting.left - dt end
+  if tryWaiting() and WL.refresh then WL.refresh() end
+end)
+-- Stop (the window's button, /wsim stop) also forgets the item that waits: nothing starts after it by itself.
+local cancelJob = WL.cancelJob
+function WL.cancelJob()
+  local w = waiting
+  stopWaiting()
+  if w then say(w.link, w.worn, '|cffffb060Stopped.|r') end
+  return cancelJob()
+end
 local function start()
   if not shown then return end
-  local ok, err = WL.simItem(shown.link, shown.worn)
-  if ok then running = keyOf(shown.link, shown.worn); layout(WAIT)
-  else layout('|cffffb060' .. tostring(err) .. '|r') end
+  stopWaiting()
+  if running == keyOf(shown.link, shown.worn) and WL.jobRunning() then say(shown.link, shown.worn, WAIT)   -- this very item is being simmed
+  else
+    waiting = { link = shown.link, worn = shown.worn, left = LOAD_WAIT }
+    if not tryWaiting() then waitSince = 0; waiter:Show() end
+  end
   if WL.refresh then WL.refresh() end
 end
 local function create()
@@ -519,6 +613,7 @@ local function create()
   panel.close = CreateFrame('Button', nil, panel, 'UIPanelCloseButton')
   panel.close:SetSize(22, 22); panel.close:SetPoint('TOPRIGHT', 1, 1)
   panel.close:SetScript('OnClick', function()
+    if shown and waits(shown.link, shown.worn) then stopWaiting() end
     shown = nil; panel:Hide()
     lastRefLink = nil                                     -- if the item link window is still open, its own panel comes back
   end)
@@ -552,7 +647,13 @@ local function show(link, worn, underRef)
     panel:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', (x or 0) / scale + 18, (y or 0) / scale - 6)
   end
   local key = keyOf(link, worn)
-  layout(results[key] or (running == key and WAIT) or '')
+  local r = results[key]
+  answer = nil
+  if running == key and WL.jobRunning() then layout(WAIT)
+  elseif waits(link, worn) then layout(WL.jobRunning() and QUEUED or LOADING)
+  elseif not r then layout('')
+  elseif r.made == madeNow() then answer = r; layout(r.text)
+  else results[key] = nil; layout(CHANGED) end
   panel:Show()
 end
 
@@ -818,6 +919,7 @@ end
 -- the item link window closed: its panel goes with it (a pinned one stays); the same link opened again brings it back
 local function refClosed()
   lastRefLink = nil
+  if shown and not shown.pinned and waits(shown.link, shown.worn) then stopWaiting() end
   if shown and not shown.pinned then shown = nil; if panel then panel:Hide() end end
 end
 local refWatch, refSince
@@ -834,6 +936,16 @@ local function attachRef()
   refWatch:SetScript('OnHide', refClosed)
 end
 attachRef()
+-- The answer on the panel was simmed with other gear or settings than those of now: said instead of it. The comparison (the
+-- settings as text) is only made when the character was read again, the settings were saved or a worn item changed.
+local lookedAt = {}
+local function checkAnswer()
+  if not answer or WL.jobRunning() then return end
+  local worn = wornLinks()
+  if lookedAt.answer == answer and lookedAt.char == WL.char and lookedAt.settings == WL.db.settings and lookedAt.worn == worn then return end
+  lookedAt = { answer = answer, char = WL.char, settings = WL.db.settings, worn = worn }
+  if answer.made ~= madeNow() then results[keyOf(shown.link, shown.worn)] = nil; say(shown.link, shown.worn, CHANGED) end
+end
 -- the panel, while it is shown: switched off, its link window closed, the progress of its sim
 local panelSince = 0
 panelUpdate = function(_, elapsed)
@@ -846,7 +958,10 @@ panelUpdate = function(_, elapsed)
   local done, total = WL.jobProgress()
   local text = (done and running == keyOf(shown.link, shown.worn)) and string.format('%d%%', math.floor(total > 0 and 100 * done / total or 0)) or ''
   if panel.progress.wlText ~= text then panel.progress.wlText = text; panel.progress:SetText(text) end
-  if panel.button.SetEnabled then panel.button:SetEnabled(not WL.jobRunning()) end
+  if panel.button.SetEnabled then
+    panel.button:SetEnabled(not waits(shown.link, shown.worn) and not (running == keyOf(shown.link, shown.worn) and WL.jobRunning()))
+  end
+  checkAnswer()
 end
 
 -- The chosen click on an item (bags, character sheet, vendor, loot, quest reward: everything the game sends through its
@@ -933,7 +1048,9 @@ function WL.onItemResult(res, err)
   local key = (res and keyOf(res.link, res.worn)) or running
   running = nil
   if not key then return end
-  results[key] = res and resultText(res) or ('|cffffb060' .. tostring(err) .. '|r')
-  if res then remember(res) end
-  if panel and shown and keyOf(shown.link, shown.worn) == key then layout(results[key]) end
+  if res then results[key] = { text = resultText(res), made = res.made }; remember(res) end   -- a sim that was stopped or failed leaves no answer
+  if panel and shown and keyOf(shown.link, shown.worn) == key then
+    answer = res and results[key] or nil
+    layout(res and results[key].text or ('|cffffb060' .. tostring(err) .. '|r'))
+  end
 end

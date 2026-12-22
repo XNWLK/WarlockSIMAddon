@@ -10,12 +10,49 @@ local copy, indexOf = WL.copy, WL.indexOf
 
 local function round4(x) return math.floor(x * 10000 + 0.5) / 10000 end
 
+-- World buffs (Xn, 2026-12-22: "take rallying cry off ... do it with all world buffs"): what one on you adds is taken off
+-- your numbers and never added by itself. Values and spell ids from the client's data: `outer` = the buff you see, whose
+-- text says "No effect while in a raid instance"; `inner` = the hidden aura beside it that carries the stats (both have the
+-- same name). anywhere: its text names no raid, so it counts there too. byId: only told apart by its id (another version of
+-- the same buff). all = flat, to all stats; pct = share of a stat; damage = damage done, which no number on the sheet shows.
+-- Warchief's Blessing / Might of Stormwind is not here: the sim has it as a consumable (worldBuff, Reader.lua).
+WL.WORLD_BUFFS = {
+  { key = 'rallyingCry', name = 'Rallying Cry of the Dragonslayer', outer = 22888, inner = 1304452, sp = 80, critPct = 10 },
+  { key = 'rallyingCryCrit', name = 'Rallying Cry of the Dragonslayer', outer = 355363, anywhere = true, byId = true, critPct = 10 },
+  { key = 'fengus', name = "Fengus' Ferocity", outer = 22817, inner = 1304759, sp = 115 },
+  { key = 'songflower', name = 'Songflower Serenade', outer = 15366, inner = 1304690, critPct = 5, all = 15 },
+  { key = 'slipkik', name = "Slip'kik's Savvy", outer = 22820, inner = 1304751, critPct = 3 },
+  { key = 'moldar', name = "Mol'dar's Moxie", outer = 22818, inner = 1304753, pct = { sta = 15 } },
+  { key = 'zandalar', name = 'Spirit of Zandalar', outer = 24425, outer2 = 355365, anywhere = true, pct = { int = 15, spi = 15, sta = 15 } },
+  { key = 'saygeInt', name = "Sayge's Dark Fortune of Intelligence", outer = 23766, inner = 1304772, pct = { int = 10 } },
+  { key = 'saygeSpi', name = "Sayge's Dark Fortune of Spirit", outer = 23738, inner = 1304775, pct = { spi = 10 } },
+  { key = 'saygeSta', name = "Sayge's Dark Fortune of Stamina", outer = 23737, inner = 1304778, pct = { sta = 10 } },
+  { key = 'saygeDamage', name = "Sayge's Dark Fortune of Damage", outer = 23768, inner = 1304769, damage = 10 },
+}
+-- What the world buffs of `list` (their keys: state.world) add together: flat sp, critPct and all stats added up, the
+-- shares of a stat multiplied ({ int = 1.15 * 1.1, ... }). nil when nothing of it is on the sheet.
+function WL.worldBuffStats(list)
+  local on, any = {}, false
+  for _, k in ipairs(type(list) == 'table' and list or {}) do if type(k) == 'string' then on[k] = true end end
+  local s = { sp = 0, critPct = 0, all = 0, mult = { int = 1, spi = 1, sta = 1 } }
+  for _, w in ipairs(WL.WORLD_BUFFS) do
+    if on[w.key] then
+      s.sp, s.critPct, s.all = s.sp + (w.sp or 0), s.critPct + (w.critPct or 0), s.all + (w.all or 0)
+      for k, v in pairs(w.pct or {}) do s.mult[k] = s.mult[k] * (1 + v / 100) end
+      if w.sp or w.critPct or w.all or w.pct then any = true end
+    end
+  end
+  return any and s or nil
+end
+
 -- sheet: { int, spi, sta, sp, spShadow, spFire, hit, crit, haste, mp5, pierce, spellPen } - totals read off the character
 -- (spellPen: added up from the items worn).
 -- state: { situSp (sim v283: spell power of worn items' bonuses that hold only in one kind of area, at night or while standing
--- still and that were on you while reading: the fight adds them itself where they hold), raceKey, talents, pet, sacrifice, buffs = { buffKey = true }, consumables = { key = true } (those the sim adds
--- itself; any other that was on you stays in the numbers), prepull = true (an item's buff put up before the pull was on
--- you), hitHasSuppression } - as it was while reading.
+-- still and that were on you while reading: the fight adds them itself where they hold), situPierce, situMp5 (the same of the zone
+-- trinkets), world = { key, ... } (the world buffs that were on you: WL.WORLD_BUFFS, taken off and not added by the sim),
+-- raceKey, talents, pet, sacrifice, buffs = { buffKey = true }, consumables = { key = true } (those the sim adds itself, or
+-- for the world buff when it is ticked; any other that was on you stays in the numbers), prepull = true (an item's buff put
+-- up before the pull was on you), hitHasSuppression } - as it was while reading.
 -- worn: what you wore while reading (WL.wornGearBuilder below). The buff of a worn item that is used before the pull is taken
 -- off too when it was on you: the sim adds it itself for whoever wears the item. Not worn: a party member's; since sim v263
 -- the reader puts it in buffs as Headmaster's Charge (party member) (taken off here, Raid setup decides); a state read before
@@ -49,16 +86,29 @@ function WL.gearFromSheet(sheet, state, worn)
   g.fireSp = math.max(0, round4((sheet.spFire or sheet.sp or 0) - (sheet.sp or 0)))
   local supp = WL.talentValue(build, 'suppression', 'hitPct')
   solve('hitPct', function(s) return s.hitPctUncapped end, cfg.combat.baseHitPct + (sheet.hit or 0) + (state.hitHasSuppression and 0 or supp))
-  -- Sim v268: the world buff's cast speed is a factor of its own (speedMult, not in hastePct); when it was on you (and is
-  -- added by the sim) the sheet's haste is taken as your haste times it: (1 + haste) / speed - 1.
+  -- Sim v268: the world buff's cast speed is a factor of its own (speedMult, not in hastePct); when it was on you
+  -- the sheet's haste is taken as your haste times it: (1 + haste) / speed - 1.
   local sm = WL.computeStats(build, race, cfg).speedMult or 1
   solve('hastePct', function(s) return s.hastePct end, sm ~= 1 and ((1 + (sheet.haste or 0) / 100) / sm - 1) * 100 or (sheet.haste or 0))
   -- Blessing of Wisdom and Mana Spring give their mana as ticks (the sim's mp5Tick): the game's sheet MP5 (GetManaRegen)
   -- does not count them, so they are not taken off it (a player's sheet: MP5 10 with Blessing of Wisdom's 40 on, 2026-12-18).
-  solve('mp5', function(s) return s.mp5 - (s.mp5Tick or 0) end, sheet.mp5 or 0)
-  solve('pierce', function(s) return s.pierce end, sheet.pierce or 0)
+  solve('mp5', function(s) return s.mp5 - (s.mp5Tick or 0) end, (sheet.mp5 or 0) - (tonumber(state.situMp5) or 0))
+  solve('pierce', function(s) return s.pierce end, (sheet.pierce or 0) - (tonumber(state.situPierce) or 0))
   solve('spellPen', function(s) return s.spellPen end, sheet.spellPen or 0)
-  solve('critPct', function(s) return s.critPct end, sheet.crit or 0)     -- last: it depends on the Intellect found above
+  solve('critPct', function(s) return s.critPct end, sheet.crit or 0)     -- it depends on the Intellect found above
+  -- World buffs, last: everything above was found with the sheet as it was. The stats once more without their shares; what
+  -- they add flat goes off where your gear's stats are (Blessing of Kings raises it as well); with the Intellect goes the
+  -- crit it gave on the sheet, once.
+  local wb = WL.worldBuffStats(state.world)
+  if wb then
+    local int = g.int
+    for _, k in ipairs({ 'int', 'spi', 'sta' }) do
+      if wb.mult[k] ~= 1 then solve(k, function(s) return s[k] end, (sheet[k] or 0) / wb.mult[k]) end
+      g[k] = round4(g[k] - wb.all)
+    end
+    g.sp = round4(g.sp - wb.sp)
+    g.critPct = round4(g.critPct - wb.critPct - (int - g.int) * cfg.combat.critPerInt)
+  end
   return g
 end
 
@@ -351,10 +401,27 @@ WL.FX_SLOTS = { [13] = 'trinket1', [14] = 'trinket2', [16] = 'mainHand', [17] = 
 -- the neck, Footwraps of the Fallen Watch on the feet, are found by that name).
 WL.INV_SLOT_KEYS = { [1] = 'head', [2] = 'neck', [3] = 'shoulder', [4] = 'shirt', [5] = 'chest', [6] = 'waist', [7] = 'legs', [8] = 'feet', [9] = 'wrist',
   [10] = 'hands', [11] = 'finger1', [12] = 'finger2', [15] = 'back', [18] = 'ranged', [19] = 'tabard' }
--- The fight's cfg.gearBuilder for what you wear, or nil when nothing of it has an effect the sim knows.
-function WL.wornGearBuilder(worn)
+-- The pieces of a set are counted from gearBuilder.sets (slots like gearBuilder.slots) when it is there: an item sim plays
+-- the new item with its own effect and your sets as they were (ItemUI.lua, "Item" beside "Set bonus").
+local function setsFrom(cfg)
+  local gb = type(cfg) == 'table' and cfg.gearBuilder
+  if type(gb) == 'table' and type(gb.sets) == 'table' then return { gearBuilder = { on = gb.on, slots = gb.sets } } end
+  return cfg
+end
+do
+  local setFx, pieces = WL.equippedSetFx, WL.setPiecesWorn
+  function WL.equippedSetFx(cfg) return setFx(setsFrom(cfg)) end
+  function WL.setPiecesWorn(cfg) return pieces(setsFrom(cfg)) end
+end
+-- The fight's cfg.gearBuilder for what you wear, or nil when nothing of it has an effect the sim knows. sets (optional):
+-- what the set bonuses are counted from instead ({ items = ... } as worn).
+function WL.wornGearBuilder(worn, sets)
   if type(worn) ~= 'table' then return nil end
   local gb = { on = true, slots = {}, enchants = {} }
+  if type(sets) == 'table' and type(sets.items) == 'table' then
+    gb.sets = {}
+    for inv, id in pairs(sets.items) do gb.sets['inv' .. inv] = { id = id } end
+  end
   for _, k in ipairs({ 'trinket1', 'trinket2', 'mainHand', 'offHand' }) do if worn[k] then gb.slots[k] = { id = worn[k] } end end
   if not worn.offHand and type(worn.items) == 'table' and worn.items[17] then gb.slots.offHand = { id = worn.items[17] } end   -- read before the off hand was kept on its own
   if worn.mainEnchant then gb.enchants.mainHand = { id = worn.mainEnchant } end

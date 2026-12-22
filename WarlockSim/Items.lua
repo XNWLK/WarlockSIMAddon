@@ -31,11 +31,19 @@ local CLASSIC_LINES = {
   -- the plain wording (no "with spells"): Forever's crit and hit ratings count for spells too, as on the website
   { 'hit', 'Improves your chance to hit by (%d+%.?%d*)%%', pct = true },   -- "1%" and Forever's "1.0%"
   { 'crit', 'Improves your chance to get a critical strike by (%d+%.?%d*)%%', pct = true },
-  { 'mp5', 'Restores (%d+) mana per 5 sec' },
+  { 'mp5', 'Restores (%d+) [Mm]ana per 5 sec' },
   { 'pierce', 'Your spells pierce (%d+) Magical Resistance' },   -- Forever's Spell Pierce wording
   { 'spellPen', 'Decreases the magical resistances of your spell targets by (%d+)' },
   { 'spellPen', '[Ss]pell [Pp]enetration by (%d+)' }, { 'spellPen', '^%+(%d+) [Ss]pell [Pp]enetration' }, { 'spellPen', '[Ss]pell [Pp]enetration %+(%d+)' },
 }
+-- "Increases healing done by up to 44 and damage done by up to 15 for all magical spells and effects.": the damage is spell
+-- power. Not with a condition in the same sentence ("... while in Snowy areas"), nor a party's. Returns the number and what
+-- else the line says after it ("This effect is doubled during the Day."), which is not counted.
+local function healAndDamage(s)
+  local n, rest = s:match('^Increases healing done by up to [%d%.,]+ and damage done by up to ([%d%.,]+) for all magical spells and effects(.*)$')
+  if not n or (rest ~= '' and rest:sub(1, 1) ~= '.') then return nil end
+  return n, (rest:gsub('^[%.%s]+', ''))
+end
 local RATING = { hit = true, crit = true, haste = true }
 WL.ITEM_STAT_ORDER = { 'sp', 'shadowSp', 'fireSp', 'hit', 'crit', 'haste', 'int', 'spi', 'sta', 'mp5', 'pierce', 'spellPen' }
 local STAT_WORDS = { sp = ' spell power', shadowSp = ' Shadow power', fireSp = ' Fire power', hit = '% hit', crit = '% crit', haste = '% haste',
@@ -70,8 +78,11 @@ local function setLinePattern(fmt)
   head = head:gsub('\1', '%%d+'):gsub('%s+$', '')
   return '^' .. head
 end
+-- "1,234" is one thousand; a comma before the last one or two digits is a decimal point ("1,3%", other client languages).
 local function number(s)
   if not s then return nil end
+  local whole, part = s:match('^([%+%-]?[%d%.,]*),(%d%d?)$')
+  if whole then return tonumber((whole:gsub('[%.,]', '')) .. '.' .. part) end
   return tonumber((s:gsub(',', '')))
 end
 local function clean(line, prefix)
@@ -89,6 +100,7 @@ end
 function WL.itemStats(api, lines, strings, toPct)
   strings = strings or function() return nil end
   local fromApi, apiRating, fromTip, tipIsPct = {}, {}, {}, {}
+  local healDamage = 0                                        -- the spell power of "healing ... and damage ..." lines, also in fromTip
   if type(api) == 'table' then
     for i = 1, #ITEM_STATS do
       local e = ITEM_STATS[i]
@@ -132,6 +144,14 @@ function WL.itemStats(api, lines, strings, toPct)
         end
       end
     end
+    if not found and not isUse then
+      local n, rest = healAndDamage(s)
+      n = number(n)
+      if n then
+        fromTip.sp, healDamage, found = (fromTip.sp or 0) + n, healDamage + n, true
+        if rest ~= '' then unknown[#unknown + 1] = rest end
+      end
+    end
     if not found and (isEquip or isUse) then unknown[#unknown + 1] = raw end
   end
   local stats = {}
@@ -145,6 +165,8 @@ function WL.itemStats(api, lines, strings, toPct)
       elseif fromTip[k] then v = toPct and toPct(k, fromTip[k]) or fromTip[k] end
     else
       v = fromApi[k] or fromTip[k]
+      -- the game's stat list goes first (it has such a line in it already), unless it holds just what the other lines say
+      if k == 'sp' and fromApi.sp and healDamage > 0 and fromApi.sp == fromTip.sp - healDamage and fromApi.sp ~= healDamage then v = fromTip.sp end
     end
     if v and v ~= 0 then stats[k] = v end
   end
@@ -182,7 +204,8 @@ local function enchantWords(p, toPct)
 end
 function WL.enchantStats(text, strings, toPct)
   local stats, understood = {}, true
-  for part in (tostring(text or '') .. '/'):gmatch('([^/,]*)[/,]') do
+  text = tostring(text or ''):gsub('(%d),(%d%d?)%f[%D]', '%1.%2')   -- "1,3%": a decimal comma, not two parts
+  for part in (text .. '/'):gmatch('([^/,]*)[/,]') do
     local whole = part:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):gsub('^%s+', ''):gsub('%s+$', '')
     -- two stats joined by "and", each with its number ("+6 Intellect and +5 Spirit"); not "Healing and Spell Damage +8"
     local l, r = whole:match('^(.-%d.-)%s+and%s+(.-%d.*)$')

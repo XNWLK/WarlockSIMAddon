@@ -181,7 +181,7 @@ local function currentKey(asYouAre)
     -- of its kind is on you does
     local _, _, _, other = WL.consumablesRead(WL.char, WL.cfg)
     parts[#parts + 1] = 'on you:' .. table.concat(other, ',')
-    parts[#parts + 1] = tostring(o.stone) .. tostring(WL.itemFights()) .. tostring(WL.stopEarly()) .. WL.SIM_COMMIT   -- new game rules: work them out again
+    parts[#parts + 1] = tostring(o.stone) .. tostring(WL.itemFights()) .. tostring(WL.stopEarly()) .. WL.SIM_COMMIT .. WL.VERSION   -- new game rules, a new version of the addon: work them out again
     m = { tail = table.concat(parts, '\1'),
           from = { gen = gen, char = WL.char, cfg = WL.cfg, settings = WL.db.settings, away = away, pet = away and state.pet or nil,
                    sac = away and state.sacrifice or nil, template = o.template, opet = o.pet, osac = o.sacrifice, stone = o.stone,
@@ -229,7 +229,7 @@ local function show(key)
       -- its number from before in grey while the new one is worked out; an item put on since: ".."
       local old = (not failed) and oldWorth(fresh, id) or nil
       if old and old.link == link and type(old.dps) == 'number' then text = worthText(old, true)
-      elseif stale then text = GREY .. '..|r' end
+      elseif stale or not (failed or WL.itemLoaded(link)) then text = GREY .. '..|r' end   -- also an item the game has not loaded yet
     end
     setText(fs, text)
   end
@@ -267,7 +267,7 @@ local function start(key)
   local todo, rest = {}, {}
   for i = 1, itemsOn() and #slots or 0 do
     local id, link = slots[i].id, links[i]
-    if link ~= '-' and not (state.worth[id] and state.worth[id].link == link) then
+    if link ~= '-' and not (state.worth[id] and state.worth[id].link == link) and WL.itemLoaded(link) then
       local had = state.prev and state.prev.worth[id]
       local list = (had and had.link == link) and rest or todo
       list[#list + 1] = { id = id, link = link }
@@ -279,6 +279,10 @@ local function start(key)
   -- the run as you are is the same run as the item sims' (ItemUI.lua): same build, settings, race and fights, so one is
   -- enough for both
   local runKey = WL.baseRunKey and WL.baseRunKey(build, cfg, race, n)
+  -- an item that came late (the game was still loading it): your numbers may be others by now (a flask, a proc), and it is
+  -- only compared with a run at the same ones. What the items before it are worth was measured each against its own base: it stays.
+  if st.baseKey ~= runKey then st.baseRes = nil end
+  st.baseKey = runKey
   local shared = not st.baseRes and runKey and WL.sharedBaseRun(runKey)
   return WL.startJob('Character sheet', n * (#todo + ((st.baseRes or shared) and 0 or 1)), function()
     if not st.baseRes then
@@ -298,15 +302,13 @@ local function start(key)
       for _, v in pairs(delta) do if v ~= 0 then any = true end end
       local gb, fxSwap, worn = nil, false, WL.char and WL.char.worn
       if worn then
-        local w = WL.wornSwap(worn, t.id, nil)
+        local w = WL.wornSwap(worn, t.id, nil)                -- without it: its effect goes with it, whatever slot it is in
+        fxSwap, gb = true, WL.wornGearBuilder(w)
         local set = type(worn.items) == 'table' and WL.setChange(worn.items, w.items) or nil
         if set then                                          -- a set piece: the set bonus it keeps up counts with it
           gear = WL.gearWithSwap(gear, set.gain, { set.lose }, cfg)
-          fxSwap, gb, any = true, WL.wornGearBuilder(w), true
-        elseif WL.FX_SLOTS[t.id] then                       -- a trinket or weapon: its effect goes with it
-          fxSwap, gb = true, WL.wornGearBuilder(w)
-          if #WL.wornEffectNames(w) ~= #WL.wornEffectNames(worn) then any = true end
-        end
+          any = true
+        elseif item.hp5 or #WL.wornEffectNames(w) ~= #WL.wornEffectNames(worn) then any = true end   -- no stats, but an effect
       end
       if not any then
         st.worth[t.id] = { link = t.link, dps = 0, err = 0 }   -- nothing on it that the sim counts: no need to play fights
@@ -347,7 +349,7 @@ local function look()
   if not pending and itemsOn() then
     for i = 1, #slots do
       local link, w = links[i], state.worth[slots[i].id]
-      if link ~= '-' and not (w and w.link == link) then pending = true; break end
+      if link ~= '-' and not (w and w.link == link) and WL.itemLoaded(link) then pending = true; break end
     end
   end
   -- Not done, but your demon is away and nothing else changed: wait for it (the work as you are would be for no demon).

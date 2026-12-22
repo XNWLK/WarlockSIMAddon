@@ -7,11 +7,13 @@
 //                   new version the subjects of the commits being pushed)
 //   --short "..."   the few words for the HANDOFF's Version row (default: first sentence of the CHANGELOG.md entry)
 //   --sim "..."     the words for the HANDOFF's Sim copy row (default: "its vNNN", from the changelog or the commits)
-// Run it after tools/check-all.js said OK (it leaves private/check-ok.json = { tree, when, text }, tree = the git tree of
-// exactly the files it checked) and after the commit. Never forces a push. It can be run again after a stop: what is
+// Run it after tools/check-all.js said OK (it leaves private/check-ok.json = { tree, when, text, kind, full }, tree = the git
+// tree of exactly the files it checked, kind = the Lua it ran in: LuaJIT, or a full run) and after the commit. It stops when
+// the sim commit of Data.lua is not in the sim's main branch on GitHub (tools/sim-dir.js, publicState). Never forces a push. It can be run again after a stop: what is
 // already done (pushed, released, noted) is found and left alone.
 // Needs git and the GitHub command line tool (gh), signed in. Node only, no packages.
 const fs = require('fs'), path = require('path'), os = require('os'), zlib = require('zlib'), { spawnSync } = require('child_process');
+const { publicState } = require('./sim-dir.js');
 const ROOT = path.join(__dirname, '..'), REPO = 'XNWLK/WarlockSIMAddon', ADDON = 'WarlockSim';
 const HANDOFF = path.join(ROOT, 'private', 'HANDOFF.md'), DEVLOG = path.join(ROOT, 'private', 'DEVLOG.md'), STAMP = path.join(ROOT, 'private', 'check-ok.json');
 
@@ -240,7 +242,13 @@ function main(o) {
   if (!version || version !== toc) stop('version: Core.lua says ' + version + ', the .toc says ' + toc);
   const tag = 'v' + version, sim = simCommit(read(path.join(ROOT, ADDON, 'Data.lua'))), entry = newestEntry(read(path.join(ROOT, 'CHANGELOG.md')));
   if (!sim) stop('no SIM_COMMIT in Data.lua');
-  if (/\+$/.test(sim)) warn('SIM_COMMIT is ' + sim + ': Data.lua was made from a sim folder with uncommitted changes');
+  // only data of the public sim: Data.lua as it is, and as it was in every commit that would go up with it
+  const known = {}, simState = c => known[c] || (known[c] = publicState(c)), state = simState(sim);
+  if (state.ok) good('sim data', sim + ' is ' + state.why); else problem('WL.SIM_COMMIT: ' + state.why + '. The addon must not go up with it');
+  if (!pushed) (gitOk('cat-file', '-e', remote + '^{commit}') ? git('rev-list', '--full-history', remote + '..HEAD', '--', ADDON + '/Data.lua').split('\n').filter(Boolean) : []).forEach(c => {
+    const was = run('git', ['show', c + ':' + ADDON + '/Data.lua']), s = was.code === 0 ? simCommit(was.out) : null;
+    if (was.code === 0 && s !== sim && !simState(s).ok) problem('the commit ' + c.slice(0, 7) + ' would go up too, its Data.lua: ' + simState(s).why);
+  });
   const releases = JSON.parse(sh('gh', ['release', 'list', '-R', REPO, '-L', '300', '--json', 'tagName,isLatest,isDraft']));
   const hasRelease = releases.some(r => r.tagName === tag), tagRefs = git('ls-remote', '--tags', 'origin', 'refs/tags/' + tag, 'refs/tags/' + tag + '^{}').split('\n').filter(Boolean);
   const tagAt = tagRefs.length ? tagRefs[tagRefs.length - 1].split(/\s+/)[0] : '';
@@ -260,8 +268,9 @@ function main(o) {
   let stamp = null;
   try { stamp = JSON.parse(read(STAMP)); } catch (e) { /* none */ }
   if (!stamp || !stamp.tree) problem('no private/check-ok.json: run node tools/check-all.js');
+  else if (stamp.kind !== 'LuaJIT' && !stamp.full) problem('check-all ran without LuaJIT and with few fights (' + (stamp.kind || 'an older check-all') + ', ' + stamp.when + '): run it again with LuaJIT, or node tools/check-all.js full');
   else if (stamp.tree !== tree) problem('check-all ran on other files (tree ' + String(stamp.tree).slice(0, 7) + ', ' + stamp.when + '; this commit is tree ' + tree.slice(0, 7) + '): run it again');
-  else good('check-all', 'OK on exactly these files, ' + stamp.when);
+  else good('check-all', 'OK on exactly these files, ' + stamp.when + ', ' + stamp.kind + (stamp.full ? ', full' : ''));
   const checkText = stamp && stamp.tree === tree ? cell(String(stamp.text || '')) : '';
 
   // what goes into the notes, worked out (and the rows found) before anything is pushed

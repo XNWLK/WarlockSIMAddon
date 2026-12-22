@@ -1,7 +1,8 @@
 // A small program that runs Lua code in LuaJIT (lua51.dll) for the checks (tools/lua-host.js starts it and builds it when needed).
 //   luajit-host.exe <path of lua51.dll> <name of a pipe>
 // Asked through the pipe: name length, code length (4 bytes each), name, code. Answer: type (1 byte: 0 nil, 1 boolean,
-// 2 number, 3 text, 9 error), length (4 bytes), the value. Ends when the pipe is closed.
+// 2 number, 3 text, 9 error), length (4 bytes), the value. A name length of -1: throw the Lua state away, a new one from here
+// on (answer: nil). Ends when the pipe is closed.
 using System;
 using System.IO;
 using System.IO.Pipes;
@@ -12,6 +13,7 @@ static class Host {
   [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string path);
   [DllImport(D, CallingConvention = C)] static extern IntPtr luaL_newstate();
   [DllImport(D, CallingConvention = C)] static extern void luaL_openlibs(IntPtr L);
+  [DllImport(D, CallingConvention = C)] static extern void lua_close(IntPtr L);
   [DllImport(D, CallingConvention = C)] static extern int luaL_loadbuffer(IntPtr L, byte[] b, UIntPtr n, byte[] name);
   [DllImport(D, CallingConvention = C)] static extern int lua_pcall(IntPtr L, int nargs, int nres, int err);
   [DllImport(D, CallingConvention = C)] static extern int lua_type(IntPtr L, int i);
@@ -39,6 +41,11 @@ static class Host {
       while (true) {
         byte[] h = Read(s, 8);
         if (h == null) return 0;
+        if (BitConverter.ToInt32(h, 0) == -1) {
+          lua_close(L); L = luaL_newstate(); luaL_openlibs(L);
+          s.Write(new byte[5], 0, 5); s.Flush();
+          continue;
+        }
         byte[] name = Read(s, BitConverter.ToInt32(h, 0)), code = Read(s, BitConverter.ToInt32(h, 4));
         if (name == null || code == null) return 0;
         byte type = 0; byte[] v = new byte[0];

@@ -96,6 +96,37 @@ function WL.petMaxHealth(cfg, pet, stats, build)
   return (b + (h.perOwnerSta or 0) * ((stats and stats.sta) or 0)) * (1 + WL.talentValue(build, 'felVitality', 'healthPct') / 100)
 end
 
+-- What a fight needs that depends on the build and the settings only (never on the race, the seed or the length): worked out
+-- at the first fight of a run and kept in the run's own table (opt.pre of WL.simulateOnce: a new {} for every WL.simulate and
+-- for each side of WL.pairedRun, never kept on the settings or the build; without it every fight works it out itself). A
+-- fight only reads it: what it changes (uses left, cooldowns, stacks) is in its own tables.
+local function runSetup(pre, build, cfg)
+  pre = pre or {}
+  if pre.buffs then return pre end
+  local trk, sf = WL.equippedTrinkets(cfg), WL.equippedSetFx(cfg)
+  for i = 1, #sf do trk[#trk + 1] = sf[i] end              -- set bonuses with an effect, shaped like trinkets
+  -- Sim v250 [A149]: x.pslot = the slot whose proc state (trs[..].procUntil) holds this proc's buff - the first worn copy of a
+  -- oneBuff item (two Draconic Infused Emblems roll on their own but share one buff that a proc of either renews), else its own.
+  for i = 1, #trk do
+    local x = trk[i]
+    local p = x.fx.proc
+    x.pslot = x.slot
+    if p and p.oneBuff then for j = 1, #trk do if trk[j].id == x.id and trk[j].fx.proc then x.pslot = trk[j].slot; break end end end
+  end
+  local ifx, all = {}, WL.equippedItemFx(cfg)              -- sim v224: only items with a proc (Book of the Dead's use is with the trinkets)
+  for i = 1, #all do if all[i].fx.proc then ifx[#ifx + 1] = all[i] end end
+  local rot, acts = WL.effectiveRotation(build, cfg), { hasFill = false }   -- hasFill: has the priority a filler (the opener rule, sim v212)?
+  for i = 1, #rot do
+    local a = WL.actionOf(rot[i], build)
+    acts[i] = a
+    if a and (a.filler or a.preFiller) then acts.hasFill = true end
+  end
+  pre.trk, pre.epr, pre.ifx, pre.rot, pre.acts = trk, WL.equippedEnchantFx(cfg), ifx, rot, acts
+  pre.cons, pre.tap, pre.trEq = WL.activeConsumables(cfg), WL.gearTapPct(cfg), WL.trinketEquipFx(cfg)
+  pre.buffs = WL.activeBuffs(cfg)                          -- last: it says that the table is complete
+  return pre
+end
+
 function WL.simulateOnce(build, raceKey, cfg, opt)
   opt = opt or {}
   local stats = opt.stats or WL.computeStats(build, raceKey, cfg)
@@ -142,10 +173,18 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     HA[i] = ev
   end
   local function pop()
-    local top, last = HA[1], HA[HN]
-    HA[HN] = nil
-    local n = HN - 1
-    HN = n
+    local top = HA[1]
+    local at, k = top.t, top.nx
+    local last, n
+    if k then top.i = k; k = k + 1 end
+    if k and k < top.n then                                -- a row of ticks: the same event moves on to its next tick
+      top.nx = k; top.t = top.t0 + (k + 1) * top.every; top.seq = top.seq + 1
+      last, n = top, HN
+    else
+      last, n = HA[HN], HN - 1
+      HA[HN] = nil
+      HN = n
+    end
     if n > 0 then                                          -- the last event moves down from the top: below the earlier of its children
       local i = 1
       local lt, lo, lseq = last.t, last.o, last.seq
@@ -167,7 +206,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       end
       HA[i] = last
     end
-    return top
+    return top, at
   end
 
   -- ---------- state ----------
@@ -180,7 +219,16 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     wrackRate = 1, wrackOn = false, wrackTime = 0, wrackOnAt = 0,
     cds = cds, dots = dots, buffs = buffs, channel = nil, ampUp = false,
     targetHpPct = 100, spells = SPELLS,                 -- spells: at the build's ranks (sim v238, engine/rotation.js)
+    pre = runSetup(opt.pre, build, cfg),                -- the run's shared part (above): read only
   }
+  -- Addon only: n ticks, one every `every` s from now, as one event that moves on by itself (pop): the same times and order
+  -- numbers (seq), and so the same order, as n events pushed here, without n - 1 of the tables and with a smaller heap. The
+  -- time of such an event has moved on when it is handled: use S.t, not ev.t. (In S: the fight function's local limit.)
+  S.pushRow = function(ev, n)
+    if n < 1 then return end
+    push(ev)
+    ev.n = n; HSEQ = HSEQ + n - 1
+  end
   local inst, decideToken = 0, 0
   local bySpell = {}
   local res = { bySpell = bySpell, lifeTaps = 0, manaFromTaps = 0, manaFromSpirit = 0, fsrOutTime = 0, manaFromSac = 0, threat = 0,
@@ -253,7 +301,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- at least that: DM.inRange in canCastNow, so the priority falls through to the next action as it does for movement. 0 = off.
   DM.DIST = WL.fightDistance(cfg)
   -- Life Tap's mana factor (sim v251: Improved Life Tap's % + the sets' tapAt %, Demonheart Raiment 5, added together)
-  DM.TAP = 1 + (tv('improvedLifeTap', 'manaPct') + WL.gearTapPct(cfg)) / 100
+  DM.TAP = 1 + (tv('improvedLifeTap', 'manaPct') + S.pre.tap) / 100
   DM.inRange = function(k)
     if DM.DIST == 0 then return true end
     local e = tbl[k]
@@ -308,12 +356,16 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Health settings and state in one table (the fight function's local limit; filled in under "health" below): HL.heal =
   -- the healing setting { amt, every } or nil, HL.tapHp = Life Tap's health cost, HL.leechF = the leech factor, HL.rgn =
   -- health regeneration ticks (WL.healthRegenTick) or nil, HL.n = regeneration ticks credited so far, HL.regenTo.
-  local HL = { n = 0 }
+  local HL = { n = 0, next = huge }
   local function updateTime(t)
-    S.t = t; S.remaining = max(0, dur - t)
+    local rem = dur - t
+    S.t = t; S.remaining = rem > 0 and rem or 0
     S.targetHpPct = 100 * (1 - t / dur)
-    if HL.rgn then HL.regenTo(t) end                      -- sim v238: health regeneration ticks
-    if stats.mp5 ~= 0 then S.mana = min(stats.maxMana, S.mana + stats.mp5 / 5 * (t - S.lastRegen)) end
+    if t >= HL.next then HL.regenTo(t) end                -- sim v238: health regeneration ticks (HL.next: just before the next one)
+    if stats.mp5 ~= 0 then
+      local m, mx = S.mana + stats.mp5 / 5 * (t - S.lastRegen), stats.maxMana
+      S.mana = m < mx and m or mx
+    end
     if SPI_REGEN > 0 then
       if S.spendAt ~= nil and S.spendAt <= t + EPS then
         local mid = min(t, max(S.lastRegen, S.spendAt))
@@ -332,7 +384,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- comes while the buff is up. DoTs never. The +10% adds to the spell's own modifier group.
   local EUREKA = (racialCd and racialCd.dmgPct) and racialCd or nil   -- nil for every race but the Gnome
   local function eurekaAt(key, t)
-    if not EUREKA then return false end
+    if not EUREKA or not buffs.eureka then return false end
     local k = SPELLS[key].kind
     if k == 'utility' or k == 'dot' then return false end
     local e = buffs.eureka
@@ -350,30 +402,32 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- When a cast of `key` started now would finish: a channel counts from its start (its cost is paid then).
   local function finishesAt(key) return S.t + (SPELLS[key].kind == 'channel' and 0 or castTime(key)) end
   local function addOp0(key, pct) local g = (tbl[key] and tbl[key].op0) or 0; return (1 + g + pct / 100) / (1 + g) end
-  local buffList = WL.activeBuffs(cfg)
   local PI
   local manaBuffs = {}
-  for i = 1, #buffList do
-    local b = buffList[i]
+  for i = 1, #S.pre.buffs do
+    local b = S.pre.buffs[i]
     if not PI and b.spellDmgPct and b.spellDmgPct ~= 0 then PI = b end
     if b.tide or b.innervate then manaBuffs[#manaBuffs + 1] = { b = b, left = max(1, floor((b.count or 1) + 0.5)), upTo = 0 } end   -- count: several Druids
   end
   local coePct = SPELLS.curseOfElements.dmgTakenPct
+  -- Addon only: the talents asked at every hit and tick, looked up once a fight (a pet swap changes no talent).
+  HL.isbK, HL.snfK = 1 + tv('improvedShadowBolt', 'debuffPct') / 100, 1 + tv('shadowAndFlame', 'schoolPct') / 100
+  HL.nfPct = tv('nightfall') ~= 0 and tv('nightfall', 'procPct') or nil
   local function liveMult(key, periodic)
     local s = SPELLS[key]
-    local m = EUREKA and eurekaTick(key, periodic) or 1
+    local m = EUREKA and buffs.eureka and eurekaTick(key, periodic) or 1
     local now = S.t + EPS
     local e = buffs.coe
     if e ~= nil and e > now then m = m * (1 + coePct / 100) end
     if PI and buff('powerInfusion') then m = m * (1 + PI.spellDmgPct / 100) end
     if s.school == 'shadow' then
       e = buffs.isb
-      if e ~= nil and e > now then m = m * (1 + tv('improvedShadowBolt', 'debuffPct') / 100) end
+      if e ~= nil and e > now then m = m * HL.isbK end
       e = buffs.snfShadow
-      if e ~= nil and e > now then m = m * (1 + tv('shadowAndFlame', 'schoolPct') / 100) end
+      if e ~= nil and e > now then m = m * HL.snfK end
     elseif s.school == 'fire' then
       e = buffs.snfFire
-      if e ~= nil and e > now then m = m * (1 + tv('shadowAndFlame', 'schoolPct') / 100) end
+      if e ~= nil and e > now then m = m * HL.snfK end
     end
     if s.drain and tv('soulSiphon') ~= 0 then
       local n = 0
@@ -411,6 +465,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Sim v238 [A83]: health regeneration ticks - a tick at every multiple of HL.rgn.tick from the pull, credited when time
   -- reaches it (updateTime); health only changes at events, so ticks between two events add up (capped at the maximum).
   HL.rgn = WL.healthRegenTick(cfg, raceKey, stats, build)   -- sim v248: + Demon Armor
+  if HL.rgn then HL.next = 0 end
   local function gainHealth(amt, src)
     local before = S.health
     S.health = min(stats.maxHealth, S.health + amt)
@@ -419,6 +474,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   HL.regenTo = function(t)
     local n = floor((min(t, dur) + EPS) / HL.rgn.tick) - HL.n
     if n > 0 then HL.n = HL.n + n; gainHealth(n * HL.rgn.amt, 'regen') end
+    HL.next = (HL.n + 1) * HL.rgn.tick - 1e-6
   end
   local function loseHealth(amt, src)
     if DM.SHIELD and src == 'self' then amt = DM.shieldAbsorb(amt) end   -- sim v248: the Voidwalker's Sacrifice shield
@@ -446,8 +502,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local THREAT_ALL
   do
     local m, best, groups = 1, {}, {}
-    for i = 1, #buffList do
-      local b = buffList[i]
+    for i = 1, #S.pre.buffs do
+      local b = S.pre.buffs[i]
       if b.threatPct and b.threatPct ~= 0 then
         if b.group then
           if best[b.group] == nil then groups[#groups + 1] = b.group end
@@ -474,25 +530,24 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         mb.left = mb.left - 1
         mb.upTo = S.t + (mb.b.innervate and mb.b.innervate.duration or mb.b.tide.ticks * mb.b.tide.every)
         if mb.b.tide then
-          for j = 0, mb.b.tide.ticks - 1 do push({ t = S.t + j * mb.b.tide.every, o = 0, type = 'mana', amount = mb.b.tide.amount }) end
+          for j = 0, mb.b.tide.ticks - 1 do push({ seq = 0, t = S.t + j * mb.b.tide.every, o = 0, type = 'mana', amount = mb.b.tide.amount }) end
         end
         if mb.b.innervate then
           -- per 2 s: mult x Spirit regeneration, and mult x your MP5 less the MP5 that runs anyway as periodic energize
           -- ticks (stats.mp5Tick: Blessing of Wisdom, Mana Spring; sim v209)
           local mp5Scaled = max(0, (stats.mp5 or 0) - (stats.mp5Tick or 0))
           local perTick = WL.spiritRegen2s(cb, stats.spi) * mb.b.innervate.mult + mp5Scaled * 2 / 5 * (mb.b.innervate.mult - 1)
-          for j = 1, floor(mb.b.innervate.duration / 2) do push({ t = S.t + j * 2, o = 0, type = 'mana', amount = perTick }) end
+          for j = 1, floor(mb.b.innervate.duration / 2) do push({ seq = 0, t = S.t + j * 2, o = 0, type = 'mana', amount = perTick }) end
           S.innervateUntil = S.t + mb.b.innervate.duration
         end
       end
     end
   end
   -- Consumables used during the fight.
-  local conList = WL.activeConsumables(cfg)
   local spPot
   local manaItems, explosives = {}, {}
-  for i = 1, #conList do
-    local c = conList[i]
+  for i = 1, #S.pre.cons do
+    local c = S.pre.cons[i]
     if not spPot and c.spPotion and WL.consumableHolds(cfg, c) then spPot = c end   -- Elemental Purging only vs Elementals (sim v203)
     if c.manaRestore then manaItems[#manaItems + 1] = c end
     -- sim v249: only explosives that reach the boss at your distance: the Sapper within its radius around you, Dense Dynamite /
@@ -588,15 +643,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     return true
   end
   -- Trinkets and weapon enchants (WL.TRINKET_FX / WL.ENCHANT_FX): TR holds their functions (filled in after deal below).
-  local TRK = WL.equippedTrinkets(cfg)
-  do local sf = WL.equippedSetFx(cfg); for i = 1, #sf do TRK[#TRK + 1] = sf[i] end end   -- set bonuses with an effect, shaped like trinkets
-  local EPR = WL.equippedEnchantFx(cfg)
-  local IFX = WL.equippedItemFx(cfg)                     -- other gear with an effect (sim v202: Blade of Eternal Darkness)
-  do                                                     -- sim v224: only items with a proc (Book of the Dead's use is in TRK, with the trinkets)
-    local j = 0
-    for i = 1, #IFX do if IFX[i].fx.proc then j = j + 1; IFX[j] = IFX[i] end end
-    for i = #IFX, j + 1, -1 do IFX[i] = nil end
-  end
+  local TRK, EPR, IFX = S.pre.trk, S.pre.epr, S.pre.ifx     -- IFX: other gear with an effect (sim v202: Blade of Eternal Darkness)
   local NTRK, TRX, TR = #TRK, #TRK > 0 or #EPR > 0, {}
   HL.tapHp = function() return HL.tapBase + stats.spi + (TRX and TR.spi() or 0) end   -- sim v274 (tapHp in engine/sim.js)
   TR.apl = false   -- "Activate trinket" in the priority: it uses the on-use trinkets, not options.trinketUse (set once ROT is built)
@@ -794,14 +841,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local HAV = ((fight.targets and fight.targets ~= 0) and fight.targets or 1) >= 2 and tv('baneOfHavoc') > 0 and tbl.baneOfHavoc and SPELLS.baneOfHavoc.havocPct / 100 or 0
   local NT = max(1, min(3, (fight.targets and fight.targets ~= 0) and fight.targets or 1))
   local HAV_T = HAV ~= 0 and 2 or 0
-  ROT = WL.effectiveRotation(build, cfg)
-  local ACTS = {}                                        -- the action of each entry: built-in, or one of the build's rules
-  ACTS.hasFill = false                                   -- ACT_HASFILL: has the priority a filler (the opener rule, sim v212)?
-  for i = 1, #ROT do
-    local a = WL.actionOf(ROT[i], build)
-    ACTS[i] = a
-    if a and (a.filler or a.preFiller) then ACTS.hasFill = true end
-  end
+  ROT = S.pre.rot
+  local ACTS = S.pre.acts                                 -- the action of each entry: built-in, or one of the build's rules
   TR.acts = ACTS                                         -- for fillCast (above)
   TR.apl = WL.indexOf(ROT, 'activateTrinket') ~= nil
   -- Fight timeline: an optional list of spells at fixed start times on top of the priority.
@@ -918,14 +959,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local TRU = (cfg.options and cfg.options.trinketUse) or {}
   local trs, eps = {}, {}
   for i = 1, NTRK do trs[TRK[i].slot] = { upTo = -1, n = 0, pending = 0, procUntil = -1, icdUntil = -1, intUntil = -1 } end
-  -- Sim v250 [A149]: x.pslot = the slot whose proc state (trs[..].procUntil) holds this proc's buff - the first worn copy of a
-  -- oneBuff item (two Draconic Infused Emblems roll on their own but share one buff that a proc of either renews), else its own.
-  for i = 1, NTRK do
-    local x = TRK[i]
-    local p = x.fx.proc
-    x.pslot = x.slot
-    if p and p.oneBuff then for j = 1, NTRK do if TRK[j].id == x.id and TRK[j].fx.proc then x.pslot = TRK[j].slot; break end end end
-  end
+  -- x.pslot (runSetup): the slot whose proc state holds this proc's buff
   local TRD = {}                                                -- procs on any damage of yours (Bolt's Charged Eyeball)
   for i = 1, NTRK do local p = TRK[i].fx.proc; if p and p.onDamage then TRD[#TRD + 1] = TRK[i] end end
   local REV
@@ -935,22 +969,41 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function trUp(x) return trs[x.slot].upTo > S.t + EPS end
   -- The fight's boss type / zone multiply an effect (WL.fxMult); the kinds hit, stats, costRed, dmgOver; the Intellect a
   -- trinket adds or takes (crit); procs that deal damage.
+  -- Addon only: the worn effects by what they can change, in the order worn - what is asked at every hit only looks at those.
+  local LHIT, LINT, LSP, LCRIT, LPET, LSPI, LPIERCE, ESP, ESPI = {}, {}, {}, {}, {}, {}, {}, {}, {}
+  for i = 1, NTRK do
+    local x = TRK[i]
+    local u, p = x.fx.use, x.fx.proc
+    local uk, pk = u and u.kind, p and p.kind
+    if uk == 'hit' then LHIT[#LHIT + 1] = x end
+    if uk == 'stats' or (u and u.int) then LINT[#LINT + 1] = x end
+    if uk == 'sp' or uk == 'spDecay' or uk == 'spStack' or pk == 'sp' then LSP[#LSP + 1] = x end
+    if uk == 'crit' then LCRIT[#LCRIT + 1] = x end
+    if uk == 'petDmg' then LPET[#LPET + 1] = x end
+    if uk == 'spi' or uk == 'stats' or pk == 'spi' then LSPI[#LSPI + 1] = x end
+    if u and u.pierce then LPIERCE[#LPIERCE + 1] = x end
+  end
+  for i = 1, #EPR do
+    local k = EPR[i].fx.proc.kind
+    if k == 'sp' then ESP[#ESP + 1] = EPR[i] elseif k == 'spiPct' then ESPI[#ESPI + 1] = EPR[i] end
+  end
   local KM = 0                                                  -- Kings on a trinket's attributes
-  for i = 1, #buffList do KM = KM + (buffList[i].statPct or 0) end
+  for i = 1, #S.pre.buffs do KM = KM + (S.pre.buffs[i].statPct or 0) end
   KM = 1 + KM / 100
   local COE_SCHOOLS = { shadow = true, fire = true, arcane = true, frost = true }   -- the schools Curse of the Elements raises
   local function trMult(o) return WL.fxMult(cfg, o) end
   local function hitNow()
+    if #LHIT == 0 then return stats.hitPct end
     local h = 0
-    for i = 1, NTRK do local x = TRK[i]; local u = x.fx.use; if u and u.kind == 'hit' and trUp(x) then h = h + u.pct end end
+    for i = 1, #LHIT do local x = LHIT[i]; local u = x.fx.use; if u and u.kind == 'hit' and trUp(x) then h = h + u.pct end end
     if h ~= 0 then return min(cb.maxHitPct, stats.hitPctUncapped + h) end
     return stats.hitPct
   end
   TR.hitNow = hitNow
   local function trIntNow()                                     -- Intellect from trinkets now: Golden Banana +, Mindtap -
     local n = 0
-    for i = 1, NTRK do
-      local x = TRK[i]
+    for i = 1, #LINT do
+      local x = LINT[i]
       local u = x.fx.use
       if u then
         if u.kind == 'stats' and trUp(x) then n = n + u.stat * trMult(u) end
@@ -967,8 +1020,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function trAmt(u) return u.amount * trMult(u) end      -- a mana trinket's amount (Second Wind: doubled in Mountainous areas)
   TR.sp = function(e)
     local v = 0
-    for i = 1, NTRK do
-      local x = TRK[i]
+    for i = 1, #LSP do
+      local x = LSP[i]
       local u, p = x.fx.use, x.fx.proc
       if p and p.kind == 'sp' and trs[x.slot].procUntil > S.t + EPS then v = v + p.sp * trMult(p) end   -- Draconic Infused Emblem
       if u and trUp(x) then
@@ -977,20 +1030,20 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         elseif u.kind == 'spStack' then v = v + u.per * min(u.max, trs[x.slot].n) end
       end
     end
-    for i = 1, #EPR do local x = EPR[i]; local p = x.fx.proc; if p.kind == 'sp' and epUp(x) then v = v + p.sp end end   -- Grand Sorcerer / Arcanist
+    for i = 1, #ESP do local x = ESP[i]; local p = x.fx.proc; if p.kind == 'sp' and epUp(x) then v = v + p.sp end end   -- Grand Sorcerer / Arcanist
     return v
   end
   TR.pierce = function()
     local p = 0
-    for i = 1, NTRK do local x = TRK[i]; local u = x.fx.use; if u and u.pierce and trUp(x) then p = p + u.pierce end end
+    for i = 1, #LPIERCE do local x = LPIERCE[i]; local u = x.fx.use; if u and u.pierce and trUp(x) then p = p + u.pierce end end
     return p
   end
   -- x the fight's boss type / zone (Blackhand's Breadth: doubled against Orcs and Ogres); target: a debuff on your target,
   -- not on extra targets (ti > 1) (sim v207)
   TR.crit = function(k, ti)
-    local c, sp = trIntNow() * cb.critPerInt, SPELLS[k]
-    for i = 1, NTRK do
-      local x = TRK[i]
+    local c, sp = #LINT > 0 and trIntNow() * cb.critPerInt or 0, SPELLS[k]
+    for i = 1, #LCRIT do
+      local x = LCRIT[i]
       local u = x.fx.use
       if u and u.kind == 'crit' and trUp(x) and (not u.tree or (sp and sp.tree == u.tree)) and not (u.target and (ti or 0) > 1) then c = c + u.pct * trMult(u) end
     end
@@ -998,19 +1051,19 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   TR.pet = function()
     local m = 1
-    for i = 1, NTRK do local x = TRK[i]; local u = x.fx.use; if u and u.kind == 'petDmg' and trUp(x) then m = m * (1 + u.pct / 100) end end
+    for i = 1, #LPET do local x = LPET[i]; local u = x.fx.use; if u and u.kind == 'petDmg' and trUp(x) then m = m * (1 + u.pct / 100) end end
     return m
   end
   TR.spi = function()
     local v = 0
-    for i = 1, NTRK do
-      local x = TRK[i]
+    for i = 1, #LSPI do
+      local x = LSPI[i]
       local u, p = x.fx.use, x.fx.proc
       if u and u.kind == 'spi' and trUp(x) then v = v + u.spi end
       if u and u.kind == 'stats' and trUp(x) then v = v + u.stat * trMult(u) * KM end
       if p and p.kind == 'spi' and trs[x.slot].procUntil > S.t + EPS then v = v + p.spi end
     end
-    for i = 1, #EPR do local x = EPR[i]; local p = x.fx.proc; if p.kind == 'spiPct' and epUp(x) then v = v + stats.spi * p.pct / 100 end end   -- Insight
+    for i = 1, #ESPI do local x = ESPI[i]; local p = x.fx.proc; if p.kind == 'spiPct' and epUp(x) then v = v + stats.spi * p.pct / 100 end end   -- Insight
     return v
   end
   local function trHit(x, u, ti)                                -- a trinket's own hit (ti > 1: on that extra target, sim v209)
@@ -1270,12 +1323,12 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if u.kind == 'dmgOver' then                                 -- Cannonball Runner: shots, one every u.every s
       r.casts = r.casts + 1                                     -- u.first (sim v222): when the first shot lands (default u.every)
       local f0 = u.first ~= nil and u.first or u.every
-      for si = 0, u.shots - 1 do push({ t = S.t + f0 + si * u.every, o = 0, type = 'trShot', slot = x.slot }) end
+      for si = 0, u.shots - 1 do push({ seq = 0, t = S.t + f0 + si * u.every, o = 0, type = 'trShot', slot = x.slot }) end
     end
     if u.kind == 'melee' then                                   -- Book of the Dead (sim v224): swings from u.first s after the use,
       r.casts = r.casts + 1                                     -- one every u.every s while it lasts (a running sum, as the sim)
       local mt = u.first
-      while mt < u.duration - EPS do push({ t = S.t + mt, o = 0, type = 'trSwing', slot = x.slot }); mt = mt + u.every end
+      while mt < u.duration - EPS do push({ seq = 0, t = S.t + mt, o = 0, type = 'trSwing', slot = x.slot }); mt = mt + u.every end
     end
     if u.kind == 'dmgAfter' then
       r.casts = r.casts + 1; st.pending = u.casts
@@ -1349,7 +1402,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local TRAVEL = max(0, (fight.travelMs or 0) / 1000)
   local function scheduleDecide(t)
     decideToken = decideToken + 1
-    push({ t = t > EPS and t + LAT or t, o = 2, type = 'decide', token = decideToken })
+    push({ seq = 0, t = t > EPS and t + LAT or t, o = 2, type = 'decide', token = decideToken })
   end
   -- Channel-end reaction delay (sim v233, in TR): TR.CED = after a channel that ran to its natural end, or to the end a
   -- pushback cut it to, the next decision is at max(end + CED, gcdReady) (+ latency); never after a clip or a missed channel.
@@ -1422,7 +1475,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local newEnd = max(S.t, c.finish - 0.25 * SPELLS[k].duration)
       lost = c.finish - newEnd; c.finish = newEnd
       local r = row(k); r.castTime = r.castTime - lost
-      push({ t = c.finish, o = 1, type = 'chanEnd', inst = c.inst })
+      push({ seq = 0, t = c.finish, o = 1, type = 'chanEnd', inst = c.inst })
     else
       local cs = S.cast
       local step = max(0.2, 1 - 0.2 * cs.n)
@@ -1452,7 +1505,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local te = SPELLS[key].tickEvery
     local t = d.applied + (math.ceil((S.t - d.applied) / te - 0.5 + (strict and 1e-6 or -1e-6)) + 0.5) * te
     if d.xLast ~= nil and t <= d.xLast + 1e-6 then t = t + te end
-    if t < d.expires - 1e-6 then push({ t = t, o = 0, type = 'wrackX', key = key, inst = d.inst, gen = d.xg }) end
+    if t < d.expires - 1e-6 then push({ seq = 0, t = t, o = 0, type = 'wrackX', key = key, inst = d.inst, gen = d.xg }) end
   end
 
   local function applyDot(key, snap)
@@ -1468,7 +1521,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       d.xg = 0
       if S.wrackOn then xSched(key, d, false) end
     end
-    for i = 1, e.ticks do push({ t = S.t + i * s.tickEvery, o = 0, type = 'dotTick', key = key, inst = id, i = i - 1 }) end
+    S.pushRow({ seq = 0, t = S.t + s.tickEvery, o = 0, type = 'dotTick', key = key, inst = id, i = 0, nx = 0, n = 0, t0 = S.t, every = s.tickEvery }, e.ticks)
   end
 
   -- ---------- extra targets (multi-DoT; per-target Curse of the Elements / Improved Shadow Bolt) ----------
@@ -1476,10 +1529,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local s = SPELLS[key]
     local m = EUREKA and eurekaTick(key, periodic) or 1
     if xDebLeft(ti, 'coe') > 0 then m = m * (1 + coePct / 100) end
-    if s.school == 'shadow' and xDebLeft(ti, 'isb') > 0 then m = m * (1 + tv('improvedShadowBolt', 'debuffPct') / 100) end
+    if s.school == 'shadow' and xDebLeft(ti, 'isb') > 0 then m = m * HL.isbK end
     if PI and buff('powerInfusion') then m = m * (1 + PI.spellDmgPct / 100) end
-    if s.school == 'shadow' and buff('snfShadow') then m = m * (1 + tv('shadowAndFlame', 'schoolPct') / 100) end
-    if s.school == 'fire' and buff('snfFire') then m = m * (1 + tv('shadowAndFlame', 'schoolPct') / 100) end
+    if s.school == 'shadow' and buff('snfShadow') then m = m * HL.snfK end
+    if s.school == 'fire' and buff('snfFire') then m = m * HL.snfK end
     return m
   end
   local function applyDotX(ti, key, snap)
@@ -1487,10 +1540,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     inst = inst + 1
     local id = inst
     xdots[ti][key] = { inst = id, applied = S.t, expires = S.t + s.duration, ticks = e.ticks, snap = snap }
-    for i = 1, e.ticks do push({ t = S.t + i * s.tickEvery, o = 0, type = 'dotTickX', ti = ti, key = key, inst = id, i = i - 1 }) end
+    S.pushRow({ seq = 0, t = S.t + s.tickEvery, o = 0, type = 'dotTickX', ti = ti, key = key, inst = id, i = 0, nx = 0, n = 0, t0 = S.t, every = s.tickEvery }, e.ticks)
   end
   local function nightfallRoll(key)
-    if NIGHTFALL[key] and tv('nightfall') ~= 0 and Rproc() * 100 < tv('nightfall', 'procPct') then buffs.shadowTrance = S.t + 10 end
+    if NIGHTFALL[key] and HL.nfPct and Rproc() * 100 < HL.nfPct then buffs.shadowTrance = S.t + 10 end
   end
   local function periodicTickX(ti, key, snap, i)
     local s, e, rk = SPELLS[key], tbl[key], xkey(ti, key)
@@ -1738,7 +1791,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Flame Buffet's stacks on the boss (up to 5, 45 s from the last one, outliving the dragonling) add perStack x the spell's
   -- coefficient a stack to every Fire hit and tick on the boss (DM.fbAdd), after its own amount and before Curse of the
   -- Elements' roll, resists and the crit; the Imp's Fire Demonic Brand counts it as spell power (brandProc).
-  for i = 1, #conList do if not DM.DRG and conList[i].guardian then DM.DRG = conList[i] end end
+  for i = 1, #S.pre.cons do if not DM.DRG and S.pre.cons[i].guardian then DM.DRG = S.pre.cons[i] end end
   if DM.DRG then
     DM.DRK = 'item:' .. DM.DRG.key; DM.FBK = DM.DRG.guardian.flameBuffet.perStack
     DM.GRD = { [DM.DRK] = true, [DM.DRK .. ':flameBuffet'] = true, [DM.DRK .. ':flameBreath'] = true }
@@ -1754,12 +1807,12 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if n == 0 then return 0 end
       return n * DM.FBK * coef * (buff('coe') and 1 + coePct / 100 or 1)
     end
-    DM.drgSwingAt = function(t) if t < DM.DG.untilT - EPS then push({ t = t, o = 0, type = 'drgSwing', gen = DM.DG.sg }) end end
+    DM.drgSwingAt = function(t) if t < DM.DG.untilT - EPS then push({ seq = 0, t = t, o = 0, type = 'drgSwing', gen = DM.DG.sg }) end end
     -- The next cast: Flame Buffet first when both are due; Flame Breath right after a Flame Buffet waits `afterBuffet` s.
     DM.drgNextCast = function(afterFb)
       local g, G = DM.DRG.guardian, DM.DG
       local t = min(max(S.t, G.fbDue), max(S.t + (afterFb and g.flameBreath.afterBuffet or 0), G.brDue))
-      if t < G.untilT - EPS then push({ t = t, o = 0, type = 'drgCast' }) end
+      if t < G.untilT - EPS then push({ seq = 0, t = t, o = 0, type = 'drgCast' }) end
     end
     DM.useDragonling = function()
       if DM.DG or S.t >= dur - EPS or slotGate(DM.DRG.key) == 0 then return false end
@@ -1782,7 +1835,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if not fb and G.brDue > S.t + EPS then DM.drgNextCast(false); return end
       local sp = fb and DM.DRG.guardian.flameBuffet or DM.DRG.guardian.flameBreath
       G.casting = fb and 'fb' or 'br'; G.sg = G.sg + 1
-      if S.t + sp.cast <= G.untilT + EPS then push({ t = S.t + sp.cast, o = 0, type = 'drgLand' }) end   -- else it is gone before the cast ends
+      if S.t + sp.cast <= G.untilT + EPS then push({ seq = 0, t = S.t + sp.cast, o = 0, type = 'drgLand' }) end   -- else it is gone before the cast ends
     end
     DM.drgResRoll = function(pr)                           -- petResRoll on its own dice
       local d = pr.dist
@@ -1843,7 +1896,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local e = tbl[key]
     if e.nf ~= nil then local x = buffs.shadowTrance; if x ~= nil and x > S.t + EPS then e = e.nf end end
     local c = e.cost
-    if eurekaAt(key, finishesAt(key)) then c = c * (1 - EUREKA.costRedPct / 100) end
+    if EUREKA and eurekaAt(key, finishesAt(key)) then c = c * (1 - EUREKA.costRedPct / 100) end
     if TRX and c > 0 then c = max(0, c - TR.costRed()) end      -- Burst of Knowledge
     return c
   end
@@ -1915,7 +1968,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local id = inst
       local nCh, chDur = e.ticks, s.duration
       S.channel = { key = key, inst = id, snap = makeSnap(), start = S.t, finish = S.t + chDur, ticks = nCh, tl = fromTL and true or false, idx = actIdx }
-      for i = 1, nCh do push({ t = S.t + i * s.tickEvery, o = 0, type = 'chanTick', key = key, inst = id, i = i - 1 }) end
+      S.pushRow({ seq = 0, t = S.t + s.tickEvery, o = 0, type = 'chanTick', key = key, inst = id, i = 0, nx = 0, n = 0, t0 = S.t, every = s.tickEvery }, nCh)
       S.busyUntil = S.t + chDur; S.gcdReady = S.t + gcdT
       r.castTime = r.castTime + chDur
       scheduleDecide(max(S.busyUntil + TR.CED, S.gcdReady))   -- the decision after its natural end
@@ -1926,14 +1979,14 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       push(ce)
       S.cast = { key = key, rk = rk, full = castT, finish = S.busyUntil, ev = ce, n = 0 }
       -- a projectile in flight took Revelation when its cast completed - checked then (revCast, sim v209)
-      if TR.revTake and s.projectile and TRAVEL > EPS then push({ t = S.busyUntil, o = 0, type = 'revCast', cs = S.cast }) end
+      if TR.revTake and s.projectile and TRAVEL > EPS then push({ seq = 0, t = S.busyUntil, o = 0, type = 'revCast', cs = S.cast }) end
       scheduleDecide(max(S.busyUntil, S.gcdReady))
     else
       S.busyUntil = S.t; S.gcdReady = S.t + gcdT
       rr.castTime = rr.castTime + gcdT
       local rvt = TR.revTake and TR.revTake(key) or false   -- an instant takes Revelation when cast (sim v209)
       if s.projectile and TRAVEL > EPS then
-        push({ t = S.t + TRAVEL, o = 1, type = 'castEnd', key = key, castMult = castMult, target = target, tl = fromTL, castT = castT, rev = rvt, nf = nfc })
+        push({ seq = 0, t = S.t + TRAVEL, o = 1, type = 'castEnd', key = key, castMult = castMult, target = target, tl = fromTL, castT = castT, rev = rvt, nf = nfc })
       else
         TR.landCT = castT
         if not land(key, eurekaAt(key, S.t), castMult, target, rvt, nfc) and fromTL then TL.turn = true end
@@ -1975,7 +2028,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local r = row('drainSoul'); r.casts = r.casts + 1; r.castTime = r.castTime + g; res.harvestCasts = res.harvestCasts + 1
       minManaCheck()
       S.busyUntil = S.t + g; S.gcdReady = S.t + g
-      push({ t = S.t + g, o = 0, type = 'soulHarvest' })  -- the add dies (before the next decision)
+      push({ seq = 0, t = S.t + g, o = 0, type = 'soulHarvest' })  -- the add dies (before the next decision)
       scheduleDecide(S.gcdReady)
       return true
     end
@@ -1988,7 +2041,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local pc = cfg.pets[key]
     petGen = petGen + 1
     local p = { key = key, c = pc, maxMana = pc.mana * (1 + tv('felVitality', 'manaPct') / 100), lastRegen = S.t, lashReady = 0, gen = petGen }
-    local ra, te = 0, WL.trinketEquipFx(cfg)                    -- Pimgib's Collar: mana per 5 s for the imp
+    local ra, te = 0, S.pre.trEq                                -- Pimgib's Collar: mana per 5 s for the imp
     for i = 1, #te do local q = te[i]; ra = ra + ((q.petMp5 ~= 0 and (not q.pet or q.pet == key)) and q.petMp5 / 5 or 0) end
     p.regenAdd = ra
     -- mana a second (sim v209): mp5PerOwnerInt x your Intellect as MP5, all the time; the Felhunter keeps manaRegen
@@ -2056,6 +2109,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local petResCache = { [true] = {}, [false] = {} }              -- [curse up?][spell] (a spell's school is the same all fight)
   local function petRes(school, pk)
     local coe = buff('coe')
+    if pk == 'brand' then pk = school end                    -- Fire with the Imp, Shadow with the others: a pet swap changes it
     local pr = petResCache[coe][pk]
     if not pr then pr = WL.petResist(cfg, school, coe, pk); petResCache[coe][pk] = pr end
     return pr
@@ -2110,21 +2164,21 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if DM.FS and P.key == 'imp' and P.fsUntil <= S.t + EPS and DM.fireShieldCast() then return end   -- sim v248
     local sp = P.c.spell
     local hasCd = sp.cd and sp.cd ~= 0
-    if hasCd and P.lashReady > S.t + EPS then push({ t = P.lashReady, o = 2, type = 'petAct', gen = P.gen }); return end
+    if hasCd and P.lashReady > S.t + EPS then push({ seq = 0, t = P.lashReady, o = 2, type = 'petAct', gen = P.gen }); return end
     if P.mana < sp.cost then
       local wait = P.regen > 0 and max(0.1, (sp.cost - P.mana) / P.regen) or dur   -- its own regen (with Pimgib's Collar)
       res.petOomTime = res.petOomTime + min(wait, dur - S.t)
-      push({ t = S.t + wait, o = 2, type = 'petAct', gen = P.gen }); return
+      push({ seq = 0, t = S.t + wait, o = 2, type = 'petAct', gen = P.gen }); return
     end
     P.mana = P.mana - sp.cost
     if hasCd then P.lashReady = S.t + sp.cd end
     if sp.cast and sp.cast ~= 0 then                   -- sim v268: / your Berserking / world buff speed
       local pct = sp.cast / DM.petSpeed()
-      push({ t = S.t + pct + (sp.projectile and TRAVEL or 0), o = 1, type = 'petLand', gen = P.gen })
-      push({ t = S.t + pct, o = 2, type = 'petAct', gen = P.gen })
+      push({ seq = 0, t = S.t + pct + (sp.projectile and TRAVEL or 0), o = 1, type = 'petLand', gen = P.gen })
+      push({ seq = 0, t = S.t + pct, o = 2, type = 'petAct', gen = P.gen })
     else
       petSpellHit(sp)
-      push({ t = (P.lashReady ~= 0 and P.lashReady) or (S.t + 1.5), o = 2, type = 'petAct', gen = P.gen })
+      push({ seq = 0, t = (P.lashReady ~= 0 and P.lashReady) or (S.t + 1.5), o = 2, type = 'petAct', gen = P.gen })
     end
   end
   local function petMeleeAttack(rk, roll)       -- one swing; true if it landed
@@ -2154,7 +2208,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   petSwing = function()
     if S.t >= dur - EPS then return end
     petMeleeAttack('pet:melee', Rpet() * 100)
-    push({ t = S.t + P.c.melee.swing / DM.petSpeed(), o = 0, type = 'petSwing', gen = P.gen })   -- sim v268: / your Berserking / world buff speed
+    push({ seq = 0, t = S.t + P.c.melee.swing / DM.petSpeed(), o = 0, type = 'petSwing', gen = P.gen })   -- sim v268: / your Berserking / world buff speed
   end
   -- ---------- the Imp's Fire Shield on the tank (sim v248) ----------
   -- With fight.fireShield on, the tank (in your group) wears your Imp's Fire Shield while the Imp is out. The boss lands a
@@ -2174,11 +2228,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if P.mana < FS.cost then                                    -- waits for the mana, as for a Firebolt
         local w = P.regen > 0 and max(0.1, (FS.cost - P.mana) / P.regen) or dur
         res.petOomTime = res.petOomTime + min(w, dur - S.t)
-        push({ t = S.t + w, o = 2, type = 'petAct', gen = P.gen }); return true
+        push({ seq = 0, t = S.t + w, o = 2, type = 'petAct', gen = P.gen }); return true
       end
       P.mana = P.mana - FS.cost; P.fsUntil = S.t + FS.duration
       res.fireShieldCasts = (res.fireShieldCasts or 0) + 1        -- casts in the fight (the one before the pull not counted)
-      push({ t = S.t + FS.gcd, o = 2, type = 'petAct', gen = P.gen })
+      push({ seq = 0, t = S.t + FS.gcd, o = 2, type = 'petAct', gen = P.gen })
       return true
     end
     local function fsResRoll(pr)                                  -- petResRoll on the shield's own stream
@@ -2229,8 +2283,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   finishSummon = function(to)
     local nb = copy(build); nb.pet = to; rebuild(nb)
     P = makePet(to)
-    if P and P.c.spell then push({ t = S.t, o = 2, type = 'petAct', gen = P.gen }) end
-    if P and P.c.melee then push({ t = S.t, o = 0, type = 'petSwing', gen = P.gen }) end
+    if P and P.c.spell then push({ seq = 0, t = S.t, o = 2, type = 'petAct', gen = P.gen }) end
+    if P and P.c.melee then push({ seq = 0, t = S.t, o = 0, type = 'petSwing', gen = P.gen }) end
     DM.petBack()                                         -- sim v248: full health, its utility spells
   end
   DM.rebuild = rebuild
@@ -2246,7 +2300,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if cost > 0 then S.lastSpend = S.t end
     local castT, gcdT = summonCast() / hasteFactor(), gcd()
     S.busyUntil = S.t + castT; S.gcdReady = S.t + gcdT
-    if castT > EPS then push({ t = S.busyUntil, o = 1, type = 'summonEnd', to = to })
+    if castT > EPS then push({ seq = 0, t = S.busyUntil, o = 1, type = 'summonEnd', to = to })
     else finishSummon(to) end
     scheduleDecide(max(S.busyUntil, S.gcdReady))
   end
@@ -2298,13 +2352,13 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function petUtilAt(t)
     if not P or not UT[P.key] or #UT[P.key] == 0 or t >= dur - EPS then return end
     P.utok = P.utok + 1
-    push({ t = t, o = 2, type = 'petUtil', inst = P.utok, gen = P.gen })
+    push({ seq = 0, t = t, o = 2, type = 'petUtil', inst = P.utok, gen = P.gen })
   end
   DM.petUtilAt = petUtilAt
   DM.petStart = function()                               -- before the first event
     if P then petHpInit(P) end
-    if PDT ~= 0 then push({ t = 1, o = 0, type = 'petHurt' }) end
-    if DEVOUR ~= 0 then push({ t = DEVOUR, o = 0, type = 'petMagic' }) end
+    if PDT ~= 0 then push({ seq = 0, t = 1, o = 0, type = 'petHurt' }) end
+    if DEVOUR ~= 0 then push({ seq = 0, t = DEVOUR, o = 0, type = 'petMagic' }) end
     petUtilAt(0)
   end
   DM.petBack = function()                                -- a demon was summoned (pet swap or resummon)
@@ -2376,7 +2430,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if cost > 0 then S.lastSpend = S.t end
     local gcdT = gcd()
     S.busyUntil = S.t + castT; S.gcdReady = S.t + gcdT
-    if castT > EPS then push({ t = S.busyUntil, o = 1, type = 'summonEnd', to = to })
+    if castT > EPS then push({ seq = 0, t = S.busyUntil, o = 1, type = 'summonEnd', to = to })
     else finishSummon(to) end
     scheduleDecide(max(S.busyUntil, S.gcdReady))
     return true
@@ -2402,7 +2456,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     r.casts = r.casts + 1; r.landed = r.landed + 1; r.castTime = r.castTime + HFN.duration
     S.cast = nil
     S.channel = { key = 'healthFunnel', inst = id, start = S.t, finish = S.t + HFN.duration, ticks = n, tl = false, idx = idx, funnel = true }
-    for i = 1, n do push({ t = S.t + i * HFN.tickEvery, o = 0, type = 'funnelTick', key = 'healthFunnel', inst = id, i = i - 1 }) end
+    for i = 1, n do push({ seq = 0, t = S.t + i * HFN.tickEvery, o = 0, type = 'funnelTick', key = 'healthFunnel', inst = id, i = i - 1 }) end
     S.busyUntil = S.t + HFN.duration; S.gcdReady = S.t + gcdT
     scheduleDecide(max(S.busyUntil + TR.CED, S.gcdReady))
   end
@@ -2497,8 +2551,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       return hitChance(key, 0) * sum * expCrit(e.critPct, e.critMult)
     end
     if s.kind == 'channel' then
-      amt = 0
-      for i = 1, e.ticks do amt = amt + (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * lmult(key, ti, true) * (s.ramp and s.ramp[i] or 1) end
+      amt = 0                                              -- Health Funnel (a rule of the build's own) has no damage ticks: 0
+      for i = 1, e.ticks or 0 do amt = amt + (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * lmult(key, ti, true) * (s.ramp and s.ramp[i] or 1) end
     else
       amt = (s.base + s.coef * spNow(e)) * e.directMult * lmult(key, ti, false)
       if key == 'incinerate' and not noImmolate and dotLeft('immolate') > 0 then amt = amt * (1 + s.immolateBonusPct / 100) end
@@ -2716,7 +2770,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function chanTick(ev)
     local c = S.channel
     if not c or c.inst ~= ev.inst then return end          -- clipped
-    if ev.t > c.finish + EPS then return end               -- cut off by pushback; chanEnd closes the channel
+    if S.t > c.finish + EPS then return end                -- cut off by pushback; chanEnd closes the channel
     if SPELLS[ev.key].aoe then aoeTick(ev.key, ev.i) else periodicTick(ev.key, c.snap, ev.i, true) end
     local last = ev.i == (c.ticks or tbl[ev.key].ticks) - 1
     if last then
@@ -2741,11 +2795,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       -- its own action casts it again after tick RECAST[idx] (the channel is cut RCD later, chanRecast)
       local rt = not higher and idx and TR.RECAST[idx] or 0
       if rt > 0 and ev.i == rt - 1 and ACTS[idx] and ACTS[idx].pick(S) == ev.key and canCastNow(ev.key) and healthOk(ev.key) then
-        push({ t = S.t + TR.RCD + LAT, o = 1, type = 'chanRecast', inst = c.inst }); return
+        push({ seq = 0, t = S.t + TR.RCD + LAT, o = 1, type = 'chanRecast', inst = c.inst }); return
       end
       -- Wrack cast over a running Wrack is clipped like any channel: the new one runs its own ticks (sim v176).
       if higher and TR.CLD >= 0 then                       -- the clip reaction (chanClip)
-        c.clipAt = S.t + TR.CLD + LAT; push({ t = c.clipAt, o = 1, type = 'chanClip', inst = c.inst })
+        c.clipAt = S.t + TR.CLD + LAT; push({ seq = 0, t = c.clipAt, o = 1, type = 'chanClip', inst = c.inst })
       elseif higher then
         S.channel = nil; res.clipped = res.clipped + 1
         local r = row(ev.key); r.castTime = r.castTime - (c.finish - S.t)
@@ -2770,24 +2824,24 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     S.gcdReady = preGcd
     local r = row(PRE); r.casts = r.casts + 1; r.castTime = r.castTime + preGcd
     minManaCheck()
-    push({ t = SPELLS[PRE].projectile and TRAVEL or 0, o = -1, type = 'castEnd', key = PRE, castMult = 1, target = 0, castT = preCast })
+    push({ seq = 0, t = SPELLS[PRE].projectile and TRAVEL or 0, o = -1, type = 'castEnd', key = PRE, castMult = 1, target = 0, castT = preCast })
     decideToken = decideToken + 1
-    push({ t = preGcd + LAT, o = 2, type = 'decide', token = decideToken })
+    push({ seq = 0, t = preGcd + LAT, o = 2, type = 'decide', token = decideToken })
   else scheduleDecide(0) end
   if HL.heal then
     local ht = HL.heal.every
-    while ht < dur - EPS do push({ t = ht, o = 0, type = 'heal' }); ht = ht + HL.heal.every end
+    while ht < dur - EPS do push({ seq = 0, t = ht, o = 0, type = 'heal' }); ht = ht + HL.heal.every end
   end
   local SAC = cfg.demonicSacrifice
   if SAC and (build.sacrifice == 'voidwalker' or build.sacrifice == 'felhunter') then
     local st = SAC.every
-    while st < dur - EPS do push({ t = st, o = 0, type = 'sacTick' }); st = st + SAC.every end
+    while st < dur - EPS do push({ seq = 0, t = st, o = 0, type = 'sacTick' }); st = st + SAC.every end
   end
-  if HIT ~= 0 then push({ t = Rpush() * HIT, o = 1, type = 'dmgTaken' }) end
-  if DM.FS then push({ t = DM.Rtank() * DM.FS_EVERY, o = 1, type = 'tankHit' }) end   -- sim v248: the boss's first hit on the tank
+  if HIT ~= 0 then push({ seq = 0, t = Rpush() * HIT, o = 1, type = 'dmgTaken' }) end
+  if DM.FS then push({ seq = 0, t = DM.Rtank() * DM.FS_EVERY, o = 1, type = 'tankHit' }) end   -- sim v248: the boss's first hit on the tank
   if P then
-    if P.c.spell then push({ t = 0, o = 2, type = 'petAct', gen = P.gen }) end
-    if P.c.melee then push({ t = 0, o = 0, type = 'petSwing', gen = P.gen }) end
+    if P.c.spell then push({ seq = 0, t = 0, o = 2, type = 'petAct', gen = P.gen }) end
+    if P.c.melee then push({ seq = 0, t = 0, o = 0, type = 'petSwing', gen = P.gen }) end
   end
   DM.petStart()                                          -- sim v248: demon health, its autocasts
   -- Addon only (the History page): opt.track = { up = {}, busy = 0, fights = 0, endMana = 0 } adds up how long each DoT and
@@ -2811,11 +2865,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
   end
   while HN > 0 do
-    if WK.any then syncWrack() end                         -- Wrack started or stopped since the last event
-    local ev = pop()
-    if TR.track then TR.track(ev.t) end
-    if ev.t > dur + EPS then break end
-    updateTime(ev.t)
+    if WK.any and (S.channel ~= nil and S.channel.key == 'wrack') ~= S.wrackOn then syncWrack() end   -- Wrack started or stopped since the last event
+    local ev, at = pop()
+    if TR.track then TR.track(at) end
+    if at > dur + EPS then break end
+    updateTime(at)
     local ty = ev.type
     if ty == 'decide' then
       if ev.token == decideToken then decide() end
@@ -2852,7 +2906,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     elseif ty == 'revCast' then                            -- a projectile's cast completes: it may take Revelation (sim v209)
       local rcs = ev.cs
       if S.cast == rcs then
-        if rcs.finish > S.t + EPS then push({ t = rcs.finish, o = 0, type = 'revCast', cs = rcs })   -- pushed back: check at the new end
+        if rcs.finish > S.t + EPS then push({ seq = 0, t = rcs.finish, o = 0, type = 'revCast', cs = rcs })   -- pushed back: check at the new end
         else rcs.ev.rev = TR.revTake(rcs.key) end
       end
     elseif ty == 'chanTick' then
@@ -2885,20 +2939,20 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       end
     elseif ty == 'dmgTaken' then
       takeHit()
-      push({ t = S.t + HIT, o = 1, type = 'dmgTaken' })
+      push({ seq = 0, t = S.t + HIT, o = 1, type = 'dmgTaken' })
     elseif ty == 'tankHit' then                            -- sim v248: the boss hits the tank (Fire Shield)
       DM.tankHit()
-      push({ t = S.t + DM.FS_EVERY, o = 1, type = 'tankHit' })
+      push({ seq = 0, t = S.t + DM.FS_EVERY, o = 1, type = 'tankHit' })
     elseif ty == 'petHurt' then                            -- sim v248: the damage your demon takes (fight.petDmgTaken)
       if P then DM.petHurt(DM.PDT * (P.key == 'voidwalker' and 1 - tv('masterDemonologist', 'schoolPct') / 100 or 1), 'taken') end
-      push({ t = S.t + 1, o = 0, type = 'petHurt' })
+      push({ seq = 0, t = S.t + 1, o = 0, type = 'petHurt' })
     elseif ty == 'funnelTick' then                         -- sim v248: Health Funnel
       DM.funnelTick(ev)
     elseif ty == 'petUtil' then                            -- sim v248: the demon's utility autocasts
       if P and ev.gen == P.gen and ev.inst == P.utok then DM.petUtil() end
     elseif ty == 'petMagic' then                           -- sim v248: a magic effect for Devour Magic
       DM.devourDue = min(3, DM.devourDue + 1); if P and P.key == 'felhunter' then DM.petUtilAt(S.t) end
-      push({ t = S.t + DM.DEVOUR, o = 0, type = 'petMagic' })
+      push({ seq = 0, t = S.t + DM.DEVOUR, o = 0, type = 'petMagic' })
     elseif ty == 'soulHarvest' then                        -- sim v248: the add dies under your Drain Soul
       buffs.soulHarvest = S.t + DM.SH.dur; res.harvests = res.harvests + 1
     elseif ty == 'chanEnd' then
@@ -2914,7 +2968,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         local r = row(ch.key); r.castTime = r.castTime - (ch.finish - S.t)
         S.busyUntil = S.t
         decideToken = decideToken + 1
-        push({ t = S.t, o = 2, type = 'decide', token = decideToken })   -- now: the reaction time is already in its time
+        push({ seq = 0, t = S.t, o = 2, type = 'decide', token = decideToken })   -- now: the reaction time is already in its time
       end
     end
     if tick then
@@ -2997,9 +3051,10 @@ function WL.simulate(build, raceKey, cfg, opt)
   local pha, shAgg, ccAgg = petAggNew(), nil, nil        -- sim v248: demon health, Soul Harvesting, dazes / stuns
   local exDmg, exTime, preDmg, preTime = 0, 0, 0, 0
   local onFight, stop, planned = opt.onFight, opt.stop, n
+  local pre = {}                                         -- what all fights of this run share (runSetup): new for every run
   for i = 0, planned - 1 do
     local fseed, fdur = WL.fightParams(cfg, i)
-    local r = WL.simulateOnce(build, raceKey, cfg, { stats = stats, table = tbl, seed = fseed, duration = fdur, track = opt.track })
+    local r = WL.simulateOnce(build, raceKey, cfg, { stats = stats, table = tbl, seed = fseed, duration = fdur, track = opt.track, pre = pre })
     dpsList[i + 1] = r.dps; durSum = durSum + r.duration; lifeTaps = lifeTaps + r.lifeTaps; movingTaps = movingTaps + (r.movingTaps or 0)
     clipped = clipped + r.clipped; minMana = min(minMana, r.minMana); oom = oom + r.oom
     tapPct = tapPct + 100 * (r.tapTime or 0) / r.duration; idleSec = idleSec + r.idle; spiRegen = spiRegen + (r.manaFromSpirit or 0); sacMana = sacMana + (r.manaFromSac or 0)
@@ -3025,6 +3080,7 @@ function WL.simulate(build, raceKey, cfg, opt)
       for j = 1, #ROW_FIELDS do local f = ROW_FIELDS[j]; a[f] = a[f] + (b[f] or 0) end
     end
     if onFight then onFight(i + 1, planned) end
+    if WL.onTick then WL.onTick() end                    -- a short fight ends before the clock inside it is asked: once per fight as well
     if stop and i + 1 < planned and stop(i + 1, r.dps) then n = i + 1; break end
   end
   for _, a in pairs(agg) do for j = 1, #ROW_FIELDS do local f = ROW_FIELDS[j]; a[f] = a[f] / n end end

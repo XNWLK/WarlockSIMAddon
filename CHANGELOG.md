@@ -3,6 +3,51 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.20.0
+
+A big round of fixes and improvements all over the addon. After this update your character is read afresh, by itself, a few
+seconds after you log in, because world buffs now come off your numbers.
+
+**World buffs**
+- World buffs on you are taken off your numbers and are no longer counted: Rallying Cry of the Dragonslayer, Songflower
+  Serenade, Spirit of Zandalar, Fengus' Ferocity, Slip'kik's Savvy, Mol'dar's Moxie and Sayge's fortunes. Hover the line
+  under your name on My DPS to see what was taken off.
+- Warchief's Blessing / Might of Stormwind counts only when you tick it in Raid setup.
+
+**Your characters and results**
+- Fixed: a character could be saved twice, so boss kills and item sims seemed to come and go between logins. Such double
+  entries are joined into one, and nothing is lost.
+- The rotation list has **Automatic** again: the addon picks the build closest to your talents. Rotation, demon, sacrifice
+  and stone are now remembered for each Warlock.
+- An old result turns grey and says so when your settings, gear or buffs have changed since.
+- Each result shows the raid setup and fight length it was made with. Click that line to change them.
+- Fixed: Sim did nothing while boss kills were waiting for theirs, and "still simming" could stay after Stop.
+- Lists no longer run off the screen, and hovering the bottom line shows the whole message.
+
+**Item sims**
+- An item's special effect now counts in every slot, not only on trinkets and weapons: the new item's effect goes in and
+  the old one's comes out.
+- The bonus of zone trinkets such as Briarwood Reed is no longer counted twice when it is on you.
+- Items with "healing done by up to X and damage done by up to Y" now count their spell power.
+- Fixed for game clients in other languages: "1,3%" was read as 13%, and group versions of raid buffs were not recognised.
+- Items the game is still loading are waited for, and an item clicked during a sim waits for its turn.
+
+**Helper bar**
+- Another Warlock's DoTs no longer count as yours.
+- Targeting a friend during a boss fight no longer makes the bar forget your DoTs.
+- The time to kill no longer drops to 0 in long fights or after you change targets.
+- It follows pushback, new talents and new gear, resisted Searing Pains, and a boss pulled while you still fight its trash.
+- No more needless Life Taps for your demon, and Curse of Exhaustion is no longer suggested over and over.
+
+**History**
+- A second number for each new kill: how close you came to the sim with only the buffs you really had, and which ticked ones
+  were missing. Kills saved before this version have only the first number.
+- DoTs on adds no longer count as DoTs on the boss, and leaving the raid after a kill no longer changes its numbers.
+
+**Faster**
+- Sims need about 7% less computing time and make about a fifth less memory garbage. The results stay the same.
+- Fixed: after changing demons during a fight, Demonic Brand used the boss's resistance to the first demon's damage.
+
 ## v0.19.27
 
 - From the website (its v285): the PvP sets' "Reduces the casting time of your Immolate spell by 0.2 sec" now counts in the

@@ -1,13 +1,18 @@
 // Runs the whole addon against a stand-in for the game (tools/wow-mock.lua): start-up, reading a character, a sim with
 // stat weights, the ranking, every page, the codes, the self-test and the dump. It proves that no line of the addon's own
 // code fails on the way - not that the window looks right; that is seen in the game only.
-//   node tools/check-ui.js
+//   node tools/check-ui.js          every step
+//   node tools/check-ui.js 1 (or 2)  half of them: tools/check-all.js runs both at the same time and looks that no step is missing.
+// The steps before the first "part = 1" are played in both halves (the others need them), then those of "part = 1" in the first,
+// of "part = 2" in the second half: a step of part 2 cannot use what a step of part 1 has left behind, nor the other way round.
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const ROOT = path.join(__dirname, '..');
 const SIM = require('./sim-dir.js').simDir();               // the sim at the commit the addon is at
 const WL = require(path.join(SIM, 'tools', 'load-wl.js')).load(SIM, ['engine/settings-code.js']);
 const { newLua } = require('./lua-host.js');
 const { toLua } = require('./lua-ser.js');
+const HALF = +process.argv[2] || 0, played = [];
+let part = 0, stepNo = 0;
 const host = newLua();
 host.run(fs.readFileSync(path.join(__dirname, 'wow-mock.lua'), 'utf8'), '@wow-mock.lua');
 
@@ -17,7 +22,7 @@ fs.readdirSync(path.join(ROOT, 'WarlockSim')).filter(f => f.endsWith('.lua')).fo
 host.run('MOCK.loaded = {}; C_Item.RequestLoadItemDataByID = function(id) MOCK.loaded[id] = (MOCK.loaded[id] or 0) + 1 end', '@asked');
 host.loadAddon(toc);
 // a Mage logs in: nothing of the addon loads but Class.lua; a line in chat at login, /wsim and the key bindings say why
-{
+if (HALF !== 2) {
   const mage = newLua();
   mage.run(fs.readFileSync(path.join(__dirname, 'wow-mock.lua'), 'utf8'), '@wow-mock.lua');
   const before = mage.eval('MOCK.class = "MAGE"; return #MOCK.frames');
@@ -33,7 +38,7 @@ host.loadAddon(toc);
 }
 
 const lua = code => host.eval(code);
-const step = (name, code) => { const r = lua('local ok, e = xpcall(function() ' + code + ' end, debug.traceback); if not ok then return "ERR " .. tostring(e) end; return e'); if (typeof r === 'string' && r.indexOf('ERR ') === 0) { console.log('FAIL at "' + name + '":\n' + r.slice(4)); process.exit(1); } console.log('ok   ' + name + (r !== null && r !== undefined && r !== true ? ': ' + r : '')); return r; };
+const step = (name, code) => { stepNo++; if (HALF && part && part !== HALF) return null; played.push(stepNo); const r = lua('local ok, e = xpcall(function() ' + code + ' end, debug.traceback); if not ok then return "ERR " .. tostring(e) end; return e'); if (typeof r === 'string' && r.indexOf('ERR ') === 0) { console.log('FAIL at "' + name + '":\n' + r.slice(4)); process.exit(1); } console.log('ok   ' + name + (r !== null && r !== undefined && r !== true ? ': ' + r : '')); return r; };
 const pump = 'local n = 0; while WLX.jobRunning() do MOCK.frame(); n = n + 1; if n > 2000000 then error("the job never ends") end end';
 const build = WL.BUILDS.filter(b => b.key === 'destro_incin_succ')[0];   // Incinerate Pandemic (by key: the list order changes)
 
@@ -217,6 +222,7 @@ step('Raid setup: the stone (Auto, Spellstone, Firestone; one at a time), Hot Sm
   o.stone = keep; MOCK.click("Back to the sim's settings"); assert(WLX.cfg.consumables.buildOil.on and not WLX.cfg.consumables.hotSmokedBass.on, "back to the sim's settings")
   return "order and one-of-a-group ok; sheet: none, add Firestone + Raid Spellstone: Spellstone, + Auto: Firestone"`);
 step('stop a running sim','WLX.db.options.fights = 5000; MOCK.click("Sim"); MOCK.frame(); assert(WLX.jobRunning()); MOCK.click("Stop"); assert(not WLX.jobRunning()); WLX.db.options.fights = 10');
+part = 1;
 const frames = 'for i = 1, 16 do MOCK.frame() end';
 step('item link window: a ring against both rings', `MOCK.refItem = 1001; ItemRefTooltip.shown = true; ${frames}
   assert(WarlockSimItemPanel and WarlockSimItemPanel:IsShown(), "no panel under the item window"); MOCK.click("Sim this item"); assert(WLX.jobRunning(), "no item sim started"); ${pump}; ${frames}
@@ -401,7 +407,7 @@ step('a saved Alt + right-click from the version before moves to the new default
   WLX.db.options.itemClick = "alt-right"; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.db.options.itemClick == "alt-right", "a choice made afterwards stays"); WLX.db.options.itemClick = "shift-right"`);
 step('Items: the last 10 item sims, newest first; a click sims one again', `local list = WLX.itemHistory(); assert(#list >= 3 and #list <= 10, "item sims kept: " .. #list)
   local seen = {}; for _, h in ipairs(list) do local k = h.link .. tostring(h.worn); assert(not seen[k], "twice: " .. h.link); seen[k] = true; assert(h.text:find("DPS", 1, true), h.text) end
-  local e = WarlockSimDB.chars["Tester-Mock"]; for i = 1, 10 do table.insert(e.items, 1, { link = "|cffffffff|Hitem:" .. (5000 + i) .. "::::::::60:::::|h[Filler " .. i .. "]|h|r", text = "+1.0 DPS" }) end
+  local e = WarlockSimDB.chars["Tester"]; for i = 1, 10 do table.insert(e.items, 1, { link = "|cffffffff|Hitem:" .. (5000 + i) .. "::::::::60:::::|h[Filler " .. i .. "]|h|r", text = "+1.0 DPS" }) end
   MOCK.keys = { shift = true }; MOCK.button = "RightButton"; HandleModifiedItemClick(MOCK.link(1002), MOCK.bagLocation()); MOCK.keys = {}; ${pump}; for i = 1, 16 do MOCK.frame() end
   list = WLX.itemHistory(); assert(#list == 10 and list[1].link == MOCK.link(1002), "10 kept, the newest first: " .. #list)
   WarlockSimItemPanel:Hide(); WLX.selectPage("items"); WLX.refresh()
@@ -412,6 +418,7 @@ step('Items: the last 10 item sims, newest first; a click sims one again', `loca
   return "10 kept, the newest first; a click sims it again"`);
 step('my character stands out in the list of builds', `WLX.showResult(WLX.lastRank); local row = MOCK.findLike("FontString", "%(you%)"); assert(row and row.text:find("|cffffd100", 1, true), "no gold row for the character")`);
 const bg = 'local n = 0; repeat MOCK.frame(); n = n + 1 until (n > 40 and not WLX.backgroundRunning() and not WLX.jobRunning()) or n > 3000000; for i = 1, 25 do MOCK.frame() end';
+part = 2;
 step('character sheet: a number over every worn item, the total over the character', `WLX.db.options.itemFights = 40; PaperDollFrame.shown = true; ${bg}
   local ring, loop, blade, orb = tonumber(MOCK.sheetText(11)), tonumber(MOCK.sheetText(12)), tonumber(MOCK.sheetText(16)), tonumber(MOCK.sheetText(17))
   assert(ring and loop and blade and orb, "a number on each worn item: " .. tostring(MOCK.sheetText(11)) .. " / " .. tostring(MOCK.sheetText(12)) .. " / " .. tostring(MOCK.sheetText(16)) .. " / " .. tostring(MOCK.sheetText(17)))
@@ -435,7 +442,7 @@ step('character sheet: the numbers over the items switched off, the total stays'
   assert(MOCK.findLike('FontString', '%d DPS|r$'), 'the total stays'); assert(WLX.sheetState().worth[11] == nil or WLX.sheetState().worth[11].link ~= MOCK.link(1001), 'an item was simmed although switched off')
   WLX.db.options.sheetItems = true; ${bg}; assert(tonumber(MOCK.sheetText(11)), 'back on: the number is worked out'); MOCK.equipped[11] = 1002; ${bg}; PaperDollFrame.shown = false`);
 step('character sheet: the numbers are kept over a reload, nothing is simmed again', `PaperDollFrame.shown = true; ${bg}; local before = WLX.sheetState().base
-  MOCK.fire("PLAYER_LOGOUT"); local e = WarlockSimDB.chars["Tester-Mock"]; assert(e and e.sheet and e.sheet.base == before, "not saved at logout")
+  MOCK.fire("PLAYER_LOGOUT"); local e = WarlockSimDB.chars["Tester"]; assert(e and e.sheet and e.sheet.base == before, "not saved at logout")
   e.sheet.base = 1234.4; MOCK.fire("PLAYER_LOGIN"); assert(WLX.sheetState().base == 1234.4, "not put back at login")
   for i = 1, 25 do MOCK.frame() end; assert(not WLX.backgroundRunning(), "simmed again although nothing changed"); assert(MOCK.findLike("FontString", "1234 DPS"), "the kept total is shown")
   MOCK.equipped[11] = 1001; ${bg}; assert(WLX.sheetState().base ~= 1234.4, "a changed item works it out again"); MOCK.equipped[11] = 1002; ${bg}; PaperDollFrame.shown = false`);
@@ -561,13 +568,17 @@ step('the run as you are is played once for the sheet and the item sims', `local
   WLX.simulate = sim; ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}
   if not ok then error(err, 0) end
   PaperDollFrame.shown = false; WLX.db.options.itemFights = 150; return "a run of 41 and one of 42 fights saved"`);
-step('the character is kept over a reload', `local e = WarlockSimDB.chars["Tester-Mock"]; assert(e and e.char and e.char.raw == nil, "the character is saved without the raw game data")
+if (HALF === 2) return done();
+part = 1;
+step('the character is kept over a reload', `local e = WarlockSimDB.chars["Tester"]; assert(e and e.char and e.char.raw == nil, "the character is saved without the raw game data")
   local gear = WLX.char.gear.sp; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char and WLX.char.restored, "not put back"); assert(WLX.char.gear.sp == gear, "other gear numbers")
   WLX.refresh(); assert(MOCK.findLike("FontString", "kept over the reload"), "My DPS does not say so")
-  WarlockSimDB.chars["Tester-Mock"].char.talents = "broken"; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char == nil and WarlockSimDB.chars["Tester-Mock"].char == nil, "a broken saved character is dropped")
-  SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and not WLX.char.restored and WarlockSimDB.chars["Tester-Mock"].char)
-  WarlockSimDB.chars["Tester-Mock"].char.simCommit = "old"; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char == nil and WarlockSimDB.chars["Tester-Mock"].char == nil, "a character read under older game rules is kept")
-  SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and WarlockSimDB.chars["Tester-Mock"].char.simCommit == WLX.SIM_COMMIT)`);
+  WarlockSimDB.chars["Tester"].char.talents = "broken"; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char == nil and WarlockSimDB.chars["Tester"].char == nil, "a broken saved character is dropped")
+  SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and not WLX.char.restored and WarlockSimDB.chars["Tester"].char)
+  WarlockSimDB.chars["Tester"].char.simCommit = "old"; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char == nil and WarlockSimDB.chars["Tester"].char == nil, "a character read under older game rules is kept")
+  SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and WarlockSimDB.chars["Tester"].char.simCommit == WLX.SIM_COMMIT)
+  WarlockSimDB.chars["Tester"].char.version = "old"; WLX.char = nil; MOCK.fire("PLAYER_LOGIN"); assert(WLX.char == nil, "a character read by an older version of the addon is kept")
+  SlashCmdList.WARLOCKSIM("read"); assert(WLX.char and WarlockSimDB.chars["Tester"].char.version == WLX.VERSION)`);
 step('consumables on you when you are read count once', `assert(MOCK.loaded[13512] and MOCK.loaded[250337] and MOCK.loaded[13452] and not MOCK.loaded[13444] and not MOCK.loaded[13603], "asked the game for the items")
   local W, C, o = WLX, WLX.cfg.consumables, WLX.db.options
   local keep = { MOCK.auras, GetSpellBonusDamage, UnitStat, GetSpellCritChance, C_Item.GetWeaponEnchantInfo, W.copy(C), W.copy(W.cfg.buffs), o.stone, MOCK.itemSpells }
@@ -663,8 +674,9 @@ step('sim v238: Blasted Lands items and Rumsey Rums on you are seen (by the buff
   local said = false; for _, x in ipairs(notes) do if x:find('another one of its kind was on you', 1, true) and x:find('Gizzard Gum', 1, true) then said = true end end
   assert(said, 'said why: ' .. table.concat(notes, ' | '))
   MOCK.auras = keepA; for k, x in pairs(keepOn) do C[k].on = x.on end; W.doReadCharacter(); W.refresh()`);
-step('sim v268: the world buff - its Raid setup row (off by default), a settings code; on you while read: its 15% speed, mana and health counted once', `local W, C = WLX, WLX.cfg.consumables
+step('sim v268: the world buff - its Raid setup row (off by default), a settings code; on you while read: taken off, counted only when ticked, and once', `local W, C = WLX, WLX.cfg.consumables
   local keepA, keepOn, keepH, keepR = MOCK.auras, W.copy(C), UnitSpellHaste, GetManaRegen
+  MOCK.zoneType = 'none'                                       -- not in a raid: there it does nothing
   local function same(a, b, what) assert(math.abs(a - b) < 0.001, what .. ': ' .. tostring(a) .. ' instead of ' .. tostring(b)) end
   local function has(list, k) for _, x in ipairs(list) do if x == k then return true end end return false end
   -- haste: the sheet's haste; mp5: what it adds to the mana regeneration while casting
@@ -686,20 +698,26 @@ step('sim v268: the world buff - its Raid setup row (off by default), a settings
   assert(not has(ch.cons, 'worldBuff') and not cfg.consumables.worldBuff.on and s0.speedMult == 1, 'not on you, not ticked')
   C.worldBuff.on = true; local _, s1 = read({}, 2, 0)
   same(s1.speedMult, 1.15, 'ticked: 15% speed'); same(s1.hastePct, s0.hastePct, 'ticked: not in haste'); same(s1.mp5, s0.mp5 + 10, 'ticked: 10 mp5'); same(s1.maxHealth, s0.maxHealth + 300, 'ticked: +300 health')
-  -- on you: its 15% is in the sheet's haste (times your own) and its mana per 5 s too: taken off, added back by the sim, ticked or not
+  -- on you: its 15% is in the sheet's haste (times your own) and its mana per 5 s too: taken off; the sim adds it when it is ticked, and only then (Xn, 2026-12-22)
   for _, tk in ipairs({ false, true }) do
     for _, aura in ipairs({ { name = "Warchief's Blessing", spellId = 16609 }, { name = 'x', spellId = 1304594 }, { name = 'Might of Stormwind' }, { name = 'y', spellId = 460939 } }) do
       C.worldBuff.on = tk
       local ch2, s2, cfg2 = read({ aura }, (1.02 * 1.15 - 1) * 100, 10)
-      assert(has(ch2.cons, 'worldBuff') and ch2.state.consumables.worldBuff and cfg2.consumables.worldBuff.on, 'seen and added back: ' .. tostring(aura.name))
+      assert(has(ch2.cons, 'worldBuff') and ch2.state.consumables.worldBuff and cfg2.consumables.worldBuff.on == tk, 'seen, and as ticked: ' .. tostring(aura.name))
+      assert(table.concat(ch2.notes, ' '):find('was taken off your numbers. It counts only when you tick it in Raid setup (World buff)', 1, true), 'said so: ' .. table.concat(ch2.notes, ' | '))
       same(ch2.gear.hastePct, g0.hastePct, 'your haste without it'); same(ch2.gear.mp5, g0.mp5, 'your mana per 5 s without it')
-      same(s2.speedMult, 1.15, 'its speed once'); same(s2.hastePct, s0.hastePct, 'not in haste a second time'); same(s2.mp5, s0.mp5 + 10, 'its mana per 5 s once')
+      same(s2.speedMult, tk and 1.15 or 1, 'its speed once, or not at all'); same(s2.hastePct, s0.hastePct, 'not in haste a second time'); same(s2.mp5, s0.mp5 + (tk and 10 or 0), 'its mana per 5 s once, or not at all')
     end
   end
   -- its aura on you, but its 15% not in your haste (no effect in a raid instance): not on you, nothing taken off
   C.worldBuff.on = false
   local ch3, s3, cfg3 = read({ { name = "Warchief's Blessing", spellId = 16609 } }, 2, 0)
   assert(not has(ch3.cons, 'worldBuff') and not cfg3.consumables.worldBuff.on, 'no effect: not counted'); same(ch3.gear.hastePct, g0.hastePct, 'no effect: haste as read'); same(s3.speedMult, 1, 'no effect: no speed')
+  -- in a raid only its hidden aura counts as on you
+  MOCK.zoneType = nil
+  local ch4 = read({ { name = "Warchief's Blessing", spellId = 16609 } }, 20, 0); assert(not has(ch4.cons, 'worldBuff'), 'in a raid: your haste is your own'); same(ch4.gear.hastePct, 20, 'in a raid: haste as read')
+  assert(table.concat(ch4.notes, ' '):find("do nothing in a raid, so nothing was taken off: Warchief's Blessing", 1, true), table.concat(ch4.notes, ' | '))
+  local ch5 = read({ { name = 'x', spellId = 1304678 } }, (1.02 * 1.15 - 1) * 100, 10); assert(has(ch5.cons, 'worldBuff'), 'its hidden aura in a raid'); same(ch5.gear.hastePct, g0.hastePct, 'taken off in a raid too')
   UnitSpellHaste, GetManaRegen, MOCK.auras = keepH, keepR, keepA; for k, x in pairs(keepOn) do C[k].on = x.on end; W.doReadCharacter(); W.refresh()`);
 step('sim v238: the spell ranks you know - the sim casts no higher one (level 60), says so, and the code carries it', `local W = WLX
   local b0 = W.characterBuildNow(); local list = W.rankableSpells(b0); local k
@@ -1233,6 +1251,151 @@ step('an item that completes a set bonus: the item, the set bonus and the total'
   ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}
   MOCK.equipped[1], MOCK.equipped[5], MOCK.equipped[7] = keep[1], keep[2], keep[3]; WLX.doReadCharacter(); ${pump}
   return string.format('a third Magister piece: item %+.1f, set bonus %+.1f, total %+.1f DPS', it, st, total)`);
+// ---- reading the character and the item sims (2026-12-22): one block ----
+lua(`IT = {}
+  function IT.plain() return (WarlockSimItemPanel.text.text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
+  function IT.item(id, name, loc, api, lines) MOCK.items[id] = { name = name, loc = loc, class = 4, sub = 1, api = api or {}, lines = lines or { name } } end
+  function IT.open(id) ItemRefTooltip.shown = true; MOCK.refItem = id; for i = 1, 16 do MOCK.frame() end end
+  function IT.close() ItemRefTooltip.shown = false; MOCK.refItem = nil; for i = 1, 16 do MOCK.frame() end end
+  function IT.finish() local n = 0; while WLX.jobRunning() do MOCK.frame(); n = n + 1; assert(n < 2000000, 'the job never ends') end end
+  function IT.sim(id) IT.open(id); MOCK.click('Sim this item'); IT.finish(); for i = 1, 16 do MOCK.frame() end; return IT.plain() end
+  -- the gear builders of every run from here on, until IT.stopLog()
+  function IT.log() IT.real, IT.runs = WLX.simulate, {}; WLX.simulate = function(b, r, c, o) IT.runs[#IT.runs + 1] = c; return IT.real(b, r, c, o) end end
+  function IT.stopLog() WLX.simulate = IT.real; return IT.runs end
+  function IT.note(ch, text) for _, x in ipairs(ch.notes) do if x:find(text, 1, true) then return x end end end
+  -- the character read again with these buffs besides (id, name, ...); zone: 'none' = outside, nil = in a raid
+  function IT.read(list, zone, more)
+    local keep, h = MOCK.auras, { UnitStat, GetSpellBonusDamage, GetSpellCritChance }
+    MOCK.auras = WLX.copy(keep); for _, a in ipairs(list) do table.insert(MOCK.auras, a) end
+    MOCK.zoneType = zone
+    more = more or {}
+    UnitStat = function(u, i) local a, b, c, d = h[1](u, i); b = b * ((more.mult or {})[i] or 1) + ((more.add or {})[i] or 0); return b - c + d, b, c, d end
+    GetSpellBonusDamage = function(s) return h[2](s) + (more.sp or 0) end
+    GetSpellCritChance = function(s) return h[3](s) + (more.crit or 0) end
+    local ok, ch = pcall(WLX.doReadCharacter)
+    MOCK.auras, MOCK.zoneType, UnitStat, GetSpellBonusDamage, GetSpellCritChance = keep, nil, h[1], h[2], h[3]
+    assert(ok and ch, 'read: ' .. tostring(ch)); return ch
+  end`);
+step('an item\'s effect goes with it in every slot: a neck against Undead, a ring with health per 5 sec., on the panel and on the character sheet', `local W, keep = WLX, WLX.copy(MOCK.equipped)
+  local boss, hp = W.cfg.fight.bossType, 285348
+  assert(W.ITEM_FX[278504].slot == 'neck' and W.ITEM_HP5[279853] and W.ITEM_HP5[hp], 'the items of this check')
+  IT.item(278504, "Gharalis' Nightmare", 'INVTYPE_NECK', { ITEM_MOD_STAMINA_SHORT = 5 }); IT.item(1201, 'Plain Pendant', 'INVTYPE_NECK', { ITEM_MOD_STAMINA_SHORT = 5 })
+  IT.item(279853, 'Mending Ring', 'INVTYPE_FINGER'); IT.item(1202, 'Empty Loop', 'INVTYPE_FINGER')
+  W.cfg.fight.bossType = 'undead'; MOCK.equipped[2], MOCK.equipped[11] = 1201, 1202; W.doReadCharacter()
+  -- the new neck's effect is in, and only then
+  local t = IT.sim(278504); local up = tonumber(t:match(':%s*([%+%-][%d%.]+) DPS')); assert(up and up > 3, 'the neck put on: ' .. t)
+  assert(t:find("Counted on Gharalis' Nightmare", 1, true) and t:find('Change: no plain stats, only its effect (below)', 1, true), 'its words: ' .. t)
+  -- the worn one's is out: against a plain one, and against the empty slot; the gear builder is really gone, not the one of before
+  MOCK.equipped[2] = 278504; W.doReadCharacter(); assert(W.characterConfig().gearBuilder.slots.neck.id == 278504, 'worn')
+  IT.log(); t = IT.sim(1201); local runs = IT.stopLog(); local down = tonumber(t:match(':%s*([%+%-][%d%.]+) DPS')); assert(down and down < -3, 'the neck taken off: ' .. t)
+  assert(runs[#runs].gearBuilder == nil, 'nothing worn has an effect any more')
+  PaperDollFrame.shown = true; ${bg}; local neck = tonumber(MOCK.sheetText(2)); assert(neck and neck > 3, 'the number over the neck: ' .. tostring(MOCK.sheetText(2)))
+  -- a ring with nothing but health per 5 sec.: worked out, in either ring slot
+  local n5 = {}
+  for _, slot in ipairs({ 11, 12 }) do
+    MOCK.equipped[11], MOCK.equipped[12] = 1202, 1202; MOCK.equipped[slot] = 279853
+    IT.log(); ${bg}; runs = IT.stopLog(); n5[slot] = 0
+    for _, c in ipairs(runs) do if W.gearHp5(c) == 0 then n5[slot] = n5[slot] + 1 end end
+    assert(n5[slot] == 1, 'slot ' .. slot .. ': fights without the ring: ' .. n5[slot])
+  end
+  PaperDollFrame.shown = false; MOCK.equipped[11], MOCK.equipped[12] = 1202, 1202; W.doReadCharacter()
+  t = IT.sim(279853); assert(t:find('Counted on Mending Ring: its ' .. W.ITEM_HP5[279853] .. ' health per 5 sec., played in the fight', 1, true) and not t:find('nothing the sim counts', 1, true), 'the ring in words: ' .. t)
+  -- a two-hander takes the off hand's effect with it
+  MOCK.equipped[17] = 5028; W.doReadCharacter(); IT.log(); IT.sim(1004); runs = IT.stopLog(); local gb = runs[#runs].gearBuilder; assert(not (gb and gb.slots.offHand), 'the off hand comes off')
+  IT.close(); W.cfg.fight.bossType = boss; MOCK.equipped = keep; W.doReadCharacter()
+  return string.format('neck %+.1f / %+.1f DPS, over the slot %s', up, down, neck)`);
+step('an item that has an effect and starts a set bonus: its effect is in "Item", the bonus in "Set bonus"', `local W, keep = WLX, WLX.copy(MOCK.equipped)
+  IT.item(17064, 'Shard of the Scale', 'INVTYPE_TRINKET'); IT.item(278476, 'Bark of the Scale', 'INVTYPE_TRINKET')
+  MOCK.equipped[13], MOCK.equipped[14] = 17064, 17064; W.doReadCharacter(); IT.log(); local t = IT.sim(278476); local runs = IT.stopLog()
+  local alone, all; for _, c in ipairs(runs) do local gb = c.gearBuilder; if gb and gb.slots.trinket1.id == 278476 then if gb.sets then alone = c else all = c end end end
+  assert(alone and all, 'both runs: ' .. #runs)
+  local function n(c, id) local k = 0; for _, x in ipairs(W.equippedTrinkets(c)) do if x.id == id then k = k + 1 end end; return k end
+  assert(n(alone, 278476) == n(all, 278476) and #W.equippedTrinkets(alone) == #W.equippedTrinkets(all), 'the new trinket in both')
+  assert(#W.setEquipFx(alone) + #W.equippedSetFx(alone) < #W.setEquipFx(all) + #W.equippedSetFx(all), 'the set bonus only in the second')
+  assert(t:find('Item: ', 1, true) and t:find('Set bonus: ', 1, true), t)
+  IT.close(); MOCK.equipped = keep; W.doReadCharacter()`);
+step('zone trinkets: the bonus of the zone you are read in comes off your numbers, by its own buff', `local W, keep = WLX, WLX.copy(MOCK.equipped)
+  IT.item(12930, 'Briarwood Reed', 'INVTYPE_TRINKET'); IT.item(21565, 'Rune of Perfection', 'INVTYPE_TRINKET'); IT.item(272061, 'Darkspear Voodoo Seal', 'INVTYPE_TRINKET')
+  for _, x in ipairs({ { 12930, 1318327, 'situSp', 'sp', 'sp' }, { 21565, 1317444, 'situPierce', 'pierce', 'pierce' }, { 272061, 1318125, 'situMp5', 'mp5', 'mp5' } }) do
+    MOCK.equipped[13] = x[1]; local v = W.TRINKET_FX[x[1]].equip[x[4]]; assert(v and v > 0, 'data of ' .. x[1])
+    local a = IT.read({}); assert(a.state[x[3]] == nil, 'its buff not on you'); local g = a.gear[x[5]]
+    local b = IT.read({ { name = 'Zone', spellId = x[2] } }); assert(b.state[x[3]] == v and math.abs(g - b.gear[x[5]] - v) < 0.01, x[3] .. ': ' .. tostring(b.state[x[3]]) .. ' ' .. g .. ' ' .. b.gear[x[5]])
+  end
+  MOCK.equipped[13] = 12930; assert(IT.read({ { name = 'Briarwood Reed', spellId = 1318326 } }).state.situSp == nil, 'the part that always counts stays')
+  MOCK.equipped = keep; W.doReadCharacter()`);
+step('world buffs on you are taken off and not added back: by id, by name, both spells once, in a raid, several at once, Songflower with Blessing of Kings', `local W = WLX
+  local cpi = W.DEFAULT_CONFIG.combat.critPerInt
+  local g0 = W.copy(IT.read({}, 'none').gear)
+  local function near(ch, what) for _, k in ipairs({ 'sp', 'int', 'spi', 'sta', 'critPct', 'shadowSp' }) do assert(math.abs(ch.gear[k] - g0[k]) < 0.002, what .. ': ' .. k .. ' ' .. ch.gear[k] .. ' instead of ' .. g0[k]) end end
+  local RC, INNER = { name = 'Rallying Cry of the Dragonslayer', spellId = 22888 }, { name = 'Rallying Cry of the Dragonslayer', spellId = 1304452 }
+  local up = { sp = 80, crit = 10 }
+  local ch = IT.read({ RC }, 'none', up); near(ch, 'Rallying Cry')
+  assert(IT.note(ch, 'taken off your numbers and not counted: Rallying Cry of the Dragonslayer (80 spell power, 10% crit).'), table.concat(ch.notes, ' | '))
+  for _, x in ipairs(ch.otherAuras) do assert(x ~= RC.name, 'not among the unknown buffs') end
+  near(IT.read({ RC, INNER }, 'none', up), 'both spells once'); near(IT.read({ { name = RC.name } }, 'none', up), 'by name')
+  ch = IT.read({ RC }, nil); near(ch, 'in a raid: nothing of it is on the sheet'); assert(ch.state.world == nil and IT.note(ch, 'do nothing in a raid, so nothing was taken off: Rallying Cry'), 'said so')
+  near(IT.read({ RC, INNER }, nil, up), 'in a raid with its hidden aura')
+  near(IT.read({ { name = 'x', spellId = 355363 } }, nil, { crit = 10 }), 'the other Rallying Cry: crit only')
+  near(IT.read({ { name = 'Spirit of Zandalar', spellId = 24425 } }, nil, { mult = { [3] = 1.15, [4] = 1.15, [5] = 1.15 }, crit = 420 * 0.15 * cpi }), 'Zandalar, in a raid too')
+  -- the stats are read with Blessing of Kings on you (the mock's buffs): Songflower's 15 are 16.5 on the sheet
+  local k = 1.1; local add = 15 * k
+  near(IT.read({ { name = 'Songflower Serenade', spellId = 15366 } }, 'none', { add = { [3] = add, [4] = add, [5] = add }, crit = 5 + add * cpi }), 'Songflower with Blessing of Kings')
+  local z = 1.15; local int = (420 + add) * z
+  ch = IT.read({ RC, { name = "Fengus' Ferocity", spellId = 22817 }, { name = 'Songflower Serenade', spellId = 15366 }, { name = "Slip'kik's Savvy", spellId = 22820 }, { name = "Mol'dar's Moxie", spellId = 22818 },
+    { name = 'Spirit of Zandalar', spellId = 24425 }, { name = "Sayge's Dark Fortune of Damage", spellId = 23768 } }, 'none',
+    { sp = 195, mult = { [3] = z * z, [4] = z, [5] = z }, add = { [3] = add * z * z, [4] = add * z, [5] = add * z }, crit = 18 + (int - 420) * cpi })
+  near(ch, 'seven at once'); assert(IT.note(ch, "Sayge's Dark Fortune of Damage is on you: its 10% damage is in none of your numbers"), table.concat(ch.notes, ' | '))
+  -- kept over a reload, and nothing the sim adds
+  local cfg = W.characterConfig(); assert(not cfg.consumables.worldBuff.on and math.abs(cfg.gear.sp - g0.sp) < 0.002, 'not added'); near({ gear = W.gearFromSheet(ch.sheet, W.copy(ch.state), ch.worn) }, 'from the saved numbers')
+  W.doReadCharacter()`);
+step('raid buffs are known by the ids of their group versions; a buff whose name the game hides is said', `local W, keep = WLX, MOCK.auras
+  local ids = { arcaneIntellect = { 23028 }, markOfTheWild = { 21849, 21850 }, fortitude = { 21562, 21564 }, divineSpirit = { 27681 }, blessingOfKings = { 25898 }, blessingOfWisdom = { 25894, 25918 }, manaSpring = { 10497, 10494 }, moonkinAura = { 24907, 24932 } }
+  for key, list in pairs(ids) do for _, id in ipairs(list) do
+    MOCK.auras = {}; local ch = IT.read({ { name = 'Autre langue', spellId = id } }); assert(ch.buffsOnYou[key], key .. ' by ' .. id); assert(#ch.otherAuras == 0 and not IT.note(ch, 'could not be read'), 'known')
+  end end
+  MOCK.spellNames[23028] = 'Illumination des arcanes'; MOCK.auras = {}; assert(IT.read({ { name = 'Illumination des arcanes' } }).buffsOnYou.arcaneIntellect, 'by its name in the game\\'s language'); MOCK.spellNames[23028] = nil
+  MOCK.auras = {}
+  assert(IT.note(IT.read({ { name = MOCK.secret(), spellId = MOCK.secret() } }), 'Some of the buffs on you could not be read'), 'a hidden buff')
+  assert(IT.note(IT.read({ { name = MOCK.secret(), spellId = 999 } }), 'Some of the buffs on you could not be read'), 'a hidden name the sim does not know')
+  local ch = IT.read({ { name = MOCK.secret(), spellId = 23028 } }); assert(ch.buffsOnYou.arcaneIntellect and not IT.note(ch, 'could not be read'), 'a hidden name, but a known id')
+  MOCK.auras = keep; assert(not IT.note(IT.read({}), 'could not be read'), 'nothing hidden')`);
+step('an item the game has not loaded yet: waited for, never simmed without its stats, on the panel and on the character sheet', `local W, keep = WLX, WLX.copy(MOCK.equipped)
+  IT.item(1210, 'Late Ring', 'INVTYPE_FINGER', { ITEM_MOD_SPELL_POWER_SHORT = 40 })
+  local info, asked, loaded = C_Item.GetItemInfo, 0, false
+  local function late(x) return not loaded and tostring(x):find('1210', 1, true) ~= nil end
+  C_Item.IsItemDataCachedByID = function(id) return not late(id) end
+  C_Item.RequestLoadItemDataByID = function(id) assert(id == 1210, 'only the missing one'); asked = asked + 1 end
+  C_Item.GetItemInfo = function(x) if late(x) then return nil end; return info(x) end
+  IT.open(1210); MOCK.click('Sim this item'); assert(not W.jobRunning() and asked >= 1 and IT.plain() == 'The game is still loading this item...', IT.plain())
+  loaded = true; for i = 1, 40 do if W.jobRunning() then break end; MOCK.frame() end; assert(W.jobRunning(), 'it starts by itself'); IT.finish(); assert(IT.plain():find('40 spell power', 1, true) or IT.plain():find('+28 spell power', 1, true), IT.plain())
+  -- it never comes: said, and nothing kept
+  loaded = false; IT.close(); IT.item(1210, 'Later Ring', 'INVTYPE_FINGER', { ITEM_MOD_SPELL_POWER_SHORT = 40 }); IT.open(1210); MOCK.click('Sim this item'); for i = 1, 400 do MOCK.frame() end
+  assert(not W.jobRunning() and IT.plain():find('has not loaded this item yet', 1, true), IT.plain())
+  -- the character sheet: no number until it is there, then the right one
+  IT.close(); MOCK.equipped[11] = 1210; PaperDollFrame.shown = true; ${bg}
+  assert(MOCK.sheetText(11) == '..' and tonumber(MOCK.sheetText(16)) and not W.sheetState().worth[11], 'not loaded: ' .. tostring(MOCK.sheetText(11)))
+  loaded = true; ${bg}; assert((tonumber(MOCK.sheetText(11)) or 0) > 5, 'loaded: ' .. tostring(MOCK.sheetText(11)))
+  PaperDollFrame.shown = false; C_Item.IsItemDataCachedByID, C_Item.RequestLoadItemDataByID, C_Item.GetItemInfo = nil, nil, info; MOCK.equipped = keep; W.doReadCharacter()`);
+step('an item\'s answer is shown only while your gear and settings are those it was simmed with', `local W, keep = WLX, WLX.copy(MOCK.equipped)
+  local t = IT.sim(1001); assert(t:find(' DPS', 1, true), t); IT.close(); IT.open(1001); assert(IT.plain() == t, 'opened again: ' .. IT.plain())
+  local dur = W.cfg.fight.duration
+  W.cfg.fight.duration = dur + 60; W.saveSettings(); for i = 1, 16 do MOCK.frame() end; assert(IT.plain():find('have changed since this item was simmed', 1, true), 'another fight length: ' .. IT.plain())
+  W.cfg.fight.duration = dur; W.saveSettings()
+  t = IT.sim(1001); IT.close(); MOCK.equipped[12] = 1001; IT.open(1001); assert(IT.plain():find('have changed since this item was simmed', 1, true), 'another ring worn: ' .. IT.plain())
+  IT.close(); MOCK.equipped = keep; W.doReadCharacter()`);
+step('an item clicked while a sim runs waits its turn: the newest one, its text goes, Stop forgets it', `local W = WLX
+  local early = W.db.options.stopEarly; W.db.options.fights, W.db.options.stopEarly = 600, false; MOCK.click('+10 SP'); assert(W.jobRunning(), 'a sim runs')
+  IT.open(1001); MOCK.click('Sim this item'); assert(IT.plain() == 'Its turn comes after the sim that is running.', IT.plain())
+  IT.close(); IT.open(1004); MOCK.click('Sim this item'); assert(IT.plain() == 'Its turn comes after the sim that is running.', IT.plain())
+  local starts, simItem = {}, W.simItem; W.simItem = function(l, w) local ok, a, b = simItem(l, w); if ok then starts[#starts + 1] = l end; return ok, a, b end
+  IT.finish(); assert(W.lastResult.kind == 'whatif', 'the running one ends first'); for i = 1, 40 do if #starts > 0 then break end; MOCK.frame() end; assert(#starts == 1, 'its turn'); IT.finish(); for i = 1, 40 do MOCK.frame() end
+  assert(#starts == 1 and starts[1] == MOCK.link(1004) and not W.jobRunning(), 'only the newest: ' .. #starts); assert(IT.plain():find('Instead of', 1, true), IT.plain())
+  -- /wsim stop: the running one and the waiting one
+  W.db.options.fights = W.db.options.fights + 1; MOCK.click('+10 SP'); assert(W.jobRunning(), 'a sim runs again'); IT.close(); IT.open(1001); MOCK.click('Sim this item'); SlashCmdList.WARLOCKSIM('stop'); for i = 1, 40 do MOCK.frame() end
+  assert(not W.jobRunning() and #starts == 1 and IT.plain() == 'Stopped.', 'nothing starts after Stop: ' .. #starts .. ' ' .. IT.plain())
+  -- its link window closed: it is not simmed for nobody
+  W.db.options.fights = W.db.options.fights + 1; MOCK.click('+10 SP'); assert(W.jobRunning(), 'a sim runs again'); MOCK.click('Sim this item'); IT.close(); IT.finish(); for i = 1, 40 do MOCK.frame() end; assert(#starts == 1 and not W.jobRunning(), 'closed: it does not start')
+  W.simItem = simItem; W.db.options.fights, W.db.options.stopEarly = 10, early; W.doReadCharacter()`);
 // The History page, against made-up kills (the real ones come from History.lua, which has its own check).
 lua('HT = {}; local real = WLX.history; HT.real = real; HT.page = WLX.db.options.page\n' + `
   local function find(kind, text, parent) for _, f in ipairs(MOCK.frames) do if f.__kind == kind and f.text == text and (not parent or f.parent == parent) then return f end end; error('no ' .. kind .. ' "' .. text .. '"') end
@@ -1507,7 +1670,10 @@ step('History: a kill played through the real recorder, its real sim, and what t
   end
   for _, size in ipairs({ { 620, 470 }, { 1200, 1000 } }) do
     heights[#heights + 1] = HT.geometry(size[1], size[2]); assert(p.scroll.shown and HT.on(p.child))
-    assert(HT.plain(p.big.text) == f0(v.pct) .. '%' and HT.plain(p.lines[1].text) == 'of the sim:  you ' .. f0(v.dps, 1) .. ' DPS,  the sim ' .. f0(v.simDps, 1) .. ' +- ' .. f0(v.simErr, 1) and p.lines[2].text == v.sub, p.lines[1].text)
+    assert(HT.plain(p.big.text) == f0(v.pct) .. '%' and HT.plain(p.lines[1].text) == 'of the sim with your Raid setup:  you ' .. f0(v.dps) .. ',  the sim ' .. f0(v.simDps) and p.lines[2].text == v.sub, p.lines[1].text)
+    -- the second number: the same sim with only the buffs that were on you, right under the first
+    assert(v.secondPct and HT.plain(p.lines[4].text) == f0(v.secondPct) .. '% with only the buffs you really had:  the sim ' .. f0(v.secondDps) and p.lines[4].points[1][5] > p.lines[2].points[1][5] and p.lines[4].points[1][5] < p.lines[1].points[1][5], tostring(p.lines[4].text))
+    p.top.scripts.OnEnter(p.top); assert(GameTooltip.text:find(v.secondSays[1], 1, true) and #p.lines[1].text * 6 < p.lines[1].width + 60, 'the tooltip, or too long a line')
     assert(p.lines[3].text == 'Better than ' .. f0(v.better) .. "% of the sim's fights. The sim played " .. v.build, p.lines[3].text)
     local rows = {}; for _, r in ipairs(p.rowPool) do if r.shown then rows[#rows + 1] = r end end
     table.sort(rows, function(a, b) return a.points[1][5] > b.points[1][5] end); assert(#rows == #want, #rows .. ' rows, ' .. #want .. ' in the view')
@@ -1531,6 +1697,172 @@ step('the side menu fits at the smallest size', `local b = 0; local n = 0
 step('/wsim test', 'SlashCmdList.WARLOCKSIM("test"); local t = WLX.db.selfTest; assert(t and t.ok, "self-test failed: " .. table.concat(t and t.lines or {}, " | ")); return t.fights .. " fights match"');
 step('/wsim dump, read, help, close', 'WLX.char.raw = {}; SlashCmdList.WARLOCKSIM("dump"); assert(WLX.db.dump.character.raw.nodeCount == #WLX.TALENTS and #WLX.db.dump.character.raw.auras > 0, "the dump reads the character fresh"); local sa = WLX.db.dump.character.sacrificeAura; assert(sa and sa.name == "Burning Fel" and sa.id == 18791, "the sacrifice buff as the game named it"); SlashCmdList.WARLOCKSIM("read"); SlashCmdList.WARLOCKSIM("help"); SlashCmdList.WARLOCKSIM(""); assert(not WarlockSimFrame:IsShown()); MOCK.fire("PLAYER_LOGOUT"); assert(WLX.db.settings.v == 1)');
 step('a second session starts from the saved settings', 'local saved = WarlockSimDB; MOCK.fire("ADDON_LOADED", "WarlockSim"); assert(WLX.db == saved and WLX.cfg.fight.duration == 180)');
-console.log('\n' + host.limits());
-console.log('Chat lines the addon printed: ' + lua('return #MOCK.chat'));
-console.log('OK: the addon runs start to finish against the stand-in game');
+// ---- saved characters, the choices per character, old results, Stop, dropdowns, the bottom line ----------------------------
+host.run(`UT = {}
+function UT.pump() ${pump} end
+function UT.see(pattern) for _, f in ipairs(MOCK.frames) do if f.__kind == 'FontString' and f.text:find(pattern) and f:IsVisible() then return f end end end
+function UT.reload() MOCK.fire('PLAYER_LOGOUT'); WarlockSimDB = WLX.copy(WarlockSimDB); WLX.char = nil; MOCK.fire('ADDON_LOADED', 'WarlockSim'); MOCK.fire('PLAYER_LOGIN') end
+-- the closed dropdown whose tooltip has these words, and its list opened: { label = button }
+function UT.drop(words) for _, f in ipairs(MOCK.frames) do
+  if f.__kind == 'Button' and f.sync and type(f.text) == 'table' and not f.icon and f.scripts.OnEnter then f.scripts.OnEnter(f); if tostring(GameTooltip.text):find(words, 1, true) then return f end end end error('no dropdown: ' .. words) end
+function UT.list(d) d.scripts.OnClick(d); local out = {}; for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.parent == WarlockSimMenu and f.shown then out[#out + 1] = f end end return out end
+function UT.pick(d, label) for _, b in ipairs(UT.list(d)) do if b.text.text:find(label, 1, true) then b.scripts.OnClick(b); return b.text.text end end error('not in the list: ' .. label) end
+function UT.open(page) if not WarlockSimFrame:IsShown() then WLX.toggleWindow() end; WLX.selectPage(page) end
+function UT.kill(at, name, sim) return { v = 1, name = name or 'Boss ' .. at, at = at, seconds = 60, dps = 500, spells = {}, notes = {}, sim = sim } end
+`, '@ui-tools');
+step('a character saved under several names of the server becomes one: nothing lost, once, whatever is in the file', `WLX.db.options.fights, WLX.db.options.weights = 10, false; UT.open('dps'); WLX.doReadCharacter(); UT.reload()
+  local db = WarlockSimDB; local keepDB = db; local real = WLX.copy(db.chars.Tester); assert(real and real.char, 'kept by the name alone')
+  local function entry(readAt, sp) local c = WLX.copy(real.char); c.readAt = readAt; c.sheet.sp = sp; return { char = c } end
+  local simmed = { dps = 600, spells = {}, up = {}, busy = 50, dur = 60 }
+  local a, b = entry(100, 500), entry(200, 640)
+  a.history, a.items, a.extra = {}, {}, 'kept'; for i = 1, 8 do a.history[i] = UT.kill(1000 - i * 10, nil, i == 2 and simmed or nil); a.items[i] = { link = 'item:' .. i, text = 'a' } end
+  b.history = { UT.kill(1005), UT.kill(980, 'Boss 980'), UT.kill(975), UT.kill(5), 'broken', { v = 1, name = 'No time' } }; b.items = { { link = 'item:3', text = 'b' }, { link = 'item:3', worn = true, text = 'b' }, { link = 'item:20', text = 'b' }, 9 }
+  b.sheet = { key = 'k', base = 777, n = 40, worth = {} }
+  local FULL = 'Tester-CAMWOW EU5 Realm 4 PvP'
+  db.chars = { ['Tester-'] = a, [FULL] = b, ['Tester-Odd'] = 7, ['Tester-Empty'] = { char = 'no', history = 3, items = 'x', sheet = 1 }, ['Testerina-'] = { extra = 1 }, ['Test-er'] = { extra = 2 }, ['Test'] = 'odd' }
+  db.charsOld = nil; local before = { a = WLX.jsonEncode(a), b = WLX.jsonEncode(b) }
+  local function login() WLX.char = nil; MOCK.fire('ADDON_LOADED', 'WarlockSim'); MOCK.fire('PLAYER_LOGIN') end
+  -- the game does not know the name yet: nothing is touched
+  local name = UnitName; for _, v in ipairs({ 'nil', 'Unknown', '' }) do UNKNOWNOBJECT = 'Unknown'; UnitName = function() if v ~= 'nil' then return v end end; login(); WLX.saveSettings()
+    assert(WLX.char == nil and db.chars['Tester-'] == a and db.chars[FULL] == b and db.charsOld == nil and db.chars[v] == nil, 'touched without a name: ' .. v) end
+  UnitName, UNKNOWNOBJECT = name, nil; login()
+  local e = db.chars.Tester; assert(e and WLX.char and WLX.char.restored and WLX.char.sheet.sp == 640 and e.sheet.base == 777 and WLX.sheetState().base == 777, 'the character read last, with its numbers')
+  local ats = {}; for i, h in ipairs(e.history) do ats[i] = h.at end; assert(table.concat(ats, ' ') == '1005 990 980 975 970 960 950 940 930 920', 'the kills: ' .. table.concat(ats, ' ')); assert(e.history[3].sim, 'the simmed one of a double')
+  local its = {}; for i, x in ipairs(e.items) do its[i] = x.link:sub(6) .. (x.worn and 'w' or '') .. x.text end; assert(table.concat(its, ' ') == '3b 3wb 20b 1a 2a 4a 5a 6a 7a 8a', 'the items: ' .. table.concat(its, ' '))
+  assert(e.extra == 'kept' and #WLX.history.list() == 10 and #WLX.itemHistory() == 10, 'the rest')
+  local o = db.charsOld; assert(WLX.jsonEncode(o['Tester-']) == before.a and WLX.jsonEncode(o[FULL]) == before.b and o['Tester-Odd'] == 7 and o['Tester-Empty'].history == 3, 'the entries as they were')
+  assert(db.chars['Tester-'] == nil and db.chars[FULL] == nil and db.chars['Testerina-'].extra == 1 and db.chars['Test-er'].extra == 2 and db.chars.Test == 'odd' and o['Testerina-'] == nil, 'only this character')
+  -- again: the same; another server name: the same character
+  local realm = GetRealmName; GetRealmName = function() return '' end; local n = 0; login(); login(); for _ in pairs(o) do n = n + 1 end; assert(db.chars.Tester == e and db.charsOld == o and n == 4 and #e.history == 10 and WLX.char.sheet.sp == 640, 'joined twice'); GetRealmName = realm
+  -- an older version of the addon ran in between: joined too, the first copy stays
+  db.chars['Tester-'] = entry(300, 700); login(); assert(WLX.char.sheet.sp == 700 and #db.chars.Tester.history == 10 and WLX.jsonEncode(o['Tester-']) == before.a and o['Tester- (2)'] and o.Tester, 'after an older version')
+  db.chars, db.charsOld = { Tester = real }, nil; login(); assert(WLX.char and db.charsOld == nil)`);
+step('the rotation: Automatic is the first choice and the default; picked per character, the choice for all moved over once', `UT.open('dps'); local d, o = UT.drop('the priority list'), WLX.db.options; WLX.refresh()
+  assert(o.template == nil and d.text.text:find('^Automatic: '), 'the default: ' .. d.text.text)
+  local first = UT.list(d)[1].text.text; assert(first:find('^Automatic %(closest: '), first); MOCK.closeSpecialWindows(); UT.open('dps')
+  local near = WLX.bestTemplate(WLX.char.talents, WLX.templates(), WLX.char.pet); UT.pick(d, 'Wrack DS'); assert(o.template == 'wrack_ds' and d.text.text == 'Wrack DS' and select(3, WLX.characterBuildNow()).key == 'wrack_ds', 'picked')
+  UT.reload(); o = WLX.db.options; assert(o.template == 'wrack_ds', 'kept over a reload')
+  UT.pick(d, 'Automatic'); assert(o.template == nil and select(3, WLX.characterBuildNow()).key == near, 'back to automatic')
+  -- picked but the talents do not fit it: the helper says that
+  o.template = 'wrack_ds'; local C, why = WLX.helper.context(); assert(not C and why:find('the rotation you picked', 1, true), tostring(why))
+  o.pet, o.stone = 'succubus', 'firestone'; WLX.refresh()
+  -- another Warlock has its own; a new one starts on automatic
+  local name = UnitName; UnitName = function() return 'Other' end; UT.reload(); o = WLX.db.options; assert(o.template == nil and o.pet == 'auto' and o.stone == 'sheet', 'a new Warlock: ' .. tostring(o.template)); WLX.doReadCharacter(); o.sacrifice = 'imp'; WLX.refresh()
+  UnitName = name; UT.reload(); o = WLX.db.options; assert(o.template == 'wrack_ds' and o.pet == 'succubus' and o.stone == 'firestone' and o.sacrifice == 'auto', 'back on the first')
+  -- a loaded build removed on one character: the picks of the others move up too
+  for i = 1, 2 do WLX.addImportedBuild(WLX.encodeBuild(WLX.BUILDS[i])) end; WLX.db.chars.Other.choice.template = 'import2'; WLX.removeImportedBuild(1); assert(WLX.db.chars.Other.choice.template == 'import1'); WLX.removeImportedBuild(1); assert(WLX.db.chars.Other.choice.template == nil)
+  -- saved before each had its own: one choice for all of them
+  local function from(template, chars) UT.reload(); local db = WLX.db; for _, e in pairs(db.chars) do e.choice = nil end; if not chars then db.chars.Other = nil end
+    db.choiceShared, db.options.template, db.options.pet = nil, template, 'imp'; WLX.char = nil; MOCK.fire('ADDON_LOADED', 'WarlockSim'); MOCK.fire('PLAYER_LOGIN'); return WLX.db.options.template, WLX.db.options.pet end
+  local other = WLX.db.chars.Other; local t, p = from('wrack_ds'); assert(t == 'wrack_ds' and p == 'imp', 'one Warlock keeps its pick: ' .. tostring(t))
+  t, p = from(near); assert(t == nil and p == 'imp', 'the closest build is automatic')
+  WLX.db.chars.Other = other; t = from('wrack_ds', true); assert(t == nil, 'with several Warlocks: a rotation the talents do not fit was for another one'); assert(WLX.db.choiceShared.template == 'wrack_ds', 'the others still get it')
+  WLX.db.chars.Other = nil; WLX.db.options.pet = 'auto'; WLX.refresh(); return 'closest: ' .. near`);
+step('a result says when settings or gear changed since; with everything back it counts again', `UT.open('dps'); MOCK.click("Back to the sim's settings"); MOCK.click('Sim'); UT.pump()
+  local OLD = 'Settings, gear or buffs changed since: press '; local function old(page, words) UT.open(page); WLX.refresh(); return UT.see(OLD .. words) ~= nil end
+  assert(not old('dps', 'Sim'), 'a new result is old'); UT.open('raid'); MOCK.click('None'); assert(old('dps', 'Sim'), 'My DPS: other buffs'); assert(not WLX.jobRunning(), 'nothing is simmed by itself')
+  local head = UT.see(' DPS  |cffaaaaaa'); assert(head.alpha < 1, 'greyed'); MOCK.click("Back to the sim's settings"); assert(not old('dps', 'Sim') and head.alpha == 1, 'back to the old settings')
+  WLX.db.options.fights = 20; assert(not old('dps', 'Sim'), 'the number of fights does not matter'); WLX.db.options.fights = 10
+  WLX.db.options.pet = 'succubus'; assert(old('dps', 'Sim'), 'another demon'); WLX.db.options.pet = 'auto'; WLX.char.sheet.sp = 1; WLX.char.gear.sp = 1; assert(old('dps', 'Sim'), 'other numbers'); WLX.doReadCharacter(); assert(not old('dps', 'Sim'))
+  -- another item on while the window is open: said at the next frame, and taken back with the old item on
+  local ring = MOCK.equipped[11]; MOCK.frame(); MOCK.equipped[11] = 1001; MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 11, false); MOCK.frame(); assert(UT.see(OLD .. 'Sim'), 'another ring'); MOCK.equipped[11] = ring; MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 11, false); MOCK.frame(); assert(not UT.see(OLD), 'the old ring again')
+  UT.open('whatif'); MOCK.click('+10 SP'); UT.pump(); UT.open('builds'); MOCK.click('Rank builds'); UT.pump(); assert(not old('whatif', 'the') and not old('builds', 'Rank') and not old('dps', 'Sim'))
+  local len = WLX.cfg.fight.duration; WLX.cfg.fight.duration = 60; assert(old('whatif', 'the change again') and old('builds', 'Rank builds') and old('dps', 'Sim'), 'another length')
+  local row; UT.open('builds'); for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.onClick and f.label and f:IsVisible() then row = f; break end end
+  row.scripts.OnClick(row); assert(UT.see(OLD .. 'Rank builds') and UT.see('back to the ranking'), 'a build of an old ranking'); WLX.cfg.fight.duration = len; WLX.refresh(); assert(not UT.see(OLD), 'the ranking counts again')
+  -- the Raid setup and the length, beside the result: a click opens Raid setup
+  assert(UT.see('Starting setup, ' .. len .. ' s'), 'on Builds'); UT.open('raid'); assert(UT.see("^Now: the sim's starting settings"), 'Raid setup before anything is chosen')
+  MOCK.click('Full buffs'); assert(UT.see('^Now: Full buffs')); UT.open('dps'); assert(UT.see('Starting setup, '), 'what it was simmed with'); MOCK.click('Sim'); UT.pump(); local t = UT.see('Full buffs, ' .. len .. ' s'); assert(t, 'after Sim')
+  assert(#('Starting setup, 1800 s') * 6 <= t.parent.width + 4 and t.parent.width <= 130, 'in the place the heading leaves free'); t.parent.scripts.OnClick(t.parent); assert(WLX.db.options.page == 'raid', 'a click opens Raid setup')
+  WLX.cfg.buffs.powerInfusion.on = false; assert(WLX.setupWords():find('^Own setup, ')); MOCK.click("Back to the sim's settings"); UT.open('dps')`);
+step('Sim with the same settings answers at once, also while the sim of the kills waits', `UT.open('dps'); MOCK.click('Sim'); UT.pump(); local ends, old = 0, WLX.onJobEnd; WLX.onJobEnd = function(...) ends = ends + 1; return old(...) end
+  local waits = true; assert(WLX.startJob('Kills', 10, function(j) j.result.kind = 'history'; coroutine.yield() end, false, function() return waits end)); MOCK.frame(); assert(WLX.jobPaused() and not WLX.jobRunning())
+  MOCK.click('Sim'); assert(ends == 1 and WLX.lastResult.remembered and UT.see('Nothing has changed since this was simmed'), 'no answer'); assert(WLX.jobPaused(), 'the kills keep their place')
+  local ok, res = WLX.selfTest(); assert(ok, tostring(type(res) == 'table' and 'different' or res)); WLX.cancelJob(); WLX.onJobEnd = old`);
+step('Stop in the middle: what is there says that the rest is missing', `local o = WLX.db.options; o.weights = true; WLX.cfg.fight.duration = 61; UT.open('dps'); MOCK.click('Sim'); local n = 0; while not (WLX.lastResult and WLX.lastResult.weightsPending) do MOCK.frame(); n = n + 1; assert(n < 1e6) end
+  assert(UT.see('still simming')); MOCK.click('Stop'); UT.open('options'); UT.open('dps'); assert(not UT.see('still simming') and UT.see('Stat weights: not finished'), 'the stat weights')
+  o.weights = false; WLX.lastResult = nil; UT.open('builds'); MOCK.click('Rank builds'); while not (WLX.lastResult and WLX.lastResult.pending) do MOCK.frame() end; assert(UT.see('more to come'))
+  MOCK.click('Stop'); assert(not UT.see('more to come') and UT.see('The sim was stopped: %d+ builds are missing'), 'the ranking')
+  -- an error does the same
+  WLX.lastResult = nil; WLX.cfg.fight.duration = 62; local sim, k = WLX.simulate, 0; WLX.simulate = function(...) k = k + 1; if k == 3 then error('oops') end; return sim(...) end
+  MOCK.click('Rank builds'); UT.pump(); WLX.simulate = sim; WLX.lastError = nil; assert(not UT.see('more to come') and UT.see('builds are missing'), 'after an error'); WLX.cfg.fight.duration = 180; UT.open('dps')`);
+step('while a sim runs: the quick buttons of What if and the items are grey; also when it starts by itself again', `UT.open('whatif'); local q, m = MOCK.find('Button', '+10 SP'), MOCK.find('Button', '+20 Int'); assert(q:IsEnabled() and m:IsEnabled())
+  WLX.cfg.fight.duration = 63; MOCK.click('+1% crit'); assert(WLX.jobRunning() and not q:IsEnabled() and not m:IsEnabled(), 'grey'); UT.open('items')
+  if #WLX.itemHistory() == 0 then WLX.charStore(true).items = { { link = MOCK.link(1001), text = '+1.0 DPS' } } end; WLX.refresh()
+  local row; for _, f in ipairs(MOCK.frames) do if f.__kind == 'Button' and f.index == 1 and f.link then row = f end end; assert(row:IsVisible() and row.alpha < 1, 'the items'); UT.pump(); assert(row.alpha == 1 and q:IsEnabled(), 'free again')
+  local waits = false; WLX.startJob('Kills', 10, function(j) j.result.kind = 'history'; while true do coroutine.yield() end end, false, function() return waits end); MOCK.frame(); assert(row.alpha < 1, 'started elsewhere'); waits = true; MOCK.frame(); MOCK.frame(); assert(row.alpha == 1, 'it waits: free'); WLX.cancelJob(); MOCK.frame()
+  WLX.cfg.fight.duration = 180; UT.open('dps')`);
+step('a long dropdown stays on the screen', `UT.open('raid'); local d = UT.drop('What the boss is.'); local w, h = UIParent.width, UIParent.height; local clamped; local function look(height)
+    UIParent.height = height; if WarlockSimMenu:IsShown() then WarlockSimMenu:Hide() end; local list = UT.list(d); local seen, low, right = {}, 0, 0
+    for _, b in ipairs(list) do local p = b.points[1]; local k = p[4] .. '/' .. p[5]; assert(not seen[k], 'two in one place'); seen[k] = true; low = math.max(low, -p[5] + b.height); right = math.max(right, p[4] + b.width) end
+    assert(low <= WarlockSimMenu.height and right <= WarlockSimMenu.width and WarlockSimMenu.height <= height, height .. ': ' .. low .. ' / ' .. WarlockSimMenu.height); return #list, WarlockSimMenu.height, WarlockSimMenu.width end
+  WarlockSimMenu.SetClampedToScreen = function(_, v) clamped = v end
+  local n, high, wide = look(768); assert(n == #WLX.BOSS_TYPES and high == n * 18 + 8, 'one column: ' .. high); local _, h2, w2 = look(300); assert(h2 <= 300 and w2 > 1.5 * wide, 'columns on a low screen: ' .. h2)
+  UIParent.width, UIParent.height = w, h; WarlockSimMenu:Hide(); UT.open('dps')
+  assert(${JSON.stringify(/menu:SetClampedToScreen\(true\)/.test(fs.readFileSync(path.join(ROOT, 'WarlockSim', 'UI.lua'), 'utf8')))}, 'not kept on the screen'); return n .. ' entries ' .. high .. ' high; ' .. h2 .. ' on a screen of 300'`);
+step('the bottom line: the whole message on hover, only when it is cut off', `UT.open('raid'); MOCK.click('Self-buffed'); local s = UT.see('^|cff80ff80Self%-buffed: '); assert(s, 'no message'); local hover
+  for _, f in ipairs(MOCK.frames) do if f.__kind == 'Frame' and f.parent == WarlockSimFrame and f.scripts.OnEnter and f.height == 20 then hover = f end end; assert(hover and hover:IsVisible(), 'nothing to hover')
+  s.width = 200; GameTooltip.text = ''; hover.scripts.OnEnter(hover); assert(GameTooltip.text == s.text, 'cut off'); s.width = 2000; GameTooltip.text = ''; hover.scripts.OnEnter(hover); assert(GameTooltip.text == '', 'not cut off')
+  MOCK.click("Back to the sim's settings"); UT.open('dps'); WLX.cfg.fight.duration = 64; MOCK.click('Sim'); assert(not hover:IsVisible(), 'behind the progress bar'); MOCK.click('Stop'); assert(hover:IsVisible()); WLX.cfg.fight.duration = 180; WLX.toggleWindow()`);
+// ---- an item that loads late, the reading after an update, the helper and the History page together --------------------------
+host.run(`function UT.wait(s) for i = 1, math.floor(s * 10 + 0.5) do MOCK.time = MOCK.time + 0.1; MOCK.frame() end end
+-- a login after an update of the addon: the saved character is one of the version before
+function UT.update() MOCK.fire('PLAYER_LOGOUT'); WarlockSimDB = WLX.copy(WarlockSimDB); local e = WarlockSimDB.chars.Tester; if e.char then e.char.version = 'old' end
+  WLX.char = nil; MOCK.fire('ADDON_LOADED', 'WarlockSim'); MOCK.fire('PLAYER_LOGIN') end`, '@ut2.lua');
+step('character sheet: an item that loads late is compared with a run at the numbers of now', `local W, keep, g, info = WLX, WLX.copy(MOCK.equipped), GetSpellBonusDamage, C_Item.GetItemInfo; MOCK.time = 200000; MOCK.elapsed = 0.1; if WarlockSimFrame:IsShown() then W.toggleWindow() end
+  MOCK.items[1090] = { name = 'Late Loop', loc = 'INVTYPE_FINGER', class = 4, sub = 0, api = { ITEM_MOD_SPELL_POWER_SHORT = 30 }, lines = { 'Late Loop' } }; local late = true
+  C_Item.GetItemInfo = function(l) if late and tostring(l):find('1090') then return nil end; return info(l) end
+  C_Item.IsItemDataCachedByID = function(id) return not (late and id == 1090) end; C_Item.RequestLoadItemDataByID = function() end
+  local function run() UT.wait(1); local n = 0; while W.backgroundRunning() do MOCK.frame(); n = n + 1; assert(n < 200000) end; UT.wait(1) end
+  local ok, err = pcall(function()
+    MOCK.equipped[12] = 1090; PaperDollFrame.shown = true; run(); local s = W.sheetState(); assert(s.base and not s.worth[12], 'the ring is not loaded yet'); local before, base = W.jsonEncode(s.worth[1] or {}), s.base
+    GetSpellBonusDamage = function(x) return g(x) + 150 end; late = false; run()                    -- a flask meanwhile
+    s = W.sheetState(); assert(s.worth[12] and s.worth[12].dps > 0, 'the ring is worth ' .. tostring(s.worth[12] and s.worth[12].dps)); assert(s.base > base and W.jsonEncode(s.worth[1] or {}) == before, 'the rest') end)
+  PaperDollFrame.shown = false; GetSpellBonusDamage, C_Item.GetItemInfo, C_Item.IsItemDataCachedByID, C_Item.RequestLoadItemDataByID = g, info, nil, nil; MOCK.equipped = keep; W.doReadCharacter(); assert(ok, err)`);
+step('after an update you are read once by itself: alive, out of combat, no sim running, not for a new character; a short buff is not kept', `local W = WLX; local n, real, chat, keepA = 0, W.doReadCharacter, #MOCK.chat, MOCK.auras; MOCK.dead, MOCK.combat = nil, false
+  W.doReadCharacter = function(...) n = n + 1; return real(...) end; W.db.options.minimapHint = false; local shown = WarlockSimFrame:IsShown()
+  local ok, err = pcall(function() for _, helper in ipairs({ false, true }) do
+    W.db.options.helper = helper; real(); n = 0
+    UT.update(); assert(W.char == nil); UT.wait(3); assert(W.char == nil and n == 0, 'at once'); UT.wait(4); assert(W.char and n == 1, 'not read: ' .. n); UT.wait(200); assert(n == 1, 'read ' .. n .. ' times')
+    UT.reload(); n = 0; UT.wait(20); assert(W.char and n == 0, 'read again without an update')
+    -- dead, then in a fight, then a sim: tried again
+    MOCK.dead = true; UT.update(); UT.wait(6); assert(not W.char, 'while dead'); MOCK.dead = nil; MOCK.combat = true; UT.wait(6); assert(not W.char, 'in combat'); MOCK.combat = false; UT.wait(15); assert(W.char, 'given up')
+    n = 0; MOCK.dead = true; UT.update(); UT.wait(400); assert(not W.char); MOCK.dead = nil; UT.wait(400); assert(not W.char and n == 0, 'tried for ever'); UT.reload(); UT.wait(7); assert(W.char, 'the next login')
+    -- nobody was saved before
+    MOCK.fire('PLAYER_LOGOUT'); WarlockSimDB = W.copy(WarlockSimDB); WarlockSimDB.chars.Tester.char = nil; W.char = nil; MOCK.fire('ADDON_LOADED', 'WarlockSim'); MOCK.fire('PLAYER_LOGIN'); UT.wait(100); assert(not W.char, 'a new character is read'); real()
+    -- a trinket is up at the login: better than none, read once more when it is gone
+    local sp, g = W.char.gear.sp, GetSpellBonusDamage; MOCK.auras = W.copy(keepA); MOCK.auras[#MOCK.auras + 1] = { name = 'Ephemeral Power', spellId = 23271, expirationTime = MOCK.time + 15 }; GetSpellBonusDamage = function(x) return g(x) + 175 end
+    UT.update(); UT.wait(6); local first = W.char and W.char.gear.sp; UT.wait(9); GetSpellBonusDamage = g; MOCK.auras = keepA; UT.wait(10)
+    assert(first == sp + 175 and W.char.gear.sp == sp and not W.char.short, 'the trinket stays in the numbers: ' .. tostring(first) .. ' ' .. tostring(W.char.gear.sp))
+  end end)
+  W.doReadCharacter = real; MOCK.auras = keepA; W.db.options.helper = false; W.helper.update(); real(); assert(ok, err); assert(#MOCK.chat == chat and WarlockSimFrame:IsShown() == shown, 'a chat line or a window: ' .. tostring(MOCK.chat[#MOCK.chat]))`);
+step('the helper and the History page together: a weapon changed in the fight, dead when the boss dies: the kill keeps the sacrifice', `local W, HI = WLX, WLX.history; local keepA, keepT, pet, store = MOCK.auras, MOCK.talents, MOCK.pet, W.charStore(true); local said, meter = {}, MOCK.meter
+  local kills = store.history
+  local ok, err = pcall(function() for _, helper in ipairs({ false, true }) do
+    store.history = nil; MOCK.meter = { sessions = {} }; W.helper.toggle(helper); MOCK.talents = W.BUILD_BY_KEY.wrack_ds.talents; MOCK.pet = nil; MOCK.dead = nil
+    MOCK.auras = { { name = 'Burning Shadow', spellId = 18789 } }; W.doReadCharacter(); UT.wait(3); assert(W.char.sacrifice == 'imp' and not W.char.pet)
+    MOCK.combat = true; MOCK.fire('PLAYER_REGEN_DISABLED'); MOCK.fire('ENCOUNTER_START', 672, 'Ragnaros', 9, 40)
+    for i = 1, 8 do local g, id = 'Cast-H' .. i, W.SPELLS.shadowBolt.id; MOCK.fire('UNIT_SPELLCAST_SENT', 'player', 'Ragnaros', g, id); MOCK.fire('UNIT_SPELLCAST_START', 'player', g, id); UT.wait(2.5); MOCK.fire('UNIT_SPELLCAST_SUCCEEDED', 'player', g, id); MOCK.fire('UNIT_SPELLCAST_STOP', 'player', g, id)
+      if i == 3 then MOCK.fire('PLAYER_EQUIPMENT_CHANGED', 16, false) end end
+    MOCK.dead = true; MOCK.auras = {}; MOCK.fire('PLAYER_DEAD'); UT.wait(3); MOCK.fire('ENCOUNTER_END', 672, 'Ragnaros', 9, 40, 1)
+    table.insert(MOCK.meter.sessions, 1, { id = 1, name = 'Ragnaros', sec = 23, total = 9000, spells = { { W.SPELLS.shadowBolt.id, 9000 } } }); MOCK.combat = false; MOCK.fire('PLAYER_REGEN_ENABLED'); UT.wait(8)
+    local e = HI.list()[1]; assert(e and e.snap and e.snap.ch.sacrifice == 'imp', (helper and 'with' or 'without') .. ' the helper: sacrifice ' .. tostring(e and e.snap and e.snap.ch.sacrifice)); assert(W.char.sacrifice == 'imp', 'the character')
+    -- alive again: the helper reads the new weapon; the sacrifice stays, as the demon is only not made yet
+    MOCK.dead = nil; MOCK.fire('PLAYER_ALIVE'); local old = W.char; UT.wait(5); assert((W.char ~= old) == helper and W.char.sacrifice == 'imp', 'after the fight')
+  end end)
+  W.helper.toggle(false); store.history = kills; MOCK.meter, MOCK.auras, MOCK.talents, MOCK.pet, MOCK.dead, MOCK.combat = meter, keepA, keepT, pet, nil, false; W.doReadCharacter(); MOCK.time, MOCK.elapsed = nil, nil; assert(ok, err)`);
+step('History: "No second number" fits on its line in the smallest window, the reason is among the notes and in the tooltip', `local store, p = WLX.charStore(true), HT.p; local keep = store.history
+  store.history = { { v = 1, name = 'Ragnaros', at = 5, seconds = 60, dps = 500, total = 30000, spells = {}, casts = {}, notes = {}, sim = { dps = 600, err = 3, dur = 60, busy = 50, spells = {}, up = {} }, snap = { ch = { sheet = {}, state = {}, talents = {} }, set = {}, o = {} } } }
+  if not WarlockSimFrame:IsShown() then WLX.toggleWindow() end; WLX.selectPage('dps'); WLX.selectPage('history'); HT.sizes(); p.rows[1].scripts.OnClick(p.rows[1]); local line = HT.plain(p.lines[4].text)
+  local WHY = 'No second number: this kill was saved before the addon noted what was on you.'
+  local ok, err = pcall(function() assert(line == 'No second number (the reason is below)' and #line * 6 < p.lines[4].width, line .. ' / ' .. p.lines[4].width); local seen; for _, t in ipairs(p.parPool) do if t.shown and HT.plain(t.text) == WHY then seen = true end end; assert(seen, 'the reason is not on the page')
+    p.top.scripts.OnEnter(p.top); assert(GameTooltip.text:find(WHY, 1, true), 'the tooltip') end)
+  if HT.back:IsShown() then HT.back.scripts.OnClick(HT.back) end; store.history = keep; WLX.selectPage('dps'); WLX.toggleWindow(); assert(ok, err)`);
+step('the tip of the preset None says what stays in your numbers', `local t = WLX.PRESET_NONE.tip; assert(t:find('flask, food or oil', 1, true) and t:find('raid buffs and world buffs are taken off', 1, true), t)`);
+done();
+function done() {
+  console.log('\n' + host.limits());
+  console.log('Chat lines the addon printed: ' + lua('return #MOCK.chat'));
+  const runs = played.reduce((r, n) => { const l = r[r.length - 1]; if (l && l[1] === n - 1) l[1] = n; else r.push([n, n]); return r; }, []).map(r => r.join('-')).join(', ');
+  console.log('OK: the addon runs start to finish against the stand-in game (steps ' + runs + (HALF === 2 ? '' : ' of ' + stepNo) + ')');
+}

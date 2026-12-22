@@ -749,7 +749,45 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
   S('v268 world buff: no buffs, gear haste, long fight, pushback', [['buffs.*.on', false], ['consumables.worldBuff.on', true], ['gear.hastePct', 4], ['fight.duration', 240], ['fight.hitEvery', 2]],
     { builds: ['wrack_succubus', 'demo_pact_fire', 'destro_incin_ds'], races: ['troll', 'gnome'], stats: true }),
   S('v268 world buff: stats only, every race', [['consumables.worldBuff.on', true], ['consumables.majorSpellstone.on', true]], { builds: ['destro_incin_succ'], races: RACES_ALL, statsOnly: true, stats: true }),
-];
+  // The demon's Demonic Brand after a pet swap in the fight: Fire with the Imp, Shadow with the Succubus - each against its
+  // own resistance (v0.19.27 kept the first demon's)
+  S('Demonic Brand after a swap Imp -> Succubus: Shadow resistance 150, no Fire resistance', [['combat.targetResist.shadow', 150], ['combat.targetResist.fire', 0]],
+    { builds: ['demo_pact_fire'], races: ['orc', 'human'], rotation: r => ['swapToSuccubus'].concat(r), unlike: b => { b.rotation = b.rotation.filter(k => k !== 'swapToSuccubus'); return b; },
+      has: ['unlike', 'row:pet:brand', 'row:pet:firebolt', 'row:pet:melee'] }),
+  // A rule of the build's own that casts Health Funnel (it has no damage ticks) below a DoT: the end-of-fight DoT check
+  // asks what it would do instead
+  S('rules: Health Funnel below the DoTs', [['fight.petDmgTaken', 120]], { builds: ['demo_pact_succ_sb', 'demo_pact_fire'], races: ['orc'], has: ['funnel'],
+    mod: b => { b.rules = [{ spell: 'healthFunnel', when: { t: 'petHp', op: '<', v: 90 } }]; b.rotation.splice(-1, 0, 'rule:0'); } }),
+  S('rules: Health Funnel without a condition, a rule for every spell', [['fight.petDmgTaken', 120], ['fight.targets', 2]], { builds: ['demo_pact_fire', 'wrack_succubus'], races: ['undead'],
+    mod: b => { b.rules = WL.RULE_SPELLS.map((spell, i) => ({ spell, when: { t: 'fight', what: 'elapsed', op: '>', v: 3 * i } })).concat([{ spell: 'healthFunnel' }]);
+      b.rotation = ['bane', 'corruption', 'immolate'].concat(b.rules.map((r, i) => 'rule:' + (b.rules.length - 1 - i)), ['shadowBolt']); } }),
+].concat(
+  // ---- what no scene above has: each must change the fight (unlike / vsDiff) ----
+  // priority actions
+  [['conflagrateExpire', ['destro_incin_succ'], b => { b.rotation = b.rotation.filter(k => k !== 'conflagrate'); }],
+    ['shadowburnSnF', ['destro_incin_succ']], ['conflagrateSnF', ['destro_incin_ds']],
+    ['multiDot', ['wrack_ds', 'destro_incin_succ'], null, [['fight.targets', 3]]],
+    ['isbUpkeep', ['demo_pact_succ_sb'], b => { b.rotation = b.rotation.slice(0, -1).concat(['searingPain']); }],
+    ['deathCoil', ['wrack_ds']], ['swapToSuccubus', ['demo_pact_fire']],
+    ['searingPainDecimation', ['demo_pact_succ_sb'], b => { b.rotation = ['soulFire'].concat(b.rotation); }],
+  ].map(x => S('action: ' + x[0], x[3] || [], { builds: x[1], races: ['orc'], has: ['unlike'],
+    mod: b => { if (x[2]) x[2](b); b.rotation = [b.rotation[0], x[0]].concat(b.rotation.slice(1)); }, unlike: b => { b.rotation = b.rotation.filter(k => k !== x[0]); return b; } })),
+  // Demonic Sacrifice of the other two demons
+  ['voidwalker', 'felhunter'].map(p => S('sacrifice: ' + p, [['gear.int', 20], ['gear.spi', 0], ['fight.duration', 200]], { builds: ['wrack_ds', 'demo_pact_fire'], races: ['human'], has: ['unlike'],
+    mod: b => { b.sacrifice = p; }, unlike: b => { b.sacrifice = 'succubus'; return b; } })),
+  [S('talent: Molten Skin 5 (Hellfire, hits taken)', [['fight.hitEvery', 3], ['gear.sta', 0]], { builds: ['destro_incin_succ'], races: ['gnome'], rotation: r => r.slice(0, -1).concat(['hellfire']),
+    mod: b => { b.talents.moltenSkin = 5; }, unlike: b => { delete b.talents.moltenSkin; return b; }, has: ['unlike', 'row:hellfire'] })],
+  // trinkets and other worn gear, each where its condition holds; vs: the same fights without it
+  [744, 219345, 270276, 271905, 272059, 272061].map(id => GEAR_SCENE(id, 'trinket1', WL.TRINKET_FX[id])),
+  [2169, 4771, 6695, 18346, 23084, 278454, 278541, 278976, 279833, 279835, 286552, 287035].map(id => GEAR_SCENE(id, WL.ITEM_FX[id].slot, WL.ITEM_FX[id])),
+  // the older Lieutenant Commander's Threads 4 (blue) and Field Marshal's Threads 3; vs: one piece less
+  [[346, 4], [1746, 3]].map(x => S('set ' + x[0] + ' at ' + x[1] + ' pieces', [['gearBuilder', V285_SET(x[0], x[1])]], { builds: ['demo_pact_fire'], races: ['orc'], stats: true,
+    mod: b => { b.talents.bane = 0; }, vs: [['gearBuilder', V285_SET(x[0], x[1] - 1)]], has: ['vsDiff', 'row:immolate'] })),
+  // consumables: only this one, against none
+  ['flaskNaturalAccuracy', 'flaskNaturalAggression', 'flaskNaturalSwiftness', 'hotSmokedBass', 'kreegsStout', 'majorFirestone', 'restoredManaPotion']
+    .map(k => S('consumable: ' + k, [['consumables.*.on', false], ['consumables.' + k + '.on', true], ['gear.int', 20], ['gear.hitPct', 4]],
+      { builds: [k === 'majorFirestone' ? 'destro_incin_ds' : 'wrack_ds'], races: ['orc'], stats: true, vs: [['consumables.' + k + '.on', false]], has: ['vsDiff'] })),
+);
 // sim v257: every older scene that wears a summon item (and does not set the switch itself) is played once more with Count item
 // summons on, so that the summons keep their coverage; the scene itself (off, the default) must not show their rows.
 {
@@ -766,6 +804,12 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
 // sim v251: the Undead gear (neck, feet, main hand); Demonheart Raiment with n pieces (head, shoulder, chest, hands, legs, feet)
 function V251_UN() { return { on: true, slots: { neck: { id: 278504 }, feet: { id: 278254 }, mainHand: { id: 278221 } } }; }
 function V251_DH(n) { const s = {}; [['head', 280887], ['shoulder', 280882], ['chest', 280883], ['hands', 280888], ['legs', 280886], ['feet', 280889]].slice(0, n).forEach(x => { s[x[0]] = { id: x[1] }; }); return { on: true, slots: s }; }
+// one worn item with an effect, against the boss type / in the zone its effect names first; vs: the same fights without it
+function GEAR_SCENE(id, slot, fx) {
+  const e = fx.equip || fx.use, typ = Object.keys(e.vs || {})[0] || '', zone = Object.keys(e.zones || {})[0] || '';
+  return S('item ' + id + (typ && ' vs ' + typ) + (zone && ' in ' + zone), [['gearBuilder', { on: true, slots: { [slot]: { id } } }], ['fight.bossType', typ], ['fight.zone', zone], ['gear.int', 20]],
+    { builds: ['wrack_ds'], races: ['human'], stats: true, vs: [['gearBuilder', { on: false }]], has: ['vsDiff'].concat(fx.use ? ['row:trinket:' + id] : []) });
+}
 // sim v285: the first n pieces of a PvP set, each in a slot of its own (the bonus counts pieces wherever they are)
 function V285_SET(sid, n) { const s = {}; WL.SET_FX[sid].pieces.slice(0, n).forEach((id, i) => { s[['head', 'shoulder', 'chest', 'hands', 'legs', 'feet'][i]] = { id }; }); return { on: true, slots: s }; }
 // sim v250: switch the Draconic Infused Emblem's oneBuff in the sim's data (vsFx); returns the undo
@@ -986,6 +1030,6 @@ if (SHARD[0] === 0) console.log((tableBad ? 'FAIL ' : 'ok   ') + 'stats and spel
 
 console.log('');
 console.log(host.limits());
-console.log(fights + ' fights compared in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s (sim ' + (jsMs / fights).toFixed(2) + ' ms a fight, addon in the test runner ' + (luaMs / fights).toFixed(1) + ' ms)');
+console.log(fights + ' fights compared in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s (sim ' + (jsMs / fights).toFixed(2) + ' ms a fight, addon in the test runner ' + (luaMs / fights).toFixed(1) + ' ms), ' + scenes.length + ' scenes in the list');
 if (bad || tableBad) { console.log('FAIL: ' + bad + ' fights differ. First:\n  ' + firstBad); process.exit(1); }
 console.log('OK: the addon\'s engine and the sim\'s engine agree in all ' + fights + ' fights');

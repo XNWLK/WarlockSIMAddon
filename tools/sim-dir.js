@@ -1,5 +1,6 @@
 // Which folder of the DPS sim a tool reads, so that another chat's unfinished or newer work there does not reach the checks.
 //   simDir(commit)   the folder. commit left out: the commit the addon is at (WL.SIM_COMMIT in WarlockSim/Data.lua)
+//   publicState(commit)  { ok, why }: is that sim commit in the sim's main branch on GitHub (tools/publish.js stops if not)
 //   simInfo(commit)  { dir, commit (short; null with SIM_DIR), snapshot, head, dirty (files of the sim changed and not committed) }
 // SIM_DIR set: that folder as it is. Else the sim's own folder (../wow-forever-warlock-sim) if it is at that commit with
 // nothing changed in the parts below; else a snapshot of the commit, kept in private/sim-cache/<commit> (delete it any time).
@@ -20,10 +21,37 @@ const gitText = args => git(args).toString().trim();
 function shortOf(commit) {                                  // null: the sim's git does not have it
   try { return gitText(['rev-parse', '--short', '--verify', '--quiet', commit + '^{commit}']) || null; } catch (e) { return null; }
 }
-function addonCommit() {                                    // the commit WarlockSim/Data.lua was made from ("+" = with uncommitted changes)
+function addonCommitRaw() {                                 // the commit WarlockSim/Data.lua was made from, with its "+" (= with uncommitted changes)
   const m = /WL\.SIM_COMMIT = "([^"]*)"/.exec(fs.readFileSync(path.join(ROOT, 'WarlockSim', 'Data.lua'), 'utf8'));
   if (!m) throw new Error('WL.SIM_COMMIT not found in WarlockSim/Data.lua');
-  return m[1].replace(/\+$/, '');
+  return m[1];
+}
+const addonCommit = () => addonCommitRaw().replace(/\+$/, '');
+// Is a sim commit public, i.e. in the main branch of the sim on GitHub? The addon must not carry data of any other one (the
+// sim's folder also has branches that are only on this computer). { ok, why }. Asks the sim's own git what it knows of
+// GitHub, and GitHub itself (ls-remote, nothing is downloaded) when that is not enough; what cannot be proven is not ok.
+// Always the sim's own folder, whatever SIM_DIR says.
+const SIM_REPO = /[/:]XNWLK\/WarlockSIM(\.git)?\/?$/i;
+function publicState(commit, home) {
+  const run = (a, timeout) => {
+    const r = cp.spawnSync('git', ['--no-optional-locks', '-C', home || HOME].concat(a), { encoding: 'utf8', timeout, windowsHide: true, env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' }) });
+    return { ok: r.status === 0, code: r.status, out: (r.stdout || '').trim() };
+  };
+  const no = why => ({ ok: false, why });
+  if (!commit) return no('no sim commit is named');
+  if (/\+$/.test(commit)) return no(commit + ': made from a sim folder with uncommitted changes, which are in no commit');
+  const full = /^[0-9a-f]{7,40}$/.test(commit) ? run(['rev-parse', '--verify', '--quiet', commit + '^{commit}']) : { ok: false };
+  if (!full.ok || !full.out) return no('the sim\'s folder does not know the commit ' + commit);
+  const url = run(['remote', 'get-url', 'origin']);
+  if (!url.ok || !SIM_REPO.test(url.out)) return no('the sim\'s folder has another origin (' + (url.out || 'none') + '), so what is public cannot be told');
+  const inside = ref => run(['merge-base', '--is-ancestor', full.out, ref]).code;       // 0 yes, 1 no, else git does not know
+  if (inside('refs/remotes/origin/main') === 0) return { ok: true, why: 'in the sim\'s main on GitHub' };
+  const ls = run(['ls-remote', 'origin', 'refs/heads/main'], 30000), top = (/^([0-9a-f]{40})\s+refs\/heads\/main$/m.exec(ls.out) || [])[1];
+  if (!ls.ok || !top) return no('sim commit ' + commit + ' is not in what the sim\'s folder last saw of GitHub, and GitHub did not answer');
+  const there = inside(top);
+  if (there === 0) return { ok: true, why: 'in the sim\'s main on GitHub (asked just now)' };
+  if (there === 1) return no('sim commit ' + commit + ' is NOT in the sim\'s main on GitHub (' + top.slice(0, 7) + '): it is only on this computer');
+  return no('sim commit ' + commit + ' cannot be proven public: GitHub\'s main (' + top.slice(0, 7) + ') is not in the sim\'s folder yet (the sim\'s own chat has to fetch or push)');
 }
 function dirtyFiles() {
   return git(['-c', 'core.quotePath=false', 'status', '--porcelain', '--'].concat(PARTS)).toString().split('\n').filter(Boolean).map(l => l.slice(3).trim());
@@ -70,4 +98,4 @@ function simDir(commit) {
   if (i.snapshot) console.log('sim: commit ' + i.commit + ' from private/sim-cache (the sim\'s folder ' + (i.head === i.commit ? 'has uncommitted changes: ' + i.dirty.length + ' files' : 'is at ' + i.head) + ')');
   return i.dir;
 }
-module.exports = { simDir, simInfo, addonCommit, shortOf, git, rawFile, REPO, RAW };
+module.exports = { simDir, simInfo, addonCommit, addonCommitRaw, publicState, shortOf, git, rawFile, REPO, RAW };

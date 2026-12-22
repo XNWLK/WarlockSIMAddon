@@ -3,16 +3,20 @@
 //   node tools/sync.js 1f0ae08     to that commit
 //   node tools/sync.js --dry       only the report, nothing is written to WarlockSim/
 //   node tools/sync.js done        after the port: Expected.lua, then check-limits and check-engine
+//   --fresh                        check-engine runs even when it has passed on exactly these files already (tools/engine-run.js)
 // The report: the sim's commits, the changed files (used by the addon or not), every changed function of engine/*.js and where
 // it is in WarlockSim/*.lua. The full difference goes to private/sync-<commit>.diff. Then gen-data.js writes Data.lua and
 // check-engine.js lists the scenes the port must bring back. Run again while porting: it goes straight to the check.
+// At the end: what the last sync brought that no scene of check-engine uses (tools/scan-scenes.js), and a loud warning when the
+// sim commit is not public (tools/publish.js would stop).
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
 const S = require('./sim-dir.js');
 const { newLua } = require('./lua-host.js');
+const E = require('./engine-run.js');
 const ROOT = path.join(__dirname, '..'), WS = path.join(ROOT, 'WarlockSim');
-const args = process.argv.slice(2), dry = args.indexOf('--dry') >= 0, words = args.filter(a => a !== '--dry');
+const args = process.argv.slice(2), dry = args.indexOf('--dry') >= 0, anew = args.indexOf('--fresh') >= 0, words = args.filter(a => a !== '--dry' && a !== '--fresh');
 const unknown = words.filter(a => a[0] === '-').concat(words.slice(1));
-if (unknown.length) { console.error('Not understood: ' + unknown.join(' ') + '  (sync.js [commit] [--dry] | sync.js done)'); process.exit(2); }
+if (unknown.length) { console.error('Not understood: ' + unknown.join(' ') + '  (sync.js [commit] [--dry] [--fresh] | sync.js done [--fresh])'); process.exit(2); }
 try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch (e) { /* not allowed: run as is */ }
 const CUT = 500, BIG = 120;                                 // a data line's length in the diff; a function this long gets its places listed one by one
 const cores = Math.max(1, (os.cpus() || []).length);
@@ -25,18 +29,17 @@ const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 function tool(file, a) {                                    // its output goes to the screen; false: it failed
   return cp.spawnSync(process.execPath, [path.join(__dirname, file)].concat(a || []), { stdio: 'inherit' }).status === 0;
 }
-function piece(i, n, perScene) {
-  return new Promise(resolve => {
-    const p = cp.spawn(process.execPath, [path.join(__dirname, 'check-engine.js'), perScene], { env: Object.assign({}, process.env, { CHECK_SHARD: i + '/' + n }) });
-    let out = '', err = '';
-    p.stdout.on('data', d => { out += d; });
-    p.stderr.on('data', d => { err += d; });
-    p.on('close', code => resolve({ code, out, err }));
-  });
+// Loud, because the addon's repository is public: a sim commit that is only on this computer must not reach it.
+function warnPublic(commit) {                               // true: it is public
+  const p = S.publicState(commit);
+  if (!p.ok) console.log('\n' + '!'.repeat(100) + '\n!!  WARNING: ' + p.why + '.\n!!  The addon must NOT be pushed with this Data.lua (tools/publish.js stops). Commits made with it go up later too.\n' + '!'.repeat(100) + '\n');
+  return p.ok;
 }
 async function checkEngine() {                              // true: everything agrees
-  const t = Date.now(), n = Math.min(16, workers), perScene = newLua().kind === 'LuaJIT' ? '4' : '1';
-  const runs = await Promise.all(Array.from({ length: n }, (_, i) => piece(i, n, perScene)));
+  const t = Date.now(), n = Math.min(16, workers), kind = newLua().kind, perScene = kind === 'LuaJIT' ? '4' : '1';
+  const before = E.state(kind, perScene), old = anew ? null : E.known(before);
+  if (old) { console.log('check-engine OK, not run again: ' + old.text + ' (' + old.total + ' fights of ' + old.scenes + ' scenes; --fresh runs it)'); return true; }
+  const runs = await Promise.all(Array.from({ length: n }, (_, i) => E.piece(i, n, perScene)));
   const failing = [], firsts = [], crashed = [];
   let fights = 0;
   runs.forEach(r => {
@@ -59,8 +62,12 @@ async function checkEngine() {                              // true: everything 
     if (firsts.some(l => /: sim (.+) addon (.+), expected /.test(l) && RegExp.$1 === RegExp.$2)) console.log('  (sim and addon the same, only not as expected: the scene in check-engine.js no longer fits the sim, not the port)');
     console.log('One scene alone: node tools/check-engine.js 4 "part of its name"');
   }
-  if (!failing.length && !crashed.length) console.log('check-engine OK: both engines agree in all ' + fights + ' fights' + took);
-  return !failing.length && !crashed.length;
+  const missed = failing.length || crashed.length ? '' : E.sum(runs).problem;
+  if (missed) console.log('check-engine: ' + missed + took);
+  if (failing.length || crashed.length || missed) return false;
+  console.log('check-engine OK: both engines agree in all ' + fights + ' fights' + took);
+  E.keep(before, runs);
+  return true;
 }
 
 // ---- reading JavaScript: comments and strings blanked, the named functions and objects around a line ----
@@ -236,6 +243,8 @@ async function main() {
     const limits = tool('check-limits.js'), same = await checkEngine();
     console.log('\nsim commit ' + S.addonCommit() + '; changed in the addon:');
     console.log(cp.execFileSync('git', ['-C', ROOT, 'status', '--short', '--', 'WarlockSim', 'tools']).toString().replace(/\s+$/, '') || '  nothing');
+    console.log('\n' + require('./scan-scenes.js').report() + '\n');
+    warnPublic(S.addonCommitRaw());
     console.log(limits && same ? 'OK. Next: node tools/check-all.js' : 'FAIL: ' + [limits ? '' : 'check-limits', same ? '' : 'check-engine'].filter(Boolean).join(', '));
     process.exit(limits && same ? 0 : 1);
   }
@@ -251,6 +260,17 @@ async function main() {
   const left = S.simInfo(to).dirty;
   console.log('sync ' + fromFull + ' -> ' + to + (left.length ? '  (left out, not committed in the sim: ' + left.join(', ') + ')' : ''));
 
+  warnPublic(to);
+  const plus = /\+$/.test(S.addonCommitRaw());              // Data.lua holds uncommitted changes of the sim: that is no commit's data
+  if (fromFull === to && plus) {
+    console.log('Data.lua is NOT at that commit: it was made from the sim\'s folder with uncommitted changes (' + S.addonCommitRaw() + ').');
+    if (dry) { console.log('Without --dry it is made again from the commit itself.'); return; }
+    if (!tool('gen-data.js', [to])) { console.error('FAIL: gen-data.js'); process.exit(1); }
+    console.log('');
+    if (await checkEngine()) console.log('Next: node tools/sync.js done');
+    return;
+  }
+  if (plus) console.log('NOTE: Data.lua was made with uncommitted changes of the sim (' + S.addonCommitRaw() + '); the report below starts at the commit ' + fromFull + ' itself');
   if (fromFull === to) {
     const d = path.join(ROOT, 'private', 'sync-' + to + '.diff');
     console.log('Data.lua is at that commit already' + (fs.existsSync(d) ? '; what changed: private/sync-' + to + '.diff' : '') + '.');
@@ -313,12 +333,16 @@ async function main() {
   if (port.length) console.log('\nThe changed functions of the engine, and where they are in WarlockSim/:');
   port.forEach(c => engineReport(c.file, fromFull, to));
   gone.forEach(c => console.log('\n' + c.file + ': the whole file is gone from the sim'));
-  if (dry) { console.log('\n--dry: Data.lua not written, nothing checked'); return; }
+  const scenes = () => console.log('\n' + require('./scan-scenes.js').report(to));
+  if (dry) { scenes(); console.log('\n--dry: Data.lua not written, nothing checked'); return; }
 
   console.log('');
   if (!tool('gen-data.js', [to])) { console.error('FAIL: gen-data.js'); process.exit(1); }
   console.log('');
-  if (await checkEngine()) console.log('Nothing to port, as far as check-engine\'s scenes go' + (port.length ? ' (the engine did change: see above)' : '') + '. Next: node tools/sync.js done');
-  else console.log('\nPort it, then node tools/sync.js again (only checks) or node tools/sync.js done');
+  const same = await checkEngine();
+  scenes();
+  console.log('');
+  if (same) console.log('Nothing to port, as far as check-engine\'s scenes go' + (port.length ? ' (the engine did change: see above)' : '') + '. Next: node tools/sync.js done');
+  else console.log('Port it, then node tools/sync.js again (only checks) or node tools/sync.js done');
 }
 main().catch(e => { console.error(e); process.exit(1); });

@@ -2,6 +2,9 @@
 local WL = WLX
 CHK = {}
 local cfg, build
+-- What the fights of one build and race share, as in WL.simulate: stats, spell table and the run's own table (runSetup in
+-- Sim.lua). Fight 0 fills it, so a fight that changes something in it makes the next ones differ from the sim's.
+local run
 
 local function setPath(obj, parts, i, v)
   local k = parts[i]
@@ -12,6 +15,7 @@ local function setPath(obj, parts, i, v)
   if k == '*' then for _, o in pairs(obj) do setPath(o, parts, i + 1, v) end else setPath(obj[k], parts, i + 1, v) end
 end
 function CHK.setScene(patch)
+  run = nil
   cfg = WL.copy(WL.DEFAULT_CONFIG)
   for _, p in ipairs(patch) do
     local parts = {}
@@ -19,7 +23,24 @@ function CHK.setScene(patch)
     setPath(cfg, parts, 1, p[2])
   end
 end
-function CHK.setBuild(b) build = b end
+function CHK.setBuild(b) build, run = b, nil end
+
+-- Did the fights change the run's own table? Its values against those of one a very short fight has just filled
+-- (tools/fuzz-engine.js). Functions and the game's texts are not compared, only that something is there.
+function CHK.runChanged(race)
+  local function text(v, depth)
+    if type(v) == 'number' then return string.format('%.17g', v) end
+    if type(v) ~= 'table' then return type(v) == 'function' and 'f' or tostring(v) end
+    if depth > 8 then return '...' end
+    local o = {}
+    for k, x in pairs(v) do o[#o + 1] = tostring(k) .. '=' .. text(x, depth + 1) end
+    table.sort(o)
+    return '{' .. table.concat(o, ',') .. '}'
+  end
+  local fresh = {}
+  WL.simulateOnce(build, race, cfg, { seed = 1, duration = 0.01, stats = run.stats, table = run.table, pre = fresh })
+  return text(fresh, 0) ~= text(run.pre, 0)
+end
 
 local function num(x)
   if x == nil then return 'null' end
@@ -29,7 +50,11 @@ local function num(x)
 end
 function CHK.fight(race, i)
   local seed, dur = WL.fightParams(cfg, i)
-  local r = WL.simulateOnce(build, race, cfg, { seed = seed, duration = dur })
+  if not run or run.race ~= race then
+    local stats = WL.computeStats(build, race, cfg)
+    run = { race = race, stats = stats, table = WL.buildSpellTable(build, stats, cfg), pre = {} }
+  end
+  local r = WL.simulateOnce(build, race, cfg, { seed = seed, duration = dur, stats = run.stats, table = run.table, pre = run.pre })
   local rows = {}
   for k, x in pairs(r.bySpell) do
     rows[#rows + 1] = string.format('%q:[%s,%s,%s,%s,%s]', k, num(x.casts), num(x.dmg), num(x.misses), num(x.crits + x.tickCrits), num(x.castTime))

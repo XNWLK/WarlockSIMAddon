@@ -8,10 +8,15 @@
 -- of 5, a boss encounter in a 5-player instance). In trash the group kills your target (a little of its damage hits the
 -- others), you switch to the next one a moment after it dies (now and then before), and a cast that is still running when
 -- its target dies is counted as wasted.
+-- Switches (A.set), all off at first: others = another Warlock keeps his own DoTs on the boss; pushback = hits push your casts
+-- back and cut your channels; petMana = the game shows your demon's mana; adds = every 20 s an add comes, you switch to it and
+-- back to the boss once it is dead; setup = the fight length of the Raid setup in seconds (0: as it is), so a fight can last
+-- longer than it says.
 ARENA = { now = 1000, SECRET = setmetatable({}, { __tostring = function() return '(hidden)' end }), log = {}, seq = 0 }
 local A = ARENA
 local floor, max, min = math.floor, math.max, math.min
-A.set = { raidDps = 3500, length = 150, hideHealth = false, hideAuras = false, hideMana = false, auto = false, mode = 0, packs = 3, partyDps = 1300 }
+A.set = { raidDps = 3500, length = 150, hideHealth = false, hideAuras = false, hideMana = false, auto = false, mode = 0, packs = 3, partyDps = 1300,
+          others = false, pushback = false, petMana = false, adds = false, setup = 0 }
 A.RACES = { human = { 'Human', 'Human' }, gnome = { 'Gnome', 'Gnome' }, orc = { 'Orc', 'Orc' }, undead = { 'Undead', 'Scourge' }, troll = { 'Troll', 'Troll' } }
 A.race = 'orc'
 A.PET_NPC = { imp = '416', succubus = '1863', felhunter = '417', voidwalker = '1860' }
@@ -23,8 +28,10 @@ local KEYS = { '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'Q', 'E', 'R', 
 local function say(msg) A.log[#A.log + 1] = string.format('%5.1f  %s', A.t0 and (A.now - A.t0) or 0, msg); while #A.log > 60 do table.remove(A.log, 1) end end
 local function fire(...) MOCK.fire(...) end
 local function trash() return A.set.mode == 1 or A.set.mode == 2 end
--- the unit the arena plays: your target (in trash: the mob you have targeted), or the boss frame of a boss
+-- the unit the arena plays: your target (in trash: the mob you have targeted), or the boss frame of a boss (A.main; A.boss is
+-- always your target, so with adds the two can differ)
 local function isBoss(u) return u == 'target' or (u == 'boss1' and not trash()) end
+local function mobOf(u) if u == 'boss1' then return A.main end; return A.boss end
 local function hidden(flag) return (A.combat and A.set[flag]) and true or false end
 local function tv(k, f) return WLX.talentValue(A.C.build, k, f) end
 
@@ -44,37 +51,43 @@ function GetNumGroupMembers() local m = A.set.mode; return (m == 1 or m == 3) an
 function UnitCanAttack(_, u) return isBoss(u) and A.boss ~= nil end
 local mockGuid = UnitGUID
 function UnitGUID(u)
-  if isBoss(u) and A.boss then if hidden('hideHealth') then return A.SECRET end; return 'Creature-0-1-1-1-' .. A.boss.id end
+  if isBoss(u) and A.boss then if hidden('hideHealth') then return A.SECRET end; return 'Creature-0-1-1-1-' .. mobOf(u).id end
   return mockGuid(u)
 end
 function UnitRace() local r = A.RACES[A.race]; return r[1], r[2] end
 local mockExists = UnitExists
 function UnitExists(u)
   if u == 'target' then return A.boss ~= nil and (trash() or A.boss.hp > 0) end   -- trash: a dead target stays targeted until you switch
-  if u == 'boss1' then return not trash() and A.combat == true and A.boss.hp > 0 end
+  if u == 'boss1' then return not trash() and A.combat == true and A.main.hp > 0 end
   return mockExists(u)
 end
 function UnitClassification(u)
   if not isBoss(u) then return 'normal' end
+  if A.boss and mobOf(u).add then return 'elite' end
   return A.set.mode == 0 and 'worldboss' or A.set.mode == 3 and 'elite' or 'normal'
 end
-function UnitIsBossMob(u) return isBoss(u) and (A.set.mode == 0 or A.set.mode == 3) end
-function UnitIsDead(u) return isBoss(u) and A.boss ~= nil and A.boss.hp <= 0 end
+function UnitIsBossMob(u) return isBoss(u) and not (A.boss and mobOf(u).add) and (A.set.mode == 0 or A.set.mode == 3) end
+function UnitIsDead(u) return isBoss(u) and A.boss ~= nil and mobOf(u).hp <= 0 end
 function UnitHealth(u)
-  if isBoss(u) then if hidden('hideHealth') then return A.SECRET end; return floor(A.boss.hp) end
+  if isBoss(u) then if hidden('hideHealth') then return A.SECRET end; return floor(mobOf(u).hp) end
   return 5000
 end
 local mockHealthMax = UnitHealthMax
 function UnitHealthMax(u)
-  if isBoss(u) then if hidden('hideHealth') then return A.SECRET end; return A.boss.max end
+  if isBoss(u) then if hidden('hideHealth') then return A.SECRET end; return mobOf(u).max end
   return mockHealthMax(u)
 end
 function UnitPower(u)
   if u == 'player' and A.p then if hidden('hideMana') then return A.SECRET end; return floor(A.p.mana) end
-  return A.SECRET                                              -- the demon's mana: not part of this world
+  if u == 'pet' and A.set.petMana and A.p then return A.p.petMax and floor(A.p.petMana) or 0 end
+  return A.SECRET                                              -- the demon's mana: only with set.petMana
 end
 local mockPowerMax = UnitPowerMax
-function UnitPowerMax(u) if u == 'player' then return (A.p and A.p.maxMana) or mockPowerMax(u) end; return A.SECRET end
+function UnitPowerMax(u)
+  if u == 'player' then return (A.p and A.p.maxMana) or mockPowerMax(u) end
+  if u == 'pet' and A.set.petMana and A.p then return A.p.petMax or 0 end
+  return A.SECRET
+end
 C_Secrets = { ShouldAurasBeSecret = function() return hidden('hideAuras') end, ShouldSpellAuraBeSecret = function() return hidden('hideAuras') end }
 
 local byId
@@ -94,6 +107,8 @@ C_Spell.GetSpellName = function(id)
   if r and r.id == id then return r.name end
   if id == 17941 then return 'Shadow Trance' end
   if id == 17800 then return 'Shadow Vulnerability' end
+  if id == 440873 or id == 440870 then return 'Decimation' end
+  if id == 1293696 then return 'Demonic Brand' end
   return mockSpellName(id)
 end
 C_Spell.GetSpellTexture = function(id) return 'spell:' .. tostring(id) end
@@ -124,14 +139,16 @@ C_UnitAuras.GetAuraDataByIndex = function(u, i, filter)
   local S = A.SECRET
   if isBoss(u) then
     if not A.boss then return nil end
-    local d = A.debuffList()[i]
+    local d = A.debuffList(mobOf(u), filter == 'HARMFUL|PLAYER')[i]
     if not d then return nil end
     if hidden('hideAuras') then return { name = S, spellId = S, expirationTime = S, sourceUnit = S, isFromPlayerOrPlayerPet = S } end
-    return { name = d.name, spellId = d.id, expirationTime = d.expires, sourceUnit = 'player', isFromPlayerOrPlayerPet = true }
+    -- "from a player or a player's pet" is true for the other Warlock's as well, as in the game
+    return { name = d.name, spellId = d.id, expirationTime = d.expires, sourceUnit = d.src or 'player', isFromPlayerOrPlayerPet = true }
   end
   if u == 'player' and A.p and A.combat then                   -- your buff frame in the fight: Shadow Trance first
     local list = {}
     if (A.p.buffs.shadowTrance or 0) > A.now then list[1] = { name = 'Shadow Trance', spellId = 17941, expirationTime = A.p.buffs.shadowTrance, sourceUnit = 'player' } end
+    if (A.p.buffs.decimation or 0) > A.now then list[#list + 1] = { name = 'Decimation', spellId = 440873, expirationTime = A.p.buffs.decimation, sourceUnit = 'player' } end
     for j = 1, #MOCK.auras do list[#list + 1] = { name = MOCK.auras[j].name, spellId = MOCK.auras[j].spellId, expirationTime = 0 } end
     local e = list[i]
     if e and hidden('hideAuras') then return { name = S, spellId = S, expirationTime = S, sourceUnit = S } end
@@ -158,9 +175,16 @@ function GetBindingKey(cmd) local i = tonumber(cmd:match('^ACTIONBUTTON(%d+)$') 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- the world
 -- ---------------------------------------------------------------------------------------------------------------------
-function A.debuffList()
+function A.debuffList(b, own)
   local out = {}
-  for k, d in pairs(A.boss.debuffs) do if d.expires > A.now then out[#out + 1] = { key = k, name = d.name, id = d.id, expires = d.expires } end end
+  b = b or A.boss
+  for k, d in pairs(b.debuffs) do if d.expires > A.now then out[#out + 1] = { key = k, name = d.name, id = d.id, expires = d.expires } end end
+  if A.set.others and A.combat and not own then                -- another Warlock's DoTs, always up
+    for i, k in ipairs({ 'corruption', 'siphonLife', 'baneOfAgony', 'immolate' }) do
+      local s = WLX.SPELLS[k]
+      out[#out + 1] = { key = k .. ':other', name = s.name, id = s.id, expires = A.now + s.duration - (A.now + 3 * i) % (s.duration - 2), src = 'raid7' }
+    end
+  end
   table.sort(out, function(a, b) return a.name < b.name end)
   return out
 end
@@ -182,11 +206,17 @@ function A.gcd() local cb = A.C.cfg.combat; return max(cb.minGcd, cb.gcd / A.has
 
 -- After the addon loaded and the character was read: the boss, you, your action bar.
 function A.setup()
+  if A.set.setup > 0 then WLX.cfg.fight.duration = A.set.setup end
   A.C = assert(WLX.helper.context())
   local st = A.C.stats
   A.p = { mana = st.maxMana, maxMana = st.maxMana, buffs = {}, cds = {}, gcdEnd = 0, dmg = 0, lastSpend = -1e9, casts = {}, agree = 0, presses = 0 }
   A.packsDone, A.tot, A.result, A.castLog, A.trashLog, A.nextPullAt, A.switchAt = 0, nil, nil, {}, {}, nil, nil
   A.p.wasted = 0
+  local pc = A.C.build.pet and A.C.cfg.pets[A.C.build.pet]
+  if pc then                                                   -- your demon: its mana, its spell and swings (they spend Demonic Brand's charges)
+    A.p.petMax = pc.mana * (1 + tv('felVitality', 'manaPct') / 100)
+    A.p.petMana, A.p.petSpell, A.p.petNext, A.p.petRegen = A.p.petMax, pc.spell, 0, (pc.mp5PerOwnerInt or 0) * st.int / 5 + (pc.manaRegen or 0)
+  end
   A.newEnemies()
   A.bar = {}
   for _, k in ipairs(PRESSABLE) do
@@ -230,6 +260,7 @@ function A.newEnemies()
     A.resetBoss()
     A.mobs = { A.boss }
   end
+  A.main, A.nextAdd = A.boss, nil
   A.boss.targetedAt = A.now
 end
 local function firstAlive(but) for _, m in ipairs(A.mobs or {}) do if m.hp > 0 and m ~= but then return m end end end
@@ -294,7 +325,8 @@ local function finish()
   fire('PLAYER_REGEN_ENABLED')
 end
 
-local function hitRoll() return math.random() * 100 < min(99, A.C.stats.hitPct) end
+-- A.missNext: the next cast is resisted, whatever your hit chance
+local function hitRoll() if A.missNext then A.missNext = nil; return false end; return math.random() * 100 < min(99, A.C.stats.hitPct) end
 local function deal(amt, mob)
   local b = mob or A.boss
   local d = min(amt, b.hp)
@@ -316,6 +348,7 @@ function A.complete(k, guid, mob)
   if k == 'lifeTap' then
     local gain = A.C.tapGain
     A.p.mana = min(A.p.maxMana, A.p.mana + gain)
+    if A.p.petMax then A.p.petMana = min(A.p.petMax, A.p.petMana + gain * tv('demonicEnergies', 'tapPct') / 100) end
     return
   end
   if s.kind ~= 'channel' then A.p.mana = A.p.mana - e.cost end
@@ -325,7 +358,8 @@ function A.complete(k, guid, mob)
   if k == 'soulFire' then A.p.buffs.decimation = nil end
   if not hitRoll() then say(s.name .. ' missed.'); return end
   if s.kind == 'utility' then
-    if k == 'curseOfElements' then B.debuffs.coe = { name = s.name, id = s.id, expires = A.now + s.duration } end
+    if k == 'curseOfElements' then B.debuffs.coe, B.debuffs.coex = { name = s.name, id = s.id, expires = A.now + s.duration }, nil end
+    if k == 'curseOfExhaustion' then B.debuffs.coex, B.debuffs.coe = { name = s.name, id = s.id, expires = A.now + s.duration }, nil end   -- one curse of yours per target
     return
   end
   if s.kind == 'dot' or s.kind == 'hybrid' then
@@ -340,6 +374,9 @@ function A.complete(k, guid, mob)
     deal(amt, B)
     if k == 'shadowBolt' and crit and tv('improvedShadowBolt') ~= 0 then B.debuffs.isb = { name = 'Shadow Vulnerability', id = 17800, expires = A.now + 12 } end
     if (k == 'shadowBolt' or k == 'searingPain') and tv('decimation') ~= 0 and 100 * B.hp / B.max < A.C.cfg.fight.executePct then A.p.buffs.decimation = A.now + 10 end
+    if k == 'searingPain' and tv('demonicBrand') ~= 0 and A.p.petMax then
+      B.debuffs.brand = { name = 'Demonic Brand', id = 1293696, expires = A.now + 10, charges = tv('demonicBrand', 'charges') }
+    end
     if k == 'conflagrate' and not (tv('shadowAndFlame') ~= 0 and math.random() * 100 < tv('shadowAndFlame', 'procPct')) then B.debuffs.immolate = nil end   -- Shadow and Flame may keep it
   end
 end
@@ -399,6 +436,42 @@ function A.press(k)
   return nil
 end
 
+-- An enemy hits you: your cast is pushed back by half a second (at most twice), a channel ends half a second sooner; the game
+-- says so. (every 1.2 s while set.pushback is on)
+function A.hit()
+  local c, ch = A.p.cast, A.p.channel
+  if c and (c.pushed or 0) < 2 then
+    c.pushed, c.finish = (c.pushed or 0) + 1, c.finish + 0.5
+    fire('UNIT_SPELLCAST_DELAYED', 'player', c.guid, WLX.SPELLS[c.key].id)
+  elseif ch and (ch.pushed or 0) < 2 then
+    ch.pushed, ch.finish = (ch.pushed or 0) + 1, max(A.now, ch.finish - 0.5)
+    fire('UNIT_SPELLCAST_CHANNEL_UPDATE', 'player', ch.guid, WLX.SPELLS[ch.key].id)
+  end
+end
+-- An add comes and you target it.
+function A.addComes(health)
+  A.mobId = (A.mobId or 100) + 1
+  local m = { id = A.mobId, name = 'Add ' .. A.mobId, max = floor(health), hp = floor(health), debuffs = {}, add = true }
+  A.mobs[#A.mobs + 1] = m
+  A.switchTo(m)
+  return m
+end
+-- Your demon: mana, its spell every 2 s (Imp) or 12 s, a swing every 2 s (Succubus); each attack spends a charge of Demonic Brand.
+local function demon(h)
+  local p, b = A.p, A.boss
+  if not p.petMax then return end
+  p.petMana = min(p.petMax, p.petMana + p.petRegen * h)
+  local sp = p.petSpell
+  if sp and A.now >= (p.petCast or 0) and p.petMana >= sp.cost then
+    p.petMana, p.petCast = p.petMana - sp.cost, A.now + (sp.cd or sp.cast or 2)
+  end
+  if A.now >= p.petNext then
+    p.petNext = A.now + 2
+    local d = b.debuffs.brand
+    if d then d.charges = d.charges - 1; if d.charges <= 0 then b.debuffs.brand = nil end end
+  end
+end
+
 -- The world moves on by h seconds.
 local function advance(h)
   A.now = A.now + h
@@ -416,8 +489,12 @@ local function advance(h)
     if focus then focus.hp = max(0, focus.hp - dmg * (#rest > 0 and 0.9 or 1)) end
     for _, m in ipairs(rest) do m.hp = max(0, m.hp - dmg * 0.1 / #rest) end
   else
-    b.hp = max(0, b.hp - (A.set.mode == 3 and A.set.partyDps or A.set.raidDps) * A.wobble * h)
+    local dps = (A.set.mode == 3 and A.set.partyDps or A.set.raidDps) * A.wobble * h
+    if b.add and b.hp > 0 then b.hp = max(0, b.hp - 0.4 * dps); dps = 0.6 * dps end   -- some of them turn to the add
+    A.main.hp = max(0, A.main.hp - dps)
   end
+  demon(h)
+  if A.set.pushback and A.now >= (A.nextHit or 0) then A.nextHit = A.now + 1.2; A.hit() end
   -- your cast and channel
   if p.cast and p.cast.finish <= A.now + 1e-9 then local c = p.cast; p.cast = nil; A.complete(c.key, c.guid, c.mob) end
   local c = p.channel
@@ -476,10 +553,20 @@ local function advance(h)
       b.switchRolled = true
       if math.random() < 0.25 then local o = firstAlive(b); if o then A.switchTo(o) end end
     end
-  elseif b.hp <= 0 then
+  elseif A.main.hp <= 0 then
     if p.cast then p.cast = nil end
     A.stopChannel()
     finish()
+  elseif b.add then
+    if b.hp <= 0 and not A.switchAt then
+      say(b.name .. ' dies.')
+      if p.cast then local c2 = p.cast; p.cast = nil; fire('UNIT_SPELLCAST_INTERRUPTED', 'player', c2.guid, WLX.SPELLS[c2.key].id) end
+      A.stopChannel()
+      A.switchAt = A.now + 0.4
+    elseif A.switchAt and A.now >= A.switchAt - 1e-9 then A.switchTo(A.main) end
+  elseif A.set.adds then
+    A.nextAdd = A.nextAdd or A.now + 20
+    if A.now >= A.nextAdd then A.nextAdd = A.now + 20; if not p.cast then A.addComes(4000 + 0.4 * A.set.raidDps * 6) end end
   end
 end
 
@@ -494,7 +581,7 @@ function A.step(dt)
       A.since = 0
       for _, f in ipairs(MOCK.frames) do if f.shown and f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.1) end end
       local v = WLX.helper.view
-      if A.combat and v and v.active and not v.pre and v.ttk then
+      if A.combat and v and v.active and not v.pre and v.ttk and not A.boss.add then
         local t = A.now - A.t0
         local last = A.ttkLog[#A.ttkLog]
         if not last or t - last.t >= 1 then A.ttkLog[#A.ttkLog + 1] = { t = t, ttk = v.ttk, known = v.ttkKnown } end
@@ -518,6 +605,7 @@ end
 local function trueTtk()
   if not A.combat then return nil end
   local others = trash() and A.pack.others or A.set.mode == 3 and A.set.partyDps or A.set.raidDps
+  if A.boss.add then others = 0.4 * others end
   local rate = others + A.p.dmg / max(1, A.now - A.t0)
   return A.boss.hp / max(1, rate)
 end
@@ -550,7 +638,7 @@ function A.state()
                   cast = k ~= 'racial' and A.castTime(k) or 0 }
   end
   local debuffs = {}
-  for i, d in ipairs(A.debuffList()) do debuffs[i] = { key = d.key, name = d.name, left = d.expires - A.now } end
+  for i, d in ipairs(A.debuffList()) do debuffs[i] = { key = d.key, name = d.name .. (d.src and ' (another Warlock)' or ''), left = d.expires - A.now } end
   local buffs = {}
   for k, t in pairs(p.buffs) do if t > A.now then buffs[#buffs + 1] = { key = k, left = t - A.now } end end
   local cast = p.cast and { name = WLX.SPELLS[p.cast.key].name, left = p.cast.finish - A.now, full = p.cast.finish - p.cast.start }
