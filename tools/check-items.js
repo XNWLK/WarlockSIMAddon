@@ -239,6 +239,8 @@ do
   item('both in the stat list', { ITEM_MOD_SPELL_POWER_SHORT = 35 }, { PLAIN, HD .. '.' }, { sp = 35 })
   item('only the other one in the stat list', { ITEM_MOD_SPELL_POWER_SHORT = 20 }, { PLAIN, HD .. '.' }, { sp = 35 })
   item('doubled by day', nil, { HD .. '. This effect is doubled during the Day.' }, { sp = 15 }, 'This effect is doubled during the Day.')
+  item('mana only in a zone (Wisdom of Ursol)', nil, { 'Equip: Restores 4 Mana per 5 sec in Forest and Grassland areas.' }, {}, 'Equip: Restores 4 Mana per 5 sec in Forest and Grassland areas.')
+  item('mana always, more in a zone (Enriched Seal)', nil, { 'Equip: Restores 5 Mana per 5 sec. Restores an additional 10 Mana per 5 sec in Forest and Grassland areas.' }, { mp5 = 5 })
   item('only in Snowy areas', nil, { HD .. ' while in Snowy areas.' }, {}, HD .. ' while in Snowy areas.')
   item('for a party', nil, { HD .. ' of all party members within 30 yards.' }, {}, HD .. ' of all party members within 30 yards.')
   local st = WL.enchantStats('+1,3% Spell Hit / +10 Spirit', S, pct)

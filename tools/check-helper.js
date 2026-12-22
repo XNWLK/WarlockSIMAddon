@@ -341,6 +341,26 @@ function ownRules(build, edit, test) {
   if (got.length) fail('spell ranks in the helper: ' + JSON.stringify(r));
   else console.log('ok   spell ranks in the helper: ' + [r.l, r.nf, r.cl].join(', ') + '; lower ranks known by their spell id');
 }
+// sim v289: Shadow Demo casts two ranks of Shadow Bolt: each has its own name, key and spell id; a rank without a key of its own
+// shows none (the big one: the highest rank on your bars above the filler's, also the book's or below level 60); when the big one would
+// not land before the target dies, Rank 2 comes before Searing Pain
+{
+  const r = ownRules('demo_pact_succ_sb', '', `
+    local C = assert(H.context()); local r2, hi = WLX.rankEntry('shadowBolt', 2).id, WLX.SPELLS.shadowBolt.id
+    local function keys(bar) local a, b = GetActionInfo, GetBindingKey
+      GetActionInfo = function(s) if bar[s] then return 'spell', bar[s] end end; GetBindingKey = function(c) return 'K' .. c:match('(%d+)$') end
+      H.readBindings(); GetActionInfo, GetBindingKey = a, b; return H.keyText(H.entryOf(C, 'shadowBolt')) .. '/' .. H.keyText(H.entryOf(C, 'shadowBoltMax')) end
+    local function R(n) return WLX.rankEntry('shadowBolt', n).id end
+    local function fin(left)                                    -- the finisher with that many seconds left (raid boss, time to kill known)
+      local P = { t = 0, now = 0, rNow = left, hpNow = 5, slope = -1, mana = 3000, tapMana = 0, manaStart = 5000, dots = {}, cds = { deathCoil = 99 }, buffs = {}, brandCharges = 0, shards = 0 }
+      local S = H.newS(C, P); H.sync(S, P); return tostring(H.finisher(C, P, S)) end
+    H.ctx = C; local k = H.keyOf(r2) .. ',' .. H.keyOf(hi) .. ',' .. H.keyOf(WLX.rankEntry('shadowBolt', 5).id); H.ctx = nil
+    return WLX.jsonEncode({ l = H.entryOf(C, 'shadowBolt').label, m = H.entryOf(C, 'shadowBoltMax').label, k = k, both = keys({ hi, r2 }), one = keys({ hi }), two = keys({ [3] = r2 }), r8 = keys({ R(8), r2, R(5) }), book = keys({ R(10), r2 }), exact = keys({ R(8), hi, r2 }),
+      fin = fin(1.9) .. ',' .. fin(2.8) .. ',' .. fin(3.9), rot = table.concat(C.build.rotation, ',') })`);
+  const want = { l: 'Shadow Bolt (Rank 2)', m: 'Shadow Bolt (highest rank)', k: 'shadowBolt,shadowBoltMax,shadowBoltMax', both: 'K2/K1', one: '/K1', two: 'K3/', r8: 'K2/K1', book: 'K2/K1', exact: 'K3/K2', fin: 'searingPain,shadowBolt,nil' };
+  if (Object.keys(want).some(k => r[k] !== want[k])) fail('two ranks of Shadow Bolt in the helper: ' + JSON.stringify(r));
+  else console.log('ok   two ranks of Shadow Bolt in the helper: ' + r.l + ', ' + r.m + ', each with its own key');
+}
 // sim v249: the game does not tell how far you stand from the boss, so the helper plays at distance 0 (every spell reaches)
 // whatever Raid setup's "Distance to the boss" says: its decision and its precast are those of distance 0
 {

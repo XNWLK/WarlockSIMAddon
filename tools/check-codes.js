@@ -112,12 +112,12 @@ for (const gm of ['p1Bis', 'preBis', 'maxBis']) {
 }
 
 // sim v237: the length variation in seconds or in %. A code without durationVarMode (made before) keeps its ± %, whatever is set
-// now, on both sides; a code with it keeps mode, seconds and % both ways; no fight part at all: what is set now stays
+// now, on both sides (sim v289: the seconds get their default); a code with it keeps mode, seconds and % both ways; no fight part at all: what is set now stays
 {
   const oldSnap = norm(WL.settingsSnapshot(norm(WL.DEFAULT_CONFIG))); delete oldSnap.fight.durationVarMode; delete oldSnap.fight.durationVarSec;
   const KEYS = ['durationVarMode', 'durationVarSec', 'durationVarPct'];
-  const cases = [[oldSnap, ['pct', 7, 10]]];
-  const old15 = norm(oldSnap); old15.fight.durationVarPct = 15; cases.push([old15, ['pct', 7, 15]]);
+  const cases = [[oldSnap, ['pct', 5, 10]]];
+  const old15 = norm(oldSnap); old15.fight.durationVarPct = 15; cases.push([old15, ['pct', 5, 15]]);
   [['sec', 5, 10], ['sec', 12.5, 10], ['pct', 5, 20], ['sec', 0, 0]].forEach(([m, s, p]) => { const x = norm(oldSnap); x.fight.durationVarMode = m; x.fight.durationVarSec = s; x.fight.durationVarPct = p; cases.push([x, [m, s, p]]); });
   const noFight = norm(oldSnap); delete noFight.fight; cases.push([noFight, ['sec', 7, 3]]);
   cases.forEach(([s, want]) => {
@@ -131,6 +131,23 @@ for (const gm of ['p1Bis', 'preBis', 'maxBis']) {
     assert.deepStrictEqual(KEYS.map(k => c3.fight[k]), want, 'the page reads the addon\'s code');
     n++;
   });
+  // sim v289: every fight and options key that is missing from a code gets its default, never what is set now; the % mode for a
+  // code from before the seconds; a code without the whole section leaves it. The same on both sides.
+  const other = v => typeof v === 'number' ? v + 3 : typeof v === 'boolean' ? !v : typeof v === 'string' ? 'zz' : v;
+  const luaOther = 'local function other(v) if type(v) == "number" then return v + 3 elseif type(v) == "boolean" then return not v elseif type(v) == "string" then return "zz" end return v end; ' +
+    'local c = WLX.copy(WLX.DEFAULT_CONFIG); for _, s in ipairs({ "fight", "options" }) do for k, v in pairs(c[s]) do c[s][k] = other(v) end end; ';
+  const full = norm(WL.settingsSnapshot(norm(WL.DEFAULT_CONFIG)));
+  let missing = 0;
+  ['fight', 'options'].forEach(sec => Object.keys(WL.DEFAULT_CONFIG[sec]).forEach(k => {
+    const v = WL.DEFAULT_CONFIG[sec][k]; if (v === null || typeof v === 'object') return;
+    const s = norm(full); delete s[sec][k];
+    const got = host.eval(luaOther + 'WLX.applySettings(c, WLX.decodeSettings(' + q('WFS1:' + b64(JSON.stringify(s))) + ')); return tostring(c.' + sec + '.' + k + ')');
+    const c = norm(WL.DEFAULT_CONFIG); ['fight', 'options'].forEach(x => Object.keys(c[x]).forEach(y => { c[x][y] = other(c[x][y]); })); WL.applySettings(c, s);
+    assert.strictEqual(got, String(c[sec][k]), 'a code without ' + sec + '.' + k); assert.strictEqual(got, k === 'durationVarMode' ? 'pct' : String(v), sec + '.' + k + ': its default'); missing++;
+  }));
+  assert.ok(missing > 30, 'settings tried: ' + missing);
+  assert.strictEqual(host.eval(luaOther + 'WLX.applySettings(c, { v = 1, fight = { duration = 200 } }); return c.fight.duration .. "|" .. tostring(c.options.includePetDamage)'), '200|' + !WL.DEFAULT_CONFIG.options.includePetDamage, 'no options section: left as it is');
+  n += missing;
   // the defaults: ± 5 s on both sides, and the addon's default code carries it
   const d = host.eval('local f = WLX.DEFAULT_CONFIG.fight; return f.durationVarMode .. "|" .. f.durationVarSec').split('|');
   assert.deepStrictEqual(d, [WL.DEFAULT_CONFIG.fight.durationVarMode, String(WL.DEFAULT_CONFIG.fight.durationVarSec)], 'the default variation');

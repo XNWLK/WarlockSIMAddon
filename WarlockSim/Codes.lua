@@ -266,29 +266,15 @@ function WL.applySettings(c, o)
       end
     end
   end
-  -- A code (or saved settings) from before the reaction after a channel existed gets the sim's defaults for it, not whatever is set now.
-  if type(o.fight) == 'table' then
-    if o.fight.channelEndDelayMs == nil then c.fight.channelEndDelayMs = WL.DEFAULT_CONFIG.fight.channelEndDelayMs end
-    if o.fight.clipReaction == nil then c.fight.clipReaction = WL.DEFAULT_CONFIG.fight.clipReaction end
-    -- sim v237: a code from before the length variation in seconds was made with the % one; it keeps that, whatever was set.
-    if o.fight.durationVarMode == nil then c.fight.durationVarMode = 'pct' end
-    -- sim v283: a code from before the Time of day setting was made by day.
-    if o.fight.timeOfDay == nil then c.fight.timeOfDay = 'day' end
-    -- sim v238: a code from before the leech setting gets its default (1: the full heal, as before), not whatever was set.
-    if o.fight.leechFactor == nil and c.fight.leechFactor ~= nil then c.fight.leechFactor = WL.DEFAULT_CONFIG.fight.leechFactor end
-    -- sim v248: a code from before Demon Armor gets its default (on), one from before the Imp's Fire Shield its defaults (off,
-    -- a hit every 3 s), one from before Soul Harvesting's adds none, one from before the demon's health the demon settings'
-    -- defaults (no damage to it, no autocasts) - not whatever was set.
-    local DF = WL.DEFAULT_CONFIG.fight
-    if o.fight.demonArmor == nil then c.fight.demonArmor = DF.demonArmor end
-    if o.fight.fireShield == nil then c.fight.fireShield = DF.fireShield end
-    if o.fight.tankHitEvery == nil then c.fight.tankHitEvery = DF.tankHitEvery end
-    if o.fight.soulHarvestEvery == nil then c.fight.soulHarvestEvery = DF.soulHarvestEvery end
-    -- sim v249: a code from before your distance to the boss gets its default (0: right at the boss, every spell reaches).
-    if o.fight.distance == nil then c.fight.distance = DF.distance end
-    if o.fight.petDmgTaken == nil then
-      local ks = { 'petDmgTaken', 'petResummon', 'petTaunt', 'petSacrificeBelow', 'petTaintedBlood', 'petSpellLock', 'petDevourPerMin', 'petSoothingKiss' }
-      for j = 1, #ks do c.fight[ks[j]] = DF[ks[j]] end
+  -- Sim v289: one rule for every code (or saved settings) from before a setting existed: a fight or options key that is missing gets
+  -- its default, not whatever is set now. Only the length variation differs: such a code was made with the % one. A code without the
+  -- whole section leaves it as it is.
+  for i = 1, 2 do
+    local sec = i == 1 and 'fight' or 'options'
+    if type(o[sec]) == 'table' and c[sec] then
+      for k, v in pairs(WL.DEFAULT_CONFIG[sec]) do
+        if o[sec][k] == nil then c[sec][k] = (k == 'durationVarMode') and 'pct' or copy(v) end
+      end
     end
   end
   local pairsOf = { { 'buffs', 'buffs' }, { 'debuffs', 'debuffs' }, { 'cons', 'consumables' } }
@@ -351,12 +337,14 @@ function WL.cleanRanks(r)
   if type(r) ~= 'table' then return nil end
   local out, any = {}, false
   for k, n in pairs(r) do
-    if type(k) == 'string' and (k == 'nightfall' or WL.SPELLS[k] ~= nil) and type(n) == 'number' and n >= 1 and n <= 99 and n == floor(n) then
+    if type(k) == 'string' and k ~= 'shadowBoltMax' and (k == 'nightfall' or WL.SPELLS[k] ~= nil) and type(n) == 'number' and n >= 1 and n <= 99 and n == floor(n) then
       out[k] = n; any = true
     end
   end
   return any and out or nil
 end
+-- What tells two builds apart in the keys of kept results: the code, and the highest Shadow Bolt you know (WL.characterRanks), which no code has.
+function WL.buildKey(b) return WL.encodeBuild(b) .. (type(b.ranks) == 'table' and b.ranks.shadowBoltMax or '') end
 function WL.encodeBuild(b)
   local o = { v = 1, short = b.short, talents = b.talents, pet = b.pet or NULL, sacrifice = b.sacrifice or NULL, oil = b.oil, rotation = WL.jsonArray(copy(b.rotation)) }
   if b.timeline and #b.timeline > 0 then

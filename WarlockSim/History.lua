@@ -241,7 +241,8 @@ local function keyOf(id, name)
     index = { id = {}, name = {} }
     for _, list in ipairs({ WL.BOOK_SPELLS or {}, WL.SPELLS }) do
       for k, s in pairs(list) do
-        if s.id then index.id[s.id] = k; local n = spellName(s.id); if n then index.name[n] = k end end
+        if k == 'shadowBoltMax' then                            -- every Shadow Bolt is one row here, whatever its rank (sim v289)
+        elseif s.id then index.id[s.id] = k; local n = spellName(s.id); if n then index.name[n] = k end end
         if s.name then index.name[s.name] = k end
       end
     end
@@ -1232,7 +1233,10 @@ function HI.start(wait)
                       up = {}, spells = {}, pet = 0, build = C.title, commit = WL.SIM_COMMIT }
           for k, v in pairs(K.up) do m.up[k] = v / K.fights end
           for k, r in pairs(res.bySpell) do
-            m.spells[k] = { c = floor(r.casts * 100 + 0.5) / 100, d = floor(r.dmg + 0.5) }
+            local at, c, d = k == 'shadowBoltMax' and 'shadowBolt' or k, r.casts, r.dmg   -- both ranks of a build in one row (the meter's rows by name too)
+            local other = res.bySpell[k == 'shadowBolt' and 'shadowBoltMax' or k == 'shadowBoltMax' and 'shadowBolt' or '']
+            if other then c, d = c + other.casts, d + other.dmg end
+            m.spells[at] = { c = floor(c * 100 + 0.5) / 100, d = floor(d + 0.5) }
             if k:sub(1, 4) == 'pet:' then m.pet = m.pet + r.dmg end
           end
           e.sim, e.simDps = m, m.dps

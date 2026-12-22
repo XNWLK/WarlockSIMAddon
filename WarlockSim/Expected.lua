@@ -2,8 +2,8 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 WL.EXPECTED = { fights = {
-  { build = "demo_pact_succ_sb", race = "human", i = 0, total = 119428.38256059733 },
-  { build = "demo_pact_succ_sb", race = "orc", i = 1, total = 132906.0048519237 },
+  { build = "demo_pact_succ_sb", race = "human", i = 0, total = 131909.08432892058 },
+  { build = "demo_pact_succ_sb", race = "orc", i = 1, total = 129499.31294366455 },
   { build = "demo_pact_fire", race = "gnome", i = 0, total = 133320.2132002117 },
   { build = "demo_pact_fire", race = "undead", i = 1, total = 130979.84624207678 },
   { build = "destro_incin_succ", race = "orc", i = 0, total = 124880.05942230216 },

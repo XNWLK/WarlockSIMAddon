@@ -3,6 +3,25 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.21.1
+
+Shadow Demo plays two ranks of Shadow Bolt. A /reload is enough after updating.
+
+**Shadow Demo**
+- The filler is now Shadow Bolt Rank 2, which costs next to no mana and still gets its full spell power. The highest rank is
+  cast while your mana is at 50% or more and in the last 12 seconds of the fight. You hardly ever need Life Tap. In a 3 minute
+  fight with the website's Phase 1 gear that is about 1,190 DPS instead of 1,120.
+- The helper bar shows which of the two to press, each with its own key. Put both ranks on your action bars: a rank that is
+  not on them shows no key. Just before a target dies it says Rank 2 when the big one would come too late.
+- My DPS lists both ranks. History counts them as one Shadow Bolt.
+- If you do not know the highest rank yet, the highest one you know is cast in its place.
+
+**Fixed**
+- Two or more targets: Bane of Havoc needs its mana now (Life Tap first).
+- A Life Tap or Hellfire in a build's fight timeline waits until you have the health for it.
+- Codes made before a setting existed now always open with that setting's default.
+- Wisdom of Ursol: its mana counts only in Forest and Grassland areas (Zone on Raid setup).
+
 ## v0.21.0
 
 New ways to use the sim. A /reload is enough after updating.

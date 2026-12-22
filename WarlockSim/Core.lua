@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.21.0'
+WL.VERSION = '0.21.1'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -807,7 +807,7 @@ end
 
 -- What a result was made with, apart from how many fights: the build, the race, the settings with your gear numbers and
 -- worn effects. result.with; the numbers of a page are those of now as long as it stays the same (WL.resultIsNow).
-local function madeWith(build, race, cfg) return race .. '|' .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg) end
+local function madeWith(build, race, cfg) return race .. '|' .. WL.buildKey(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg) end
 -- The same for the list "What is each buff worth to me?" (WL.simWorth), which hangs on more: how many fights, stop early, the
 -- weapon stone of My DPS (is a stone compared at all), how many Druids / Priests also while the buff is not ticked. A
 -- profession counts only while something ticked needs it (ticking an explosive switches it on, unticking leaves it on).
@@ -824,7 +824,7 @@ local function worthWith(build, race, cfg)
 end
 local function rankWith(list, race, cfg)
   local key = race .. '|' .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg)
-  for i = 1, #list do key = key .. '|' .. WL.encodeBuild(list[i]) end
+  for i = 1, #list do key = key .. '|' .. WL.buildKey(list[i]) end
   return key
 end
 -- The items you wear right now (their ids; the game tells them without reading your character): '' without a character.

@@ -90,11 +90,15 @@ function UnitPowerMax(u)
 end
 C_Secrets = { ShouldAurasBeSecret = function() return hidden('hideAuras') end, ShouldSpellAuraBeSecret = function() return hidden('hideAuras') end }
 
-local byId
+-- Your spells at the ranks the build casts them (sim v289: two ranks of Shadow Bolt, each with its own spell id).
+function A.spells() return A.C and A.C.SPELLS or WLX.SPELLS end
+local byId, byIdOf
 local function keyOfId(id)
-  if not byId then
-    byId = {}
-    for k, s in pairs(WLX.SPELLS) do byId[s.id] = k end
+  local list = A.spells()
+  if byIdOf ~= list then
+    byId, byIdOf = {}, list
+    for k, s in pairs(list) do if k ~= 'shadowBoltMax' then byId[s.id] = k end end
+    if list.shadowBoltMax and not byId[list.shadowBoltMax.id] then byId[list.shadowBoltMax.id] = 'shadowBoltMax' end
   end
   return byId[id]
 end
@@ -102,7 +106,8 @@ local function racial() local rc = WLX.RACES[A.race].racials; for i = 1, #rc do 
 local mockSpellName = C_Spell.GetSpellName
 C_Spell.GetSpellName = function(id)
   local k = keyOfId(id)
-  if k then return WLX.SPELLS[k].name end
+  if k == 'shadowBoltMax' or (id == WLX.SPELLS.shadowBolt.id) then k = 'shadowBolt' end   -- the game names every rank alike
+  if k then return A.spells()[k].name end
   local r = racial()
   if r and r.id == id then return r.name end
   if id == 17941 then return 'Shadow Trance' end
@@ -115,7 +120,7 @@ C_Spell.GetSpellTexture = function(id) return 'spell:' .. tostring(id) end
 C_Spell.GetSpellInfo = function(id)
   local k = keyOfId(id)
   if not k then return nil end
-  return { name = WLX.SPELLS[k].name, spellID = id, castTime = hidden('hideAuras') and A.SECRET or floor(A.castTime(k) * 1000 + 0.5) }
+  return { name = A.spells()[k].name, spellID = id, castTime = hidden('hideAuras') and A.SECRET or floor(A.castTime(k) * 1000 + 0.5) }
 end
 C_Spell.GetSpellCooldown = function(id)                    -- your spell cooldowns as the game shows them
   local k, r = keyOfId(id), racial()
@@ -159,13 +164,13 @@ end
 function UnitCastingInfo(u)
   local c = u == 'player' and A.p and A.p.cast
   if not c then return nil end
-  local s = WLX.SPELLS[c.key]
+  local s = A.spells()[c.key]
   return s.name, s.name, 'spell:' .. s.id, floor(c.start * 1000), floor(c.finish * 1000), false, c.guid, false, s.id
 end
 function UnitChannelInfo(u)
   local c = u == 'player' and A.p and A.p.channel
   if not c then return nil end
-  local s = WLX.SPELLS[c.key]
+  local s = A.spells()[c.key]
   return s.name, s.name, 'spell:' .. s.id, floor(c.start * 1000), floor(c.finish * 1000), false, false, s.id
 end
 -- the action bar: the spells you can press, keys 1 to 0, Q, E, R, F, T, G
@@ -181,7 +186,7 @@ function A.debuffList(b, own)
   for k, d in pairs(b.debuffs) do if d.expires > A.now then out[#out + 1] = { key = k, name = d.name, id = d.id, expires = d.expires } end end
   if A.set.others and A.combat and not own then                -- another Warlock's DoTs, always up
     for i, k in ipairs({ 'corruption', 'siphonLife', 'baneOfAgony', 'immolate' }) do
-      local s = WLX.SPELLS[k]
+      local s = A.spells()[k]
       out[#out + 1] = { key = k .. ':other', name = s.name, id = s.id, expires = A.now + s.duration - (A.now + 3 * i) % (s.duration - 2), src = 'raid7' }
     end
   end
@@ -198,7 +203,7 @@ function A.castTime(k)
   local e = A.C.tbl[k]
   if not e then return 0 end
   local c = e.cast
-  if k == 'shadowBolt' and (A.p.buffs.shadowTrance or 0) > A.now then c = 0 end
+  if WLX.isShadowBolt(k) and (A.p.buffs.shadowTrance or 0) > A.now then c = 0 end
   if k == 'soulFire' and (A.p.buffs.decimation or 0) > A.now then c = c * (1 - tv('decimation', 'sfCastRedPct') / 100) end
   return c / A.haste()
 end
@@ -220,7 +225,7 @@ function A.setup()
   A.newEnemies()
   A.bar = {}
   for _, k in ipairs(PRESSABLE) do
-    local e, s = A.C.tbl[k], WLX.SPELLS[k]
+    local e, s = A.C.tbl[k], A.spells()[k]
     local useful = k == 'lifeTap' or k == 'deathCoil' or k == 'curseOfElements'
     for i = 1, #A.C.rot do
       local r = A.C.rot[i]
@@ -342,7 +347,7 @@ local function nightfall(k)
 end
 -- A cast is done: the game says so, then the spell does what it does.
 function A.complete(k, guid, mob)
-  local s, e = WLX.SPELLS[k], A.C.tbl[k]
+  local s, e = A.spells()[k], A.C.tbl[k]
   local B = mob or A.boss
   fire('UNIT_SPELLCAST_SUCCEEDED', 'player', guid, s.id)
   if k == 'lifeTap' then
@@ -354,7 +359,7 @@ function A.complete(k, guid, mob)
   if s.kind ~= 'channel' then A.p.mana = A.p.mana - e.cost end
   if e.cost > 0 then A.p.lastSpend = A.now end
   if e.cd ~= 0 then A.p.cds[k] = A.now + e.cd end
-  if k == 'shadowBolt' and (A.p.buffs.shadowTrance or 0) > A.now and A.p.instantTrance then A.p.buffs.shadowTrance = nil end
+  if WLX.isShadowBolt(k) and (A.p.buffs.shadowTrance or 0) > A.now and A.p.instantTrance then A.p.buffs.shadowTrance = nil end
   if k == 'soulFire' then A.p.buffs.decimation = nil end
   if not hitRoll() then say(s.name .. ' missed.'); return end
   if s.kind == 'utility' then
@@ -372,8 +377,8 @@ function A.complete(k, guid, mob)
     local crit = math.random() * 100 < e.critPct
     if crit then amt = amt * e.critMult end
     deal(amt, B)
-    if k == 'shadowBolt' and crit and tv('improvedShadowBolt') ~= 0 then B.debuffs.isb = { name = 'Shadow Vulnerability', id = 17800, expires = A.now + 12 } end
-    if (k == 'shadowBolt' or k == 'searingPain') and tv('decimation') ~= 0 and 100 * B.hp / B.max < A.C.cfg.fight.executePct then A.p.buffs.decimation = A.now + 10 end
+    if WLX.isShadowBolt(k) and crit and tv('improvedShadowBolt') ~= 0 then B.debuffs.isb = { name = 'Shadow Vulnerability', id = 17800, expires = A.now + 12 } end
+    if (WLX.isShadowBolt(k) or k == 'searingPain') and tv('decimation') ~= 0 and 100 * B.hp / B.max < A.C.cfg.fight.executePct then A.p.buffs.decimation = A.now + 10 end
     if k == 'searingPain' and tv('demonicBrand') ~= 0 and A.p.petMax then
       B.debuffs.brand = { name = 'Demonic Brand', id = 1293696, expires = A.now + 10, charges = tv('demonicBrand', 'charges') }
     end
@@ -384,7 +389,7 @@ function A.stopChannel()
   local c = A.p.channel
   if not c then return end
   A.p.channel = nil
-  fire('UNIT_SPELLCAST_CHANNEL_STOP', 'player', c.guid, WLX.SPELLS[c.key].id)
+  fire('UNIT_SPELLCAST_CHANNEL_STOP', 'player', c.guid, A.spells()[c.key].id)
 end
 
 -- You press a key. Returns a reason when the game would not cast it.
@@ -404,7 +409,7 @@ function A.press(k)
     say(r.name .. '.')
     return nil
   end
-  local s, e = WLX.SPELLS[k], A.C.tbl[k]
+  local s, e = A.spells()[k], A.C.tbl[k]
   if not s or not e then return 'Not a spell of yours.' end
   if A.p.cast then return 'You are still casting.' end
   if A.now < A.p.gcdEnd - 1e-6 then return 'Global cooldown.' end
@@ -420,8 +425,8 @@ function A.press(k)
   local guid = 'Cast-' .. A.seq
   local ct = k == 'lifeTap' and 0 or A.castTime(k)
   A.p.gcdEnd = A.now + A.gcd()
-  A.p.instantTrance = k == 'shadowBolt' and ct == 0
-  say(s.name .. (said and said ~= k and ('   (the helper said ' .. (WLX.SPELLS[said] and WLX.SPELLS[said].name or said) .. ')') or ''))
+  A.p.instantTrance = WLX.isShadowBolt(k) and ct == 0
+  say(s.name .. (said and said ~= k and ('   (the helper said ' .. (A.spells()[said] and A.spells()[said].name or said) .. ')') or ''))
   if s.kind == 'channel' then
     A.p.mana = A.p.mana - e.cost; A.p.lastSpend = A.now
     A.p.channel = { key = k, guid = guid, start = A.now, finish = A.now + s.duration, nextTick = A.now + s.tickEvery, mob = A.boss, ticks = 0 }
@@ -442,10 +447,10 @@ function A.hit()
   local c, ch = A.p.cast, A.p.channel
   if c and (c.pushed or 0) < 2 then
     c.pushed, c.finish = (c.pushed or 0) + 1, c.finish + 0.5
-    fire('UNIT_SPELLCAST_DELAYED', 'player', c.guid, WLX.SPELLS[c.key].id)
+    fire('UNIT_SPELLCAST_DELAYED', 'player', c.guid, A.spells()[c.key].id)
   elseif ch and (ch.pushed or 0) < 2 then
     ch.pushed, ch.finish = (ch.pushed or 0) + 1, max(A.now, ch.finish - 0.5)
-    fire('UNIT_SPELLCAST_CHANNEL_UPDATE', 'player', ch.guid, WLX.SPELLS[ch.key].id)
+    fire('UNIT_SPELLCAST_CHANNEL_UPDATE', 'player', ch.guid, A.spells()[ch.key].id)
   end
 end
 -- An add comes and you target it.
@@ -499,7 +504,7 @@ local function advance(h)
   if p.cast and p.cast.finish <= A.now + 1e-9 then local c = p.cast; p.cast = nil; A.complete(c.key, c.guid, c.mob) end
   local c = p.channel
   if c then
-    local s, e = WLX.SPELLS[c.key], A.C.tbl[c.key]
+    local s, e = A.spells()[c.key], A.C.tbl[c.key]
     while c.nextTick <= A.now + 1e-9 and c.nextTick <= c.finish + 1e-9 do
       if e.tickDmg then deal(e.tickDmg, c.mob) end
       c.ticks = (c.ticks or 0) + 1
@@ -512,7 +517,7 @@ local function advance(h)
   for _, m in ipairs(A.mobs) do
     for k, d in pairs(m.debuffs) do
       if d.ticks then
-        local s = WLX.SPELLS[k]
+        local s = A.spells()[k]
         while d.i < d.ticks and d.nextTick <= A.now + 1e-9 do
           d.i = d.i + 1
           deal(A.C.tbl[k].tickDmg * (s.ramp and s.ramp[d.i] or 1), m)
@@ -536,8 +541,8 @@ local function advance(h)
         local cc = p.cast
         if cc and cc.mob == m then                              -- the game stops a cast whose target died: wasted
           p.cast = nil; p.wasted = p.wasted + 1
-          say(WLX.SPELLS[cc.key].name .. ' cut: the target died.')
-          fire('UNIT_SPELLCAST_INTERRUPTED', 'player', cc.guid, WLX.SPELLS[cc.key].id)
+          say(A.spells()[cc.key].name .. ' cut: the target died.')
+          fire('UNIT_SPELLCAST_INTERRUPTED', 'player', cc.guid, A.spells()[cc.key].id)
         end
         if p.channel and p.channel.mob == m then
           if (p.channel.ticks or 0) == 0 then p.wasted = p.wasted + 1 end
@@ -560,7 +565,7 @@ local function advance(h)
   elseif b.add then
     if b.hp <= 0 and not A.switchAt then
       say(b.name .. ' dies.')
-      if p.cast then local c2 = p.cast; p.cast = nil; fire('UNIT_SPELLCAST_INTERRUPTED', 'player', c2.guid, WLX.SPELLS[c2.key].id) end
+      if p.cast then local c2 = p.cast; p.cast = nil; fire('UNIT_SPELLCAST_INTERRUPTED', 'player', c2.guid, A.spells()[c2.key].id) end
       A.stopChannel()
       A.switchAt = A.now + 0.4
     elseif A.switchAt and A.now >= A.switchAt - 1e-9 then A.switchTo(A.main) end
@@ -634,17 +639,17 @@ function A.state()
     local k = e.key
     local cd = k == 'racial' and (p.cds.racial or 0) or (p.cds[k] or 0)
     local cost = k ~= 'racial' and A.C.tbl[k] and A.C.tbl[k].cost or 0
-    spells[i] = { key = k, name = e.name, id = e.id, hotkey = KEYS[i], cd = max(0, cd - A.now), cost = cost, school = WLX.SPELLS[k] and WLX.SPELLS[k].school or 'shadow',
+    spells[i] = { key = k, name = e.name, id = e.id, hotkey = KEYS[i], cd = max(0, cd - A.now), cost = cost, school = A.spells()[k] and A.spells()[k].school or 'shadow',
                   cast = k ~= 'racial' and A.castTime(k) or 0 }
   end
   local debuffs = {}
   for i, d in ipairs(A.debuffList()) do debuffs[i] = { key = d.key, name = d.name .. (d.src and ' (another Warlock)' or ''), left = d.expires - A.now } end
   local buffs = {}
   for k, t in pairs(p.buffs) do if t > A.now then buffs[#buffs + 1] = { key = k, left = t - A.now } end end
-  local cast = p.cast and { name = WLX.SPELLS[p.cast.key].name, left = p.cast.finish - A.now, full = p.cast.finish - p.cast.start }
-            or p.channel and { name = WLX.SPELLS[p.channel.key].name, left = p.channel.finish - A.now, full = p.channel.finish - p.channel.start, channel = true } or nil
+  local cast = p.cast and { name = A.spells()[p.cast.key].name, left = p.cast.finish - A.now, full = p.cast.finish - p.cast.start }
+            or p.channel and { name = A.spells()[p.channel.key].name, left = p.channel.finish - A.now, full = p.channel.finish - p.channel.start, channel = true } or nil
   local keys = {}
-  for i, k in ipairs(v.keys or {}) do keys[i] = { key = k, name = WLX.SPELLS[k] and WLX.SPELLS[k].name or k } end
+  for i, k in ipairs(v.keys or {}) do keys[i] = { key = k, name = A.spells()[k] and A.spells()[k].name or k } end
   local extras = {}
   for i, x in ipairs(v.extras or {}) do extras[i] = x.label end
   return {

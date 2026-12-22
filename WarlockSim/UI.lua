@@ -240,7 +240,11 @@ local function rowInfo(key, build)
     local tf = (WL.TRINKET_FX and WL.TRINKET_FX[id]) or (WL.ITEM_FX and WL.ITEM_FX[id])
     name = tf and tf.name
   elseif bk == 'touchOfTheGrave' then name, icon = 'Touch of the Grave', 1260201
-  elseif WL.SPELLS[bk] then name, icon = WL.SPELLS[bk].name, WL.SPELLS[bk].id end
+  elseif WL.SPELLS[bk] then 
+    -- with the rank the build casts it at, when that is not the highest (Shadow Demo: Rank 2 beside the highest)
+    local s = build and build.ranks and WL.spellsFor(WL.cfg, build)[bk] or WL.SPELLS[bk]
+    name, icon = s.name .. WL.rankTag(s), s.id
+  end
   name = name or bk
   if target then name = name .. ' (target ' .. target .. ')' end
   return name, icon

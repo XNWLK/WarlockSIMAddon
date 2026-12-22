@@ -118,11 +118,25 @@ function H.context()
   -- the game's spell ids (and names, for other ranks) -> the sim's spell keys
   for _, list in ipairs({ WL.SPELLS, C.SPELLS }) do
     for k, s in pairs(list) do
-      if s.id then C.byId[s.id] = k; local n = spellName(s.id) or s.name; if n then C.byName[n] = k end end
+      if s.id and k ~= 'shadowBoltMax' then C.byId[s.id] = k; local n = spellName(s.id) or s.name; if n then C.byName[n] = k end end
     end
   end
   for k, list in pairs(WL.SPELL_RANKS or {}) do                -- every rank's own spell id (a build can cast lower ranks)
     for i = 1, #list do if list[i].id and not C.byId[list[i].id] then C.byId[list[i].id] = k end end
+  end
+  -- sim v289: two ranks of Shadow Bolt in one list (Shadow Demo): each known by its own spell id. The big one is any rank above the
+  -- filler's: below level 60 you do not have the sim's highest, and you may have the book's (C.boltIds, highest first).
+  C.twoBolts = C.SPELLS.shadowBoltMax ~= nil and C.SPELLS.shadowBoltMax.id ~= C.SPELLS.shadowBolt.id and WL.castsBoltMax(build)
+  if C.twoBolts then
+    local low, own = C.SPELLS.shadowBolt.rank or 0, type(build.ranks) == 'table' and build.ranks.nightfall or nil
+    C.boltIds = {}
+    for _, r in ipairs(WL.SPELL_RANKS and WL.SPELL_RANKS.shadowBolt or {}) do
+      if r.id and r.rank > low then
+        table.insert(C.boltIds, 1, r.id)
+        if r.rank ~= own then C.byId[r.id] = 'shadowBoltMax' end   -- a Nightfall rank of its own is the instant one
+      end
+    end
+    C.byId[C.SPELLS.shadowBoltMax.id] = 'shadowBoltMax'
   end
   if C.racial then C.byId[C.racial.id] = 'racial' end
   -- items the sim uses in the fight: mana potion / rune, Spellblasting potion, trinkets with a use effect
@@ -160,7 +174,7 @@ function H.castTime(C, P, k)
   if not e then return 0 end
   local c = e.cast
   if k == 'soulFire' and up(P, 'decimation') then c = c * (1 - WL.talentValue(C.build, 'decimation', 'sfCastRedPct') / 100)
-  elseif k == 'shadowBolt' and up(P, 'shadowTrance') then c = 0 end
+  elseif WL.isShadowBolt(k) and up(P, 'shadowTrance') then c = 0 end
   return c / H.haste(C, P)
 end
 function H.gcd(C, P) local cb = C.cfg.combat; return max(cb.minGcd, cb.gcd / H.haste(C, P)) end
@@ -209,7 +223,7 @@ function H.effects(C, P, k, t)
   local tv = function(key, f) return WL.talentValue(C.build, key, f) end
   if s.shards and P.shards and not (k == 'soulFire' and up(P, 'decimation', t)) then P.shards = P.shards - s.shards end
   if k == 'soulFire' and up(P, 'decimation', t) then P.buffs.decimation = nil end
-  if k == 'shadowBolt' and up(P, 'shadowTrance', t) then P.buffs.shadowTrance = nil end
+  if WL.isShadowBolt(k) and up(P, 'shadowTrance', t) then P.buffs.shadowTrance = nil end
   if s.kind == 'dot' or s.kind == 'hybrid' then
     if s.bane then P.dots.baneOfAgony = nil; P.dots.baneOfDoom = nil end
     P.dots[k] = t + s.duration
@@ -222,9 +236,9 @@ function H.effects(C, P, k, t)
     if P.coeMine then P.buffs.coe = nil; P.coeMine = nil end
   end
   local exec = H.hpAt(P, t) < C.cfg.fight.executePct
-  if (k == 'shadowBolt' or k == 'searingPain') and exec and tv('decimation') ~= 0 then P.buffs.decimation = t + DECIMATION_S end
+  if (WL.isShadowBolt(k) or k == 'searingPain') and exec and tv('decimation') ~= 0 then P.buffs.decimation = t + DECIMATION_S end
   -- Improved Shadow Bolt comes from a Shadow Bolt crit; the game does not say which bolt crit, so every bolt counts.
-  if k == 'shadowBolt' and tv('improvedShadowBolt') ~= 0 and not P.isbSeen then P.buffs.isb = t + ISB_S end
+  if WL.isShadowBolt(k) and tv('improvedShadowBolt') ~= 0 and not P.isbSeen then P.buffs.isb = t + ISB_S end
   if k == 'searingPain' and tv('demonicBrand') ~= 0 and C.build.pet then
     P.buffs.brand = t + C.cfg.demonicBrand.duration; P.brandCharges = tv('demonicBrand', 'charges')
   end
@@ -426,9 +440,9 @@ function H.veto(C, P, S, k)
   return false
 end
 -- The target dies before the filler's cast would end (R below its cast time, a channel's first tick): an instant that still
--- lands - Shadowburn (a Soul Shard), Death Coil, Conflagrate (your Immolate on it) - else Searing Pain if its cast ends in
+-- lands - Shadowburn (a Soul Shard), Death Coil, Conflagrate (your Immolate on it) - else a low-rank Shadow Bolt, else Searing Pain if its cast ends in
 -- time. Nothing of these: nil, true (the bar says so).
-local FINISH = { 'shadowburn', 'deathCoil', 'conflagrate', 'searingPain' }
+local FINISH = { 'shadowburn', 'deathCoil', 'conflagrate', 'shadowBolt', 'searingPain' }
 function H.finisher(C, P, S)
   if P.unknown then return nil end
   local R = castWindow(P, S)
@@ -441,6 +455,7 @@ function H.finisher(C, P, S)
   for i = 1, #FINISH do
     local k = FINISH[i]
     local e = C.tbl[k]
+    if k == 'shadowBolt' and f ~= 'shadowBoltMax' then e = nil end   -- the shorter low rank below the big one (sim v289)
     if e and S.ready(k) and P.mana >= e.cost and not refused(S, k) and H.castTime(C, P, k) + C.lat <= R + EPS then return k end
   end
   return nil, true
@@ -729,7 +744,7 @@ function H.dpsOf(C)
   local st = C.stats
   local key = table.concat({ tostring(C.title), table.concat(C.rot, ','), tostring(C.race), floor(st.sp or 0), floor((st.critPct or 0) * 10),
                              floor((st.hitPct or 0) * 10), floor((st.hastePct or 0) * 10), floor(st.maxMana or 0),
-                             WL.encodeBuild(C.build) }, ':')      -- the talents and the demon (asked once for each H.context)
+                             WL.buildKey(C.build) }, ':')      -- the talents and the demon (asked once for each H.context)
   local c = H.dpsCache
   if not (c and c.key == key) then
     local sum, n = 0, 0
@@ -1263,12 +1278,15 @@ function H.readBindings()
     for i = 1, 12 do
       local slot = BARS[b][1] + i - 1
       local kind, id = call(GetActionInfo, slot)
-      local name
-      if kind == 'spell' then name = spellName(id)
-      elseif kind == 'macro' and type(GetMacroSpell) == 'function' then local sid = call(GetMacroSpell, id); name = sid and spellName(sid)
+      local name, sid
+      if kind == 'spell' then name, sid = spellName(id), id
+      elseif kind == 'macro' and type(GetMacroSpell) == 'function' then sid = call(GetMacroSpell, id); name = sid and spellName(sid)
       elseif kind == 'item' then name = 'item:' .. tostring(id) end
       local key = name and call(GetBindingKey, BARS[b][2] .. i)
-      if name and type(key) == 'string' and not map[name] then map[name] = shortKey(key) end
+      if name and type(key) == 'string' then
+        if not map[name] then map[name] = shortKey(key) end
+        if sid and not map[sid] then map[sid] = shortKey(key) end   -- by its spell id: every rank of a spell has its own
+      end
     end
   end
   H.keys = map
@@ -1277,6 +1295,9 @@ function H.keyText(e)
   local map = H.keys or {}
   if e.item then return map['item:' .. tostring(e.item)] or '' end
   local id = e.spell
+  if id and map[id] then return map[id] end
+  if e.ids then for i = 1, #e.ids do if map[e.ids[i]] then return map[e.ids[i]] end end end   -- the highest rank you have on a bar
+  if e.oneRank then return '' end                              -- the key of another rank would cast the wrong Shadow Bolt
   local n = id and spellName(id)
   return (n and map[n]) or ''
 end
@@ -1295,7 +1316,8 @@ local function entryOf(C, k, trance)
   local s = C and C.SPELLS[k]
   if s and trance and s.nf then s = s.nf end
   local rank = (s and s.rankPicked and s.rank) and (' (Rank ' .. s.rank .. ')') or ''
-  return { spell = s and s.id, label = s and (s.name .. rank) or k }
+  local two = C and C.twoBolts and WL.isShadowBolt(k) or nil
+  return { spell = s and s.id, label = s and (s.name .. rank) or k, oneRank = two, ids = two and s and s.id == C.SPELLS.shadowBoltMax.id and C.boltIds or nil }
 end
 H.entryOf = entryOf
 -- The size, the place, the transparency and the room for the spells shown (H.look). The bar is a plain frame of the addon's own,

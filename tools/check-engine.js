@@ -287,6 +287,30 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     b.actWhen = { shadowBolt: { t: 'fight', what: 'remaining', op: '>', v: 20 }, lifeTapNeed: { t: 'mana', op: '<', v: 50 } };
     if (b.rotation.indexOf('drainLife') < 0) b.rotation.push('drainLife');
   } }),
+  // sim v289: Shadow Demo with two ranks of Shadow Bolt (the highest while there is mana for it and at the end), and as it was before
+  // (one rank, Life Tap when needed, not in Doom's last 15 s); both ranks in rules, under Shadow Trance, on 2 targets, as the precast
+  S('v289 Shadow Demo, two ranks', [['fight.duration', 240]], { builds: ['demo_pact_succ_sb'], fights: 8, has: ['row:shadowBolt', 'row:shadowBoltMax', 'unlike'], unlike: b => { b.rotation = b.rotation.filter(k => k !== 'shadowBoltMax'); return b; } }),
+  S('v289 Shadow Demo, two ranks: other numbers, 25 s and Berserking', [['fight.duration', 25], ['fight.durationVarSec', 8]], { builds: ['demo_pact_succ_sb'], fights: 8, races: ['troll', 'orc'], mod: b => { b.params.shadowBoltMax = { pct: 100, sec: 4 }; }, has: ['row:shadowBolt', 'row:shadowBoltMax'] }),
+  S('v289 Shadow Demo as it was until v288', [['fight.duration', 200]], { builds: ['demo_pact_succ_sb'], fights: 8, mod: b => { const o = WL.oldShadowDemo(); delete b.ranks; b.rotation = o.rotation; b.actWhen = o.actWhen; b.params = o.params; }, hasNot: ['row:shadowBoltMax'] }),
+  S('v289 two ranks: Shadow Trance, a rule, precast, pushback', [['fight.precast', 'shadowBolt'], ['fight.hitEvery', 3], ['fight.duration', 150]],
+    { builds: ['wrack_ds', 'sm_ruin_classic', 'aff_succ_sb'], problems: 0, has: ['row:shadowBolt', 'row:shadowBoltMax'], mod: b => { b.ranks = { shadowBolt: 3, nightfall: 5 }; const f = b.rotation.indexOf('shadowBolt'); b.rules = (b.rules || []).concat([{ spell: 'shadowBoltMax', when: { t: 'mana', op: '>=', v: 40 } }]);
+      const k = 'rule:' + (b.rules.length - 1); if (f >= 0) b.rotation.splice(f, 0, k); else b.rotation.splice(b.rotation.length - 1, 1, k, 'shadowBolt'); } }),
+  S('v289 two ranks: Decimation, Improved Shadow Bolt, 2 targets, book ranks', [['options.bookRanks', true], ['fight.targets', 2], ['fight.multiDot', true], ['fight.travelMs', 400], ['fight.precast', 'shadowBolt'], ['fight.executePct', 60]],
+    { builds: ['demo_pact_succ_sb', 'demo_pact_imp_sb'], has: ['row:shadowBoltMax'], mod: b => { if (b.rotation.indexOf('shadowBoltMax') < 0) b.rotation.splice(b.rotation.length - 1, 0, 'shadowBoltMax'); b.ranks = { shadowBolt: 2 }; } }),
+  // sim v289: a timeline Life Tap or Hellfire waits for your health and is skipped when the next entry is due; the last one waits on
+  S('v289 timeline: Hellfire without the health for it', [['fight.healAmount', 0], ['fight.distance', 5], ['fight.duration', 120]], { builds: ['destro_incin_succ', 'demo_pact_succ_sb'], has: ['row:hellfire', 'vsDiff', 'tlSkip:hellfire'], vs: [['fight.healAmount', 5000], ['fight.healEvery', 1]],
+    timeline: [0, 15.5, 31, 46.5].map(t => ({ t, k: 'hellfire' })) }),
+  S('v289 timeline: Life Tap every 2 s, no heals', [['fight.healAmount', 0], ['fight.duration', 70]], { builds: ['destro_incin_succ', 'wrack_ds'], has: ['vsDiff', 'tlSkip:lifeTap'], vs: [['fight.healAmount', 5000], ['fight.healEvery', 1]],
+    timeline: Array.from({ length: 20 }, (x, i) => ({ t: 2 * i, k: 'lifeTap' })).concat([{ t: 41, k: 'corruption' }]) }),
+  S('v289 timeline: the last Hellfire waits for heals, channels in the gap', [['fight.healAmount', 400], ['fight.healEvery', 5], ['fight.distance', 5], ['fight.duration', 120]], { builds: ['wrack_ds', 'destro_incin_imp'], has: ['row:hellfire'], timeline: [{ t: 0, k: 'hellfire' }, { t: 15.5, k: 'hellfire' }] }),
+  // sim v289: Bane of Havoc only with its mana (Life Tap first); without heals not even that
+  S('v289 Bane of Havoc short of mana', [['fight.targets', 3], ['fight.multiDot', true], ['debuffs.judgementOfWisdom.on', false], ['fight.duration', 400]], { builds: ['destro_incin_succ', 'destro_incin_ds'], fights: 8, has: ['havocTap'] }),
+  S('v289 Bane of Havoc short of mana and health', [['fight.targets', 2], ['debuffs.judgementOfWisdom.on', false], ['gear.int', 0], ['fight.healAmount', 0], ['fight.duration', 200]], { builds: ['destro_incin_succ', 'destro_incin_ds'], fights: 8 }),
+  // sim v289: the demon's cast at exactly its mana; a rule at "cooldown at most 0"
+  S('v289 the Imp short of mana, latency 1.5 s', [['fight.latencyMs', 1500], ['debuffs.judgementOfWisdom.on', false], ['fight.duration', 650]], { builds: ['demo_pact_fire'], races: ['human', 'orc'], fights: 8 }),
+  S('v289 rule: cooldown at most 0', [['fight.duration', 300]], { builds: ['wrack_ds', 'demo_pact_succ_sb'], problems: 0, mod: b => { b.rules = (b.rules || []).concat([{ spell: 'deathCoil', when: { t: 'cd', spell: 'deathCoil', op: '<=', v: 0 } }]); b.rotation.splice(1, 0, 'rule:' + (b.rules.length - 1)); } }),
+  S('v289 Wisdom of Ursol in a forest', [['gearBuilder', { on: true, slots: { back: { id: 279892 } } }], ['fight.zone', 'forest']], { builds: ['wrack_ds', 'demo_pact_succ_sb'], races: ['human'], stats: true, vs: [['fight.zone', '']], has: ['vsDiff'] }),
+  S('v289 Wisdom of Ursol in the snow: nothing', [['gearBuilder', { on: true, slots: { back: { id: 279892 } } }], ['fight.zone', 'snowy']], { builds: ['wrack_ds'], races: ['orc'], stats: true, vs: [['gearBuilder', { on: false }]], has: ['vsSame'], hasNot: ['vsDiff'] }),
   S('timeline', [], { builds: ['demo_pact_fire', 'sm_ruin_classic'], timeline: [{ t: 0, k: 'curseOfElements' }, { t: 1.5, k: 'corruption' }, { t: 3.5, k: 'immolate' }, { t: 30, k: 'lifeTap' }, { t: 45, k: 'soulFire' }, { t: 60, k: 'drainLife' }] }),
   // sim v212: under 'doom' a build without Bane of Doom pops racial / potion / Power Infusion right before its first filler;
   // Blood Fury and Power Infusion also wait for the Amplify Curse Bane of Agony (options.activesAmpLeft s left); Berserking on the pull
@@ -892,6 +916,9 @@ function noteRules(seen, log) {
     }
     if (e.type === 'buff' && i > 0 && (log[i - 1].type === 'hit' || log[i - 1].type === 'apply') && isX(log[i - 1].spell)) add('buffX:' + e.spell);
     if (e.type === 'buff' && SET_MANA_NAMES[e.spell]) { const c = nextCast(); if (c) add('manaCast:' + (c.precast !== undefined ? 'precast' : c.spell.replace(/^x\d:/, ''))); }
+    // sim v289: a Life Tap right before Bane of Havoc; a timeline entry skipped for want of health
+    if (e.type === 'cast' && e.spell === 'baneOfHavoc' && lastCast && lastCast.spell === 'lifeTap') add('havocTap');
+    if (e.type === 'skip' && e.health) add('tlSkip:' + e.spell);
     if (e.type === 'cast') lastCast = e;
     if ((e.type === 'hit' || e.type === 'miss') && /^trinket:/.test(e.spell) && lastCast && lastCast.spell === 'rainOfFire' && lastCast.t === e.t) add('rofProc:' + e.spell);
     if (e.type === 'cast' && /(^|:)curseOfElements$/.test(e.spell)) {
@@ -929,7 +956,7 @@ function noteV248(seen, r) {
   add('coex', b.curseOfExhaustion && b.curseOfExhaustion.casts);
   add('petUtil', ['torment', 'suffering', 'taintedBlood', 'devourMagic', 'spellLock', 'soothingKiss'].reduce((n, k) => n + ((b['pet:' + k] || {}).casts || 0), 0));
 }
-const LOG_KEYS = /^(early|use|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(brandFury|coeRefresh|coeRefreshX|rank|tranceRank|curseHit|curseHitX|havocHit)$/;
+const LOG_KEYS = /^(early|use|tlSkip|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(havocTap|brandFury|coeRefresh|coeRefreshX|rank|tranceRank|curseHit|curseHitX|havocHit)$/;
 // How many values of a character's stats and spell table differ (sim / addon).
 const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'speedMult', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
 function tableDiffs(who, stats, table, o) {

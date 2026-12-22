@@ -88,7 +88,7 @@ out.push('WL.SIM_COMMIT = ' + str(commit + (dirty ? '+' : '')));
 out.push('WL.WARLOCK_BASE_60 = ' + lua(WL.WARLOCK_BASE_60));
 out.push('WL.SPELLS = ' + lua(WL.SPELLS));
 out.push('WL.SPELL_ORDER = ' + order(WL.SPELLS));
-out.push('WL.BOOK_SPELLS = ' + lua(Object.keys(WL.BOOK_RANKS).reduce((o, k) => { o[k] = book[k]; return o; }, {})));
+out.push('WL.BOOK_SPELLS = ' + lua(Object.keys(book).filter(k => book[k] !== WL.SPELLS[k]).reduce((o, k) => { o[k] = book[k]; return o; }, {})));
 // sim v238: every rank of a spell, lowest first (a build's own ranks, build.ranks), and the fields a rank may change
 if (WL.SPELL_RANKS) out.push('WL.SPELL_RANKS = ' + lua(WL.SPELL_RANKS));
 if (WL.RANK_FIELDS) out.push('WL.RANK_FIELDS = ' + lua(WL.RANK_FIELDS));

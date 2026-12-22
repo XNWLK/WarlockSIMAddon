@@ -1660,7 +1660,7 @@ step('History: a kill played through the real recorder, its real sim, and what t
   local v, heights = HI.view(e), {}; assert(#v.costs >= 2 and #v.facts >= 5 and #v.spells >= 4 and #v.notes >= 1, 'costs ' .. #v.costs .. ' facts ' .. #v.facts .. ' spells ' .. #v.spells)
   local function has(list, f, x) for _, r in ipairs(list) do if r[f] == x then return r end end; error('no ' .. x) end
   assert(has(v.costs, 'what', 'Time not casting') and has(v.costs, 'what', 'Casts you stopped') and has(v.facts, 'label', 'Life Taps').you == '1' and has(v.facts, 'label', 'Not casting').behind and has(v.facts, 'label', 'Mana left').you == '3,000')
-  local sb = has(v.spells, 'key', 'shadowBolt'); assert(sb.casts == 18 and sb.dmg == 31000 and has(v.spells, 'key', 'corruption').casts == 1 and has(v.spells, 'key', 'pet:firebolt').dmg == 4000)
+  local sb = has(v.spells, 'key', 'shadowBolt'); for _, r in ipairs(v.spells) do assert(r.key ~= 'shadowBoltMax' and not tostring(r.name):find('highest rank'), 'one row for every Shadow Bolt') end; assert(sb.casts == 18 and sb.dmg == 31000 and has(v.spells, 'key', 'corruption').casts == 1 and has(v.spells, 'key', 'pet:firebolt').dmg == 4000)
   assert(math.abs(v.pct - 100 * v.dps / v.simDps) < 1e-9 and v.pct == e.pct and v.simDps == e.simDps)
   local want = {}
   for _, c in ipairs(v.costs) do want[#want + 1] = { c.what, c.detail, f0(-c.dps, c.dps < 10 and 1 or 0) .. ' DPS' } end
@@ -2559,6 +2559,9 @@ step('Stop holds for kills that had given way; Stop on your own sim leaves the l
 step('an error in the bags ends them (no endless start); the report names the helper bar\'s look', `RT.on(); local n, sj, bs, le = 0, WLX.startJob, WLX.bagSims, WLX.lastError; WLX.startJob = function(...) n = n + 1; return sj(...) end; WLX.db.options.itemFights = 51
   assert(WLX.simBags()); local bad = true; WLX.bagSims = function(...) if bad and coroutine.running() then error('made up') end; return bs(...) end; RT.frames(200); bad = false; WLX.bagSims, WLX.startJob = bs, sj; assert(n <= 2 and not bs().run, 'started ' .. n .. ' times'); WLX.lastError = le
   WLX.helper.setLook('helperSize', 150); WLX.helper.setLook('helperSpells', 1); local t = WLX.reportText(); WLX.helper.setLook(); assert(t:find('helperSize 150, helperSpells 1', 1, true), t); assert(not WLX.reportText():find('helperS', 1, true)); RT.off()`);
+step('sim v289: History has one Shadow Bolt row for both ranks; My DPS names the rank of each', `RT.on(); local b = WLX.copy(WLX.BUILD_BY_KEY.demo_pact_succ_sb); local cfg = WLX.copy(WLX.DEFAULT_CONFIG); local r = WLX.simulate(b, 'orc', cfg, { iterations = 3 })
+  assert(r.bySpell.shadowBolt.casts > 0 and r.bySpell.shadowBoltMax.casts > 0, 'two rows in the fight')
+  WLX.db.options.template = 'demo_pact_succ_sb'; UT.open('dps'); r.bySpell = { shadowBolt = r.bySpell.shadowBolt, shadowBoltMax = r.bySpell.shadowBoltMax }; WLX.showResult({ kind = 'single', res = r, build = b, race = 'orc' }); assert(MOCK.find('FontString', 'Shadow Bolt (Rank 2)') and MOCK.find('FontString', 'Shadow Bolt (highest rank)'), 'names in My DPS'); RT.off()`);
 done();
 function done() {
   console.log('\n' + host.limits());

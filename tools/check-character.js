@@ -707,6 +707,16 @@ do
   local d0 = WL.simulate(cb(nil), 'orc', cfg, { iterations = 20 }).dps
   local d1 = WL.simulate(r1, 'orc', cfg, { iterations = 20 }).dps
   check(d1 < d0 - 1, 'Rank 1 Shadow Bolt: ' .. d1 .. ' against ' .. d0)
+  -- sim v289: Shadow Demo casts Rank 2 and the highest rank; the highest is the highest you know, Rank 2 stays
+  local sd; for i = 1, #WL.BUILDS do if WL.BUILDS[i].key == 'demo_pact_succ_sb' then sd = WL.BUILDS[i] end end
+  local function sdb() return (WL.characterBuild({ talents = sd.talents, pet = sd.pet, sacrifice = sd.sacrifice, oil = sd.oil }, WL.copy(sd))) end
+  local two = sdb(); check(two.ranks and two.ranks.shadowBolt == 2 and WL.castsBoltMax(two) and not WL.castsBoltMax(WL.BUILD_BY_KEY.wrack_ds), 'two ranks: ' .. WL.jsonEncode(two.ranks or {}))
+  local tn = WL.characterRanks(two, { shadowBolt = hi }, cfg, 60); check(#tn == 0 and two.ranks.shadowBoltMax == nil and WL.spellsFor(cfg, two).shadowBoltMax.rank == hi, 'the highest known: nothing to say')
+  tn = WL.characterRanks(two, { shadowBolt = hi - 1 }, cfg, 60)
+  local ts = WL.spellsFor(cfg, two); check(ts.shadowBolt.rank == 2 and ts.shadowBoltMax.rank == hi - 1 and #tn == 1 and tn[1]:find('Rank ' .. (hi - 1) .. ' (not Rank ' .. hi .. ')', 1, true) ~= nil, 'one below: ' .. ts.shadowBolt.rank .. ', ' .. ts.shadowBoltMax.rank .. ' ' .. tostring(tn[1]))
+  check(#WL.validateBuild(two, true) == 0 and WL.jsonEncode((WL.decodeBuild(WL.encodeBuild(two)) or {}).ranks or {}) == '{"nightfall":' .. (hi - 1) .. ',"shadowBolt":2}', 'legal, and no build code carries it: ' .. table.concat(WL.validateBuild(two, true), ' ') .. WL.jsonEncode((WL.decodeBuild(WL.encodeBuild(two)) or {}).ranks or {}))
+  local tb = sdb(); WL.characterRanks(tb, { shadowBolt = 1 }, cfg, 60); ts = WL.spellsFor(cfg, tb); check(ts.shadowBolt.rank == 1 and ts.shadowBoltMax.rank == 1, 'only Rank 1 known')
+  check(ts.shadowBoltMax.name == 'Shadow Bolt' and WL.buildKey(tb) ~= WL.buildKey(sdb()) and WL.buildKey(sdb()) == WL.encodeBuild(sdb()), 'its name with a lower rank, and the key of kept results')
   -- in words
   check(WL.ranksText({ shadowBolt = 8, nightfall = 4, foo = 1 }) == 'Shadow Bolt Rank 8, Shadow Bolt on Shadow Trance Rank 4', WL.ranksText({ shadowBolt = 8, nightfall = 4 }))
   check(WL.ranksText(nil) == '' and WL.ranksText({ foo = 2 }) == '' and WL.ranksText('x') == '', 'no ranks in words')

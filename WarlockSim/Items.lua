@@ -31,7 +31,7 @@ local CLASSIC_LINES = {
   -- the plain wording (no "with spells"): Forever's crit and hit ratings count for spells too, as on the website
   { 'hit', 'Improves your chance to hit by (%d+%.?%d*)%%', pct = true },   -- "1%" and Forever's "1.0%"
   { 'crit', 'Improves your chance to get a critical strike by (%d+%.?%d*)%%', pct = true },
-  { 'mp5', 'Restores (%d+) [Mm]ana per 5 sec' },
+  { 'mp5', 'Restores (%d+) [Mm]ana per 5 sec', no = 'per 5 sec%a* [iw]' },   -- not "... in Forest and Grassland areas" (Wisdom of Ursol)
   { 'pierce', 'Your spells pierce (%d+) Magical Resistance' },   -- Forever's Spell Pierce wording
   { 'spellPen', 'Decreases the magical resistances of your spell targets by (%d+)' },
   { 'spellPen', '[Ss]pell [Pp]enetration by (%d+)' }, { 'spellPen', '^%+(%d+) [Ss]pell [Pp]enetration' }, { 'spellPen', '[Ss]pell [Pp]enetration %+(%d+)' },
@@ -135,7 +135,7 @@ function WL.itemStats(api, lines, strings, toPct)
     if not found and not isUse then
       for i = 1, #CLASSIC_LINES do
         local c = CLASSIC_LINES[i]
-        local n = number(s:match(c[2]))
+        local n = not (c.no and s:match('^[^%.]*' .. c.no)) and number(s:match(c[2])) or nil
         if n then
           fromTip[c[1]] = (fromTip[c[1]] or 0) + n
           if c.pct then tipIsPct[c[1]] = true end

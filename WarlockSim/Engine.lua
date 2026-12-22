@@ -100,7 +100,7 @@ end
 function WL.spellAtRank(k, r)
   local a, o = WL.SPELLS[k], {}
   for f, v in pairs(a) do o[f] = v end
-  if r.id ~= a.id then o.lvl = nil end
+  if r.id ~= a.id then o.lvl = nil; if k == 'shadowBoltMax' then o.name = WL.SPELLS.shadowBolt.name end end   -- "Shadow Bolt (Rank 8)"
   local F = WL.RANK_FIELDS
   for i = 1, #F do if r[F[i]] ~= nil then o[F[i]] = r[F[i]] end end
   if r.book then o.book = r.book else o.book = nil end
@@ -116,6 +116,11 @@ function WL.pickedRanks(cfg, b)
       local r, hi = WL.rankEntry(k, n), WL.highestRank(k, cfg)
       if r and hi and r.id ~= hi.id then out = out or {}; out[k] = r end
     end
+  end
+  -- addon only (WL.characterRanks; no build or code has it): the "highest rank" bolt of sim v289 at the highest one you know
+  if R.shadowBoltMax ~= nil then
+    local r, hi = WL.rankEntry('shadowBolt', R.shadowBoltMax), WL.highestRank('shadowBolt', cfg)
+    if r and hi and r.id ~= hi.id then out = out or {}; out.shadowBoltMax = r end
   end
   local nf = R.nightfall ~= nil and WL.rankEntry('shadowBolt', R.nightfall) or nil
   if WL.ranksOf('shadowBolt') then
@@ -165,7 +170,7 @@ function WL.spellsFor(cfg, b)
 end
 -- "Rank N" of the spell a fight casts, when it is not the "Highest" one: '' otherwise.
 function WL.rankTag(s) return (s and s.rankPicked and s.rank ~= nil) and (' (Rank ' .. s.rank .. ')') or '' end
-function WL.isShadowBolt(k) return k == 'shadowBolt' end
+function WL.isShadowBolt(k) return k == 'shadowBolt' or k == 'shadowBoltMax' end   -- shadowBoltMax: sim v289, always at the highest rank
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- stats.js
@@ -559,7 +564,7 @@ function WL.buildSpellTable(build, stats, cfg)
       local e = { key = key, spell = s }
 
       local cast = s.cast or 0
-      if key == 'shadowBolt' or key == 'immolate' or key == 'incinerate' then cast = cast - tv('bane', 'castRed') end
+      if WL.isShadowBolt(key) or key == 'immolate' or key == 'incinerate' then cast = cast - tv('bane', 'castRed') end
       if key == 'immolate' and immoRed ~= 0 then cast = cast - immoRed end
       if key == 'soulFire' then cast = cast - tv('bane', 'sfCastRed') end
       if key == 'corruption' then cast = cast - tv('improvedCorruption', 'castRed') end
@@ -956,6 +961,14 @@ local PICK = {
     local sec = (p and p.sec ~= nil) and p.sec or 6
     return WL.minDotLeft(S) > sec and 'wrack' or nil
   end,
+  -- sim v289: the highest rank above a low-rank Shadow Bolt filler: while there is mana for it, and near the end of the fight; only
+  -- when that bolt still lands (else the shorter low rank gets its turn).
+  shadowBoltMax = function(S)
+    local p = S.build.params and S.build.params.shadowBoltMax
+    local pct, sec = (p and p.pct ~= nil) and p.pct or 50, (p and p.sec ~= nil) and p.sec or 12
+    if not (S.mana >= S.maxMana * pct / 100 or S.remaining <= sec) then return nil end
+    return S.remaining > S.castTime('shadowBoltMax') and 'shadowBoltMax' or nil
+  end,
   wrack = function(S) return S.has('wrack') and 'wrack' or nil end,
   shadowBolt = function() return 'shadowBolt' end,
   incinerate = function(S) return S.has('incinerate') and 'incinerate' or nil end,
@@ -1308,6 +1321,8 @@ local function ruleCmp(a, op, b)
   elseif op == '>=' then return a >= b end
   return abs(a - b) < 1e-6
 end
+-- Seconds left on a cooldown; 0 as soon as the spell is ready (sim v289: rounding could leave 1e-14 s).
+local function ruleCd(S, k) local x = (S.cds[k] or 0) - S.t; return x > 1e-9 and x or 0 end
 local function vars(b) return (b and type(b.vars) == 'table') and b.vars or {} end
 -- Sim v288: the cast time a condition asks for; a spell this build does not have: its plain cast time (it stopped the fight).
 local function ruleCast(S, k)
@@ -1336,7 +1351,7 @@ function WL.ruleCond(n, S, build, depth)
   local v = WL.ruleNum(n.v, b, S)
   if t == 'dot' then return ruleCmp(max(0, S.dotLeft(n.spell)), n.op, v) end
   if t == 'aura' then return ruleCmp(S.buff(n.aura) and S.buffs[n.aura] - S.t or 0, n.op, v) end
-  if t == 'cd' then return ruleCmp(max(0, (S.cds[n.spell] or 0) - S.t), n.op, v) end
+  if t == 'cd' then return ruleCmp(ruleCd(S, n.spell), n.op, v) end
   if t == 'fight' then return ruleCmp(n.what == 'elapsed' and S.t or n.what == 'bossHp' and S.targetHpPct or S.remaining, n.op, v) end
   if t == 'mana' then return ruleCmp(S.mana, n.op, S.maxMana * v / 100) end   -- the same sum as the Life Tap actions
   if t == 'shards' then return ruleCmp(S.shards, n.op, v) end
@@ -1531,11 +1546,21 @@ WL.PRECAST_SPELLS = {}
 for i = 1, #WL.SPELL_ORDER do
   local k = WL.SPELL_ORDER[i]
   local s = WL.SPELLS[k]
-  if (s.cast or 0) > 0 and s.kind ~= 'channel' and s.kind ~= 'utility' then WL.PRECAST_SPELLS[#WL.PRECAST_SPELLS + 1] = k end
+  if k ~= 'shadowBoltMax' and (s.cast or 0) > 0 and s.kind ~= 'channel' and s.kind ~= 'utility' then WL.PRECAST_SPELLS[#WL.PRECAST_SPELLS + 1] = k end
+end
+-- Does build b cast the highest-rank Shadow Bolt next to its own (the action, or a rule)? (sim v289)
+function WL.castsBoltMax(b)
+  local rot = WL.expandGroups(b)
+  for i = 1, #rot do
+    local A = WL.actionOf(rot[i], b)
+    if rot[i] == 'shadowBoltMax' or (A and A.rule and A.rule.spell == 'shadowBoltMax') then return true end
+  end
+  return false
 end
 function WL.precastOf(build, cfg, tbl)
   local k = cfg and cfg.fight and cfg.fight.precast
-  if not k or k == '' or not indexOf(WL.PRECAST_SPELLS, k) or not tbl or not tbl[k] or not (tbl[k].cast > 0) then return nil end
+  if k == 'shadowBolt' and WL.castsBoltMax(build) then k = 'shadowBoltMax' end   -- sim v289: that one is precast then
+  if not k or k == '' or not (k == 'shadowBoltMax' or indexOf(WL.PRECAST_SPELLS, k)) or not tbl or not tbl[k] or not (tbl[k].cast > 0) then return nil end
   local e = tbl[k]                                         -- sim v249: not when it does not reach the boss at your distance
   if not WL.inReach(cfg, e.reach ~= nil and e.reach or WL.reachOf(e.range, e.radius)) then return nil end
   return k
@@ -1655,7 +1680,7 @@ function WL.validateBuild(b, loose)
     for k in pairs(b.ranks) do keys[#keys + 1] = tostring(k) end
     table.sort(keys)
     for _, k in ipairs(keys) do
-      local sk = k == 'nightfall' and 'shadowBolt' or k
+      local sk = (k == 'nightfall' or k == 'shadowBoltMax') and 'shadowBolt' or k   -- shadowBoltMax: only from WL.characterRanks
       local s = WL.SPELLS[sk]
       local what = k == 'nightfall' and 'Nightfall (Shadow Trance) Shadow Bolt' or (s and s.name or k)
       if not s then err('A rank for an unknown spell "' .. k .. '"')

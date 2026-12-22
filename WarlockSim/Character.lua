@@ -287,7 +287,7 @@ end
 -- which every build casts), in the sim's order, each with more than one rank; plus 'nightfall' when the build has the
 -- Nightfall talent and casts Shadow Bolt. (custom-builds.js rankableSpells; kept if the engine has it already.)
 WL.ACTION_CASTS = WL.ACTION_CASTS or { bane = { 'baneOfDoom', 'baneOfAgony' }, shadowTrance = { 'shadowBolt' }, lifeTapPet = { 'lifeTap' }, lifeTapBelow = { 'lifeTap' },
-  lifeTapNeed = { 'lifeTap' }, wrackDots = { 'wrack' }, multiDot = { 'curseOfElements', 'corruption', 'baneOfAgony', 'immolate', 'siphonLife' }, shadowburnSnF = { 'shadowburn' },
+  lifeTapNeed = { 'lifeTap' }, wrackDots = { 'wrack' }, shadowBoltMax = {}, multiDot = { 'curseOfElements', 'corruption', 'baneOfAgony', 'immolate', 'siphonLife' }, shadowburnSnF = { 'shadowburn' },
   conflagrateSnF = { 'conflagrate' }, conflagrateExpire = { 'conflagrate' }, shadowBoltSpread = { 'shadowBolt' }, isbUpkeep = { 'shadowBolt' }, deathCoilFinisher = { 'deathCoil' },
   searingPainBrand = { 'searingPain' }, soulFireShards = { 'soulFire' }, searingPainExecute = { 'searingPain' }, searingPainDecimation = { 'searingPain' },
   activateTrinket = {}, swapToImp = {}, swapToSuccubus = {} }
@@ -350,6 +350,8 @@ function WL.characterRanks(b, known, cfg, level)
   end
   for _, k in ipairs(WL.SPELL_ORDER) do if WL.SPELL_RANKS[k] then cap(k, k) end end
   cap('nightfall', 'shadowBolt')
+  casts.shadowBoltMax = WL.castsBoltMax(b)                      -- sim v289: "Shadow Bolt (highest rank)" beside a low-rank one
+  if casts.shadowBoltMax then cap('shadowBoltMax', 'shadowBolt') end
   if #lower > 0 then
     notes[1] = 'Cast at the highest rank you know (your spell book): ' .. table.concat(lower, ', ') .. '. Learn the higher rank and press Sim again to see it.'
   end

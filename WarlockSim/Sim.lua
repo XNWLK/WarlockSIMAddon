@@ -274,7 +274,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local c = tbl[k].cast
     if k == 'soulFire' then
       if buff('decimation') then c = c * (1 - tv('decimation', 'sfCastRedPct') / 100) end
-    elseif k == 'shadowBolt' then
+    elseif k == 'shadowBolt' or k == 'shadowBoltMax' then
       local e = buffs.shadowTrance
       if e ~= nil and e > S.t + EPS then c = 0 end
     end
@@ -855,7 +855,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       while j >= 1 and list[j].t > x.t do list[j + 1] = list[j]; j = j - 1 end
       list[j + 1] = x
     end
-    TL = { list = list, i = 1, turn = false, wake = nil }
+    TL = { list = list, i = 1, turn = false, wake = nil, hold = 0 }
   end
   local xdots, xdeb = {}, {}
   for ti0 = 2, NT do xdots[ti0] = {}; xdeb[ti0] = {} end
@@ -1579,7 +1579,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local amt = (s.base + s.coef * spNow(e)) * e.directMult * liveMultX(key, ti, false) * (eureka and eurekaMult(key, false) or 1)
       local execute = S.targetHpPct < executePct
       -- Sim v230: Decimation's +3 / 6% damage at any boss health; only the Soul Fire buff needs the execute phase.
-      if (key == 'shadowBolt' or key == 'searingPain') and tv('decimation') ~= 0 then
+      if (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and tv('decimation') ~= 0 then
         amt = amt * addOp0(key, tv('decimation', 'dmgPct')); if execute then buffs.decimation = S.t + 10 end
       end
       amt = amt * vulnMult(s.school, ti, false, key)
@@ -1588,7 +1588,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if TR.revRoll and not rev then TR.revRoll(crit) end
       if crit then amt = amt * e.critMult end
       deal(rk, amt, crit, false, ti)
-      if key == 'shadowBolt' and crit and tv('improvedShadowBolt') ~= 0 then xdeb[ti].isb = S.t + 12 end
+      if (key == 'shadowBolt' or key == 'shadowBoltMax') and crit and tv('improvedShadowBolt') ~= 0 then xdeb[ti].isb = S.t + 12 end
       if DM.CC_STUN ~= 0 and key == 'soulFire' then DM.ccStun(ti, DM.CC_STUN) end   -- sim v248: Pyroclasm
       if DM.CC_DAZE ~= 0 and key == 'conflagrate' then DM.ccDaze(ti) end           -- sim v248: Aftermath's daze
     end
@@ -1681,7 +1681,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local amt = (s.base + s.coef * sp) * e.directMult * liveMult(key, false) * (eureka and eurekaMult(key, false) or 1)
     if key == 'incinerate' and dotLeft('immolate') > 0 then amt = amt * (1 + s.immolateBonusPct / 100) end
     local execute = S.targetHpPct < executePct
-    if (key == 'shadowBolt' or key == 'searingPain') and tv('decimation') ~= 0 then
+    if (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and tv('decimation') ~= 0 then
       amt = amt * addOp0(key, tv('decimation', 'dmgPct'))
       if execute then buffs.decimation = S.t + 10 end   -- sim v230: the damage at any boss health, the Soul Fire buff only below the execute line
     end
@@ -1693,7 +1693,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if crit then amt = amt * e.critMult end
     deal(key, amt, crit, false)
     if crit and NTRK > 0 then TR.critDone() end                 -- Weakness Analyzer ends on a direct crit
-    if key == 'shadowBolt' and crit and tv('improvedShadowBolt') ~= 0 then buffs.isb = S.t + 12 end
+    if (key == 'shadowBolt' or key == 'shadowBoltMax') and crit and tv('improvedShadowBolt') ~= 0 then buffs.isb = S.t + 12 end
     if key == 'searingPain' and tv('demonicBrand') ~= 0 and P then
       buffs.brand = S.t + cfg.demonicBrand.duration; S.brandCharges = tv('demonicBrand', 'charges')
     end
@@ -1915,7 +1915,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local s, e = SPELLS[key], tbl[key]
     local rk = (target or 0) > 1 and xkey(target, key) or key
     local castT, gcdT = castTime(key), gcd()
-    local instantTrance = key == 'shadowBolt' and buff('shadowTrance')
+    local instantTrance = (key == 'shadowBolt' or key == 'shadowBoltMax') and buff('shadowTrance')
     local nfc = instantTrance and e.nf ~= nil                   -- sim v238: cast at the build's Nightfall rank
     if nfc then e = e.nf; s = e.spell end
     local paid = effectiveCost(key)
@@ -2166,7 +2166,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local sp = P.c.spell
     local hasCd = sp.cd and sp.cd ~= 0
     if hasCd and P.lashReady > S.t + EPS then push({ seq = 0, t = P.lashReady, o = 2, type = 'petAct', gen = P.gen }); return end
-    if P.mana < sp.cost then
+    if P.mana + 1e-6 < sp.cost then
       local wait = P.regen > 0 and max(0.1, (sp.cost - P.mana) / P.regen) or dur   -- its own regen (with Pimgib's Collar)
       res.petOomTime = res.petOomTime + min(wait, dur - S.t)
       push({ seq = 0, t = S.t + wait, o = 2, type = 'petAct', gen = P.gen }); return
@@ -2557,7 +2557,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     else
       amt = (s.base + s.coef * spNow(e)) * e.directMult * lmult(key, ti, false)
       if key == 'incinerate' and not noImmolate and dotLeft('immolate') > 0 then amt = amt * (1 + s.immolateBonusPct / 100) end
-      if (key == 'shadowBolt' or key == 'searingPain') and tv('decimation') ~= 0 then amt = amt * addOp0(key, tv('decimation', 'dmgPct')) end   -- at any health (sim v230)
+      if (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and tv('decimation') ~= 0 then amt = amt * addOp0(key, tv('decimation', 'dmgPct')) end   -- at any health (sim v230)
     end
     return hitChance(key, ti) * amt * expVuln(s.school, ti, s.kind == 'channel', key) * expCrit(e.critPct, e.critMult)
   end
@@ -2626,7 +2626,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if key == 'immolate' and ti <= 1 and f == 'incinerate' then
       value = value + hit * up / occupies('incinerate') * expCast('incinerate', 0, true) * SPELLS.incinerate.immolateBonusPct / 100
     end
-    local sbKey = (tbl.shadowBolt and (indexOf(ROT, 'shadowTrance') or (f and f == 'shadowBolt'))) and 'shadowBolt' or nil
+    local sbKey = (tbl.shadowBolt and (indexOf(ROT, 'shadowTrance') or f == 'shadowBolt' or f == 'shadowBoltMax')) and 'shadowBolt' or nil
     if NIGHTFALL[key] and tv('nightfall') ~= 0 and sbKey then
       local procTicks = 0
       for j = 1, nTicks do if (times and times[j] or tL + j * s.tickEvery) <= dur - g + EPS then procTicks = procTicks + 1 end end
@@ -2695,14 +2695,21 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   -- Casts the next due timeline entry (true = handled). Sets TL.wake = when the timeline needs the caster next.
   timelineStep = function()
-    TL.wake = nil
+    TL.wake = nil; TL.hold = 0                             -- hold = 1: the due entry waits for health (sim v289)
     while TL.i <= #TL.list do
       local e = TL.list[TL.i]
       local k = e.k
       if e.t > dur - EPS then TL.i = #TL.list + 1; break end
       if S.t + EPS < e.t then TL.wake = e.t; return false end
-      if k == 'lifeTap' then TL.i = TL.i + 1; lifeTap(); return true end
-      if not tbl[k] or not has(k) or (SPELLS[k].talent and tv(SPELLS[k].talent) == 0) or not tlUsable(k) then
+      -- Sim v289: a Life Tap or Hellfire you do not have the health for waits (the priority goes on) until the next entry is due; then it is skipped.
+      local short
+      if k == 'lifeTap' then short = not canTap() else short = tbl[k] and DM.inRange(k) and ready(k) and not healthOk(k) end
+      if short then
+        local nx = TL.list[TL.i + 1]
+        if not (nx and nx.t <= S.t + EPS) then TL.hold = 1; TL.wake = nx and nx.t or nil; return false end
+        TL.i = TL.i + 1
+      elseif k == 'lifeTap' then TL.i = TL.i + 1; lifeTap(); return true
+      elseif not tbl[k] or not has(k) or (SPELLS[k].talent and tv(SPELLS[k].talent) == 0) or not tlUsable(k) then
         TL.i = TL.i + 1
       elseif not DM.inRange(k) then TL.i = TL.i + 1                 -- sim v249: out of range: skipped
       elseif not ready(k) then TL.wake = cds[k]; return false
@@ -2723,7 +2730,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 
   local function decide()
     if S.t >= dur - EPS then return end
-    if HAV ~= 0 and not buff('havoc') and DM.inRange('baneOfHavoc') then   -- 2 targets: Bane of Havoc on the second one (sim v249: in range)
+    -- 2 targets: Bane of Havoc on the second one (sim v249: in range; sim v289: only with the mana for it, Life Tap first; without the health
+    -- for that the priority goes on)
+    if HAV ~= 0 and not buff('havoc') and DM.inRange('baneOfHavoc') and (S.mana >= tbl.baneOfHavoc.cost or canTap()) then
+      if S.mana < tbl.baneOfHavoc.cost then TR.popForBoom('lifeTap'); lifeTap(); return end
       -- Patch of 2026-11-10: it takes a global cooldown (before: off the GCD, the in-game bug the patch fixed).
       local hg = gcd()
       S.mana = S.mana - tbl.baneOfHavoc.cost; buffs.havoc = S.t + SPELLS.baneOfHavoc.duration
@@ -2745,7 +2755,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local fit = (TL and not TL.turn and TL.wake ~= nil) and TL.wake or nil
     local key, index, target = pickAction(nil, fit)
     if TL and TL.turn then TL.turn = false end
-    if not key and TL and TL.wake ~= nil and TL.wake > S.t + EPS then res.idle = res.idle + (TL.wake - S.t); scheduleDecide(TL.wake); return end
+    if not key and TL and TL.hold == 0 and TL.wake ~= nil and TL.wake > S.t + EPS then res.idle = res.idle + (TL.wake - S.t); scheduleDecide(TL.wake); return end
     if not key and MV and fight.lifeTapWhileMoving and S.mana < stats.maxMana - EPS and canTap() then lifeTap(true); return end
     if not key then res.idle = res.idle + 0.1; scheduleDecide(S.t + 0.1); return end
     if key == 'lifeTap' then TR.popForBoom('lifeTap'); lifeTap(); return end   -- popForBoom: sim v237
@@ -2783,7 +2793,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       S.busyUntil = S.t; scheduleDecide(max(S.t, S.gcdReady)); return
     end
     -- A priority channel in a timeline gap ends when the next timeline entry is due.
-    if TL and TL.i <= #TL.list and TL.list[TL.i].t <= S.t + EPS and not c.tl then
+    if TL and not c.tl and TL.i + TL.hold <= #TL.list and TL.list[TL.i + TL.hold].t <= S.t + EPS then   -- + hold: sim v289
       S.channel = nil; res.clipped = res.clipped + 1
       local r = row(ev.key); r.castTime = r.castTime - (c.finish - S.t)
       S.busyUntil = S.t; scheduleDecide(S.t); return

@@ -175,7 +175,7 @@ local function currentKey(asYouAre)
     end
     local parts = {}
     local build = WL.characterBuildNow(ch)
-    if build then parts[#parts + 1] = WL.encodeBuild(build) end
+    if build then parts[#parts + 1] = WL.buildKey(build) end
     local snap = copy(WL.settingsSnapshot(WL.cfg))
     snap.gear = nil
     parts[#parts + 1] = WL.jsonEncode(snap)

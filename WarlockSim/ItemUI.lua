@@ -281,7 +281,7 @@ WL.readItemInfo, WL.itemFights = readItem, itemFights     -- also used by the nu
 -- number of fights, never stopped early (only the other side of a comparison stops), each fight with its fixed seed and
 -- length (WL.fightParams). The key holds all of them, the settings with the gear numbers read off your sheet and the
 -- worn effects included; a run kept under it is the very run the other would play.
-function WL.baseRunKey(build, cfg, race, n) return n .. race .. WL.encodeBuild(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg) end
+function WL.baseRunKey(build, cfg, race, n) return n .. race .. WL.buildKey(build) .. WL.jsonEncode(WL.settingsSnapshot(cfg)) .. WL.fxKey(cfg) end
 function WL.sharedBaseRun(key) return bases.key == key and bases[''] or nil end
 function WL.keepBaseRun(key, res)
   if bases.key ~= key then bases = { key = key } end
