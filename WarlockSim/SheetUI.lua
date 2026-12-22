@@ -41,6 +41,8 @@ local function enabled() return WL.db ~= nil and WL.db.options.sheetNumbers ~= f
 -- the numbers over each item (Xn, 2026-11-21: a setting to turn them off): off = only the total over your character,
 -- and no fights are played for the items
 local function itemsOn() return WL.db ~= nil and WL.db.options.sheetItems ~= false end
+-- a sim of yours, or one that only gives way to yours (your bags, a loot roll): this work comes after both
+local function busy() return WL.jobRunning() or WL.jobGivesWay() ~= nil end
 local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
 local function sheetOpen() return PaperDollFrame ~= nil and PaperDollFrame.IsVisible ~= nil and PaperDollFrame:IsVisible() and true or false end
 
@@ -357,13 +359,13 @@ local function look()
   if pending and key == state.key and demonAway() then
     pending = false
     local t = GetTime and GetTime() or 0
-    if not WL.backgroundRunning() and not WL.jobRunning() and not inCombat() and (t - lastRead >= 5 or t < lastRead) then
+    if not WL.backgroundRunning() and not busy() and not inCombat() and (t - lastRead >= 5 or t < lastRead) then
       lastRead = t
       WL.doReadCharacter()
       key = currentKey()
     end
   end
-  if pending and not WL.backgroundRunning() and not WL.jobRunning() and not inCombat() and key ~= failedKey then
+  if pending and not WL.backgroundRunning() and not busy() and not inCombat() and key ~= failedKey then
     start(key)
     key = currentKey()
   end
@@ -391,6 +393,7 @@ local function attach()
     since = 1                                               -- at the next frame
     if WL.wakeJobs then WL.wakeJobs() end                   -- work that rested goes on
   end)
+  WL.perfWatch('sheet', watcher, function() return since == 0 end)   -- /wsim perf
 end
 events:RegisterEvent('PLAYER_LOGIN'); events:RegisterEvent('PLAYER_REGEN_ENABLED')
 events:RegisterEvent('PLAYER_EQUIPMENT_CHANGED'); events:RegisterEvent('SPELLS_CHANGED'); events:RegisterEvent('UNIT_PET')
@@ -400,6 +403,7 @@ events:SetScript('OnEvent', function(_, event, unit)
   if not watcher then attach() end                          -- the sheet's frame was not there yet, or it was a fight
   keyDirty()
 end)
+WL.perfWatch('sheet', events)
 attach()
 
 -- Kept per character between sessions: after a /reload or a login the numbers are there at once, and are only worked

@@ -363,7 +363,7 @@ function WL.encodeBuild(b)
     o.tl = WL.jsonArray()
     for i = 1, #b.timeline do o.tl[i] = WL.jsonArray({ floor(b.timeline[i].t * 100 + 0.5) / 100, b.timeline[i].k }) end
   end
-  local p = WL.cleanParams(b.params, b.rotation)
+  local p = WL.cleanParams(b.params, WL.actionsInUse(b))
   if p then o.p = p end
   if type(b.rules) == 'table' and #b.rules > 0 then           -- rules, groups and variables of the build's own
     o.rules = WL.jsonArray()
@@ -391,6 +391,9 @@ function WL.decodeBuild(code)
               sacrifice = type(o.sacrifice) == 'string' and o.sacrifice or nil, oil = type(o.oil) == 'string' and o.oil or 'none', rotation = {} }
   local migrated
   b.talents, migrated = WL.migrateTalents(o.talents)
+  local gone = 0                                             -- sim v288: talents (and timeline spells, below) that do not exist are left out
+  for k, v in pairs(b.talents) do if not WL.TALENT_BY_KEY[k] or not (v > 0) then b.talents[k] = nil; gone = gone + 1 end end
+  if gone > 0 then migrated[#migrated + 1] = gone .. ' unknown talent' .. (gone > 1 and 's' or '') .. ' left out' end
   if #migrated > 0 then b.migrated = migrated end              -- what a patch changed in this build
   if type(o.g) == 'string' and o.g ~= '' then b.gearOf = sub(o.g, 1, 40) end   -- sim v232: the build it came from (the website's gear list)
   if type(o.rotation) == 'table' then
@@ -403,7 +406,8 @@ function WL.decodeBuild(code)
     b.timeline = {}
     for i = 1, #o.tl do
       local x = o.tl[i]
-      if type(x) == 'table' and tostring(x[2]) ~= 'shadowBoltR2' then b.timeline[#b.timeline + 1] = { t = tonumber(x[1]) or 0, k = tostring(x[2]) } end
+      local t = type(x) == 'table' and (x[1] == NULL and 0 or tonumber(x[1])) or nil
+      if t and isNum(t) and WL.SPELLS[tostring(x[2])] then b.timeline[#b.timeline + 1] = { t = t, k = tostring(x[2]) } end
     end
   end
   if type(o.rules) == 'table' then

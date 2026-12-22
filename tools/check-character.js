@@ -826,6 +826,21 @@ do
   line = WL.talentHitCrit(nil, nil)
   check(line:find('no hit or crit', 1, true), 'no talents read: ' .. line)
 end
+-- an elixir for one school (Shadow Power, Fire Power): named as the sim's own it goes off the gear's Shadow / Fire spell power,
+-- not named (as the reader leaves it) it stays in the numbers
+for _, x in ipairs({ { shadowPower = true }, { firePower = true }, { shadowPower = true, firePower = true } }) do
+  local cfg = WL.copy(WL.DEFAULT_CONFIG)
+  for _, l in ipairs({ 'buffs', 'consumables' }) do for _, e in pairs(cfg[l]) do e.on = false end end
+  for k in pairs(x) do cfg.consumables[k].on = true end
+  cfg.gear = { sp = 300, shadowSp = 33, fireSp = 12, hitPct = 3, critPct = 5, critIncludesAll = false, hastePct = 0, pierce = 0, spellPen = 0, int = 100, spi = 50, sta = 100, mp5 = 0 }; cfg.extra = {}
+  local s = WL.computeStats({ talents = {}, oil = 'none', rotation = {} }, 'human', cfg)
+  local sheet = { int = s.int, spi = s.spi, sta = s.sta, sp = s.sp, spShadow = s.sp + s.schoolSp.shadow, spFire = s.sp + s.schoolSp.fire, hit = 3, crit = s.critPct, haste = 0, mp5 = 0, pierce = 0, spellPen = 0 }
+  local st = { raceKey = 'human', talents = {}, buffs = {}, consumables = x, hitHasSuppression = true }
+  local g = WL.gearFromSheet(sheet, st, nil)
+  n = n + 1; if math.abs(g.shadowSp - 33) > 1e-3 or math.abs(g.fireSp - 12) > 1e-3 or math.abs(g.sp - 300) > 1e-3 then bad[#bad + 1] = 'elixir of one school taken off: ' .. g.sp .. ' / ' .. g.shadowSp .. ' / ' .. g.fireSp end
+  st.consumables = {}; g = WL.gearFromSheet(sheet, st, nil)
+  n = n + 1; if math.abs(g.shadowSp - 33 - (x.shadowPower and 40 or 0)) > 1e-3 or math.abs(g.fireSp - 12 - (x.firePower and 10 or 0)) > 1e-3 then bad[#bad + 1] = 'elixir of one school left in: ' .. g.shadowSp .. ' / ' .. g.fireSp end
+end
 return n .. '|' .. table.concat(bad, '\\n')
 `);
 const [n, bad] = out.split('|');

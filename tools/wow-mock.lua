@@ -158,6 +158,7 @@ function UnitClass() return 'Warlock', MOCK.class or 'WARLOCK' end
 function UnitRace() return 'Orc', 'Orc' end
 function UnitName(u) local x = MOCK.units[u]; return x and x.name or 'Tester' end
 function GetRealmName() return 'Mock' end
+function GetLocale() return 'enUS' end
 function UnitLevel() return MOCK.level or 60 end
 function UnitStat(_, i) local v = ({ 60, 62, 430, 420, 260 })[i]; return v - 30, v, 30, 0 end
 function GetSpellBonusDamage(school) return 712 + (school == 6 and 21 or 0) end

@@ -673,6 +673,211 @@ local function usable(e)
   end
   return true
 end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- progress: of every kill with your DPS and its sim a few numbers stay, also when the kill itself has dropped out. Not of a
+-- fight too short to judge (SHORT): luck alone decides its percentage, and it would stay the best for good.
+-- ---------------------------------------------------------------------------------------------------------------------
+-- WarlockSimDB.chars[you].progress[i], oldest first: { name, at, sec, dps, sim, real, commit }
+--   dps = yours, sim = the sim's with your Raid setup, real = the sim's with only the buffs you really had (the same as sim:
+--   everything ticked was on you; nil: no second number), commit = the sim's rules it was simmed with. A kill is known by its boss and its time.
+local PER_BOSS, ALL_BOSSES = 30, 1000
+local TREND_KILLS, TREND_POINTS = 5, 3   -- the latest kill against up to 5 before it; less than 3 points is no change (luck)
+
+local function upTo(v, most) v = num(v); if v and v > 0 and v <= most then return v end; return nil end
+local function hundredths(v) v = num(v); return v and floor(v * 100 + 0.5) / 100 end
+local function goodRecord(r)                                 -- a clean copy, or nil
+  if type(r) ~= 'table' then return nil end
+  local x = { name = plain(r.name, 'string'), at = upTo(r.at, 4e9), sec = upTo(r.sec, 1e6), dps = upTo(r.dps, 1e7), sim = upTo(r.sim, 1e7), real = upTo(r.real, 1e7), commit = plain(r.commit, 'string') }
+  if x.name and x.name ~= '' and x.at and x.dps and x.sim and not (x.sec and x.sec < SHORT) then return x end
+  return nil
+end
+local function tooShort(e) local s = num(e.seconds); return s ~= nil and s < SHORT end
+-- The record of a kill, also of one nobody has looked through yet; nil without your DPS or its sim, or when it was too short.
+function HI.recordOf(e)
+  if type(e) ~= 'table' or e.v ~= 1 or type(e.sim) ~= 'table' or tooShort(e) then return nil end
+  local real = type(e.real) == 'table' and (e.real.same == true and e.sim.dps or e.real.dps) or nil
+  return goodRecord({ name = e.name, at = e.at, sec = hundredths(e.seconds), dps = hundredths(e.dps), sim = hundredths(e.sim.dps),
+                      real = hundredths(real), commit = e.sim.commit })
+end
+local function share(r) return 100 * r.dps / r.sim end
+-- Oldest first, and not too many: the oldest go, but never the best percentage or the most DPS on a boss.
+local function thin(list)
+  table.sort(list, function(a, b) if a.at ~= b.at then return a.at < b.at end; return a.name < b.name end)
+  if #list <= PER_BOSS then return list end
+  local bosses, by, total = {}, {}, #list
+  for i = 1, #list do
+    local r = list[i]
+    local b = by[r.name]
+    if not b then b = {}; by[r.name] = b; bosses[#bosses + 1] = b end
+    b[#b + 1] = r
+  end
+  local function drop(b)
+    local p, d, at = 1, 1, 1
+    for i = 2, #b do
+      if share(b[i]) > share(b[p]) then p = i end
+      if b[i].dps > b[d].dps then d = i end
+    end
+    while at < #b and (at == p or at == d) do at = at + 1 end
+    table.remove(b, at)
+    total = total - 1
+  end
+  for i = 1, #bosses do while #bosses[i] > PER_BOSS do drop(bosses[i]) end end
+  while total > ALL_BOSSES do                                -- from the boss with the most kills
+    local most = bosses[1]
+    for i = 2, #bosses do if #bosses[i] > #most then most = bosses[i] end end
+    drop(most)
+  end
+  local out = {}
+  for i = 1, #bosses do for j = 1, #bosses[i] do out[#out + 1] = bosses[i][j] end end
+  table.sort(out, function(a, b) if a.at ~= b.at then return a.at < b.at end; return a.name < b.name end)
+  return out
+end
+-- Records from anywhere made into one good list: broken ones out, each kill once (the one with a second number, else the first).
+function HI.tidyRecords(raw)
+  local list, at = {}, {}
+  for _, x in pairs(raw) do
+    local r = goodRecord(x)
+    if r then
+      local id = r.at .. '|' .. r.name
+      local n = at[id]
+      if not n then n = #list + 1; at[id] = n; list[n] = r
+      elseif r.real and not list[n].real then list[n] = r end
+    end
+  end
+  return thin(list)
+end
+-- The records of your character. Looked through once after each start, with the kills that are saved (each is known by its
+-- time, so none comes twice). The very first time also the kills of the entries that became this one (WarlockSimDB.charsOld).
+local checkedRecords
+local function records(again)
+  local s = WL.charStore and WL.charStore(true)
+  if not s then return nil end
+  if again or type(s.progress) ~= 'table' or s.progress ~= checkedRecords then
+    local all = {}
+    local function kills(list) for _, e in pairs(tableOr(list)) do all[#all + 1] = HI.recordOf(e) end end
+    for _, r in pairs(tableOr(s.progress)) do all[#all + 1] = r end
+    kills(s.history)
+    if type(s.progress) ~= 'table' then
+      local me = WL.charKey()
+      for key, old in pairs(tableOr(WL.db.charsOld)) do
+        if type(key) == 'string' and key:match('^[^%- ]*') == me and type(old) == 'table' then kills(old.history) end
+      end
+    end
+    s.progress = HI.tidyRecords(all)
+    checkedRecords = s.progress
+  end
+  return s
+end
+-- A kill was simmed (again, or its second number has come): its own record, new or brought up to date.
+local function record(e)
+  local s, r = records(), HI.recordOf(e)
+  if not (s and r) then return end
+  local list = s.progress
+  for i = 1, #list do if list[i].at == r.at and list[i].name == r.name then list[i] = r; return end end
+  list[#list + 1] = r
+  s.progress = thin(list)
+  checkedRecords = s.progress
+end
+-- What the page shows, the boss killed last first: { name, kills = oldest first { at, seconds, dps, simDps, pct, secondPct,
+-- secondDps }, latest, best, most (the kills with the best percentage and the most DPS), and with two kills or more:
+-- before (the average percentage of the up to 5 kills before the latest), count (how many these are), change, trend }.
+function HI.progress()
+  HI.list()
+  local s, out, by = records(), {}, {}
+  for _, r in ipairs(s and s.progress or {}) do
+    local b = by[r.name]
+    if not b then b = { name = r.name, kills = {} }; by[r.name] = b; out[#out + 1] = b end
+    local k = { at = r.at, seconds = r.sec, dps = r.dps, simDps = r.sim, pct = share(r), secondPct = r.real and 100 * r.dps / r.real, secondDps = r.real }
+    b.kills[#b.kills + 1] = k
+    b.latest = k
+    if not b.best or k.pct > b.best.pct then b.best = k end
+    if not b.most or k.dps > b.most.dps then b.most = k end
+  end
+  for i = 1, #out do
+    local b = out[i]
+    local n = #b.kills
+    if n > 1 then
+      local sum = 0
+      b.count = min(TREND_KILLS, n - 1)
+      for j = n - b.count, n - 1 do sum = sum + b.kills[j].pct end
+      b.before = sum / b.count
+      b.change = floor(b.latest.pct - b.before + 0.5)
+      b.trend = b.change >= TREND_POINTS and 'better' or b.change <= -TREND_POINTS and 'worse' or 'steady'
+    end
+  end
+  table.sort(out, function(a, b) if a.latest.at ~= b.latest.at then return a.latest.at > b.latest.at end; return a.name < b.name end)
+  return out
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- unsimmed: kills that dropped out of the last 10 before they were simmed. They are not shown, only simmed (after the shown
+-- ones, HI.start) for their record, and are then gone. WarlockSimDB.chars[you].unsimmed[i], newest first: a kill with only
+-- what its sim needs, about 4 KB in the saved file.
+-- ---------------------------------------------------------------------------------------------------------------------
+local MAX_UNSIMMED = 25
+local NEEDED = { v = true, name = true, at = true, seconds = true, dps = true, hidden = true, casts = true, snap = true, had = true, sim = true, waiting = true }
+local function wantsReal(e) return e.had ~= nil and not e.had.why and not e.real end
+local function waits(e) return (not e.sim or wantsReal(e)) and e.snap ~= nil and not e.noSim and not e.waiting end
+local function isRecorded(e) return e.sim ~= nil and not wantsReal(e) end
+-- The same table, as its character may still be read once more (laters) or its sim be running.
+local function slim(e)
+  for k in pairs(e) do if not NEEDED[k] then e[k] = nil end end
+  local casts = {}
+  for k, n in pairs(e.casts) do if k:sub(1, 3) == 'id:' then casts[k] = n end end   -- the items you used (realConfig)
+  e.casts = casts
+  if e.sim then e.sim = { dps = e.sim.dps, commit = e.sim.commit, dur = e.sim.dur, busy = e.sim.busy, spells = {}, up = {} } end
+  return e
+end
+local function newestFirst(list)
+  table.sort(list, function(a, b) if a.at ~= b.at then return a.at > b.at end; return a.name < b.name end)
+  for i = #list, MAX_UNSIMMED + 1, -1 do list[i] = nil end
+  return list
+end
+-- Saved ones (raw, from anywhere) made into a good list: broken ones out, each once, none that is among the shown kills or
+-- has its record already.
+function HI.tidyUnsimmed(raw, shown, done)
+  local list, had = {}, {}
+  local function id(e) return e.at .. '|' .. e.name end
+  for i = 1, #shown do had[id(shown[i])] = true end
+  local recorded = {}
+  for i = 1, #done do recorded[id(done[i])] = done[i] end
+  for _, e in pairs(raw) do
+    local ok, use = pcall(usable, e)
+    if ok and use and e.dps and e.dps > 0 and not tooShort(e) and not e.noSim and e.snap and not isRecorded(e) and not had[id(e)] then
+      local r = recorded[id(e)]
+      if not r or (e.sim and not r.real) then had[id(e)] = true; list[#list + 1] = slim(e) end
+    end
+  end
+  return newestFirst(list)
+end
+local checkedUnsimmed
+local function unsimmed()
+  local s = WL.charStore and WL.charStore(true)
+  if not s then return {} end
+  local shown = HI.list()
+  if type(s.unsimmed) ~= 'table' or s.unsimmed ~= checkedUnsimmed then
+    local r = records()
+    s.unsimmed = HI.tidyUnsimmed(tableOr(s.unsimmed), shown, r.progress)
+    checkedUnsimmed = s.unsimmed
+  end
+  return s.unsimmed
+end
+-- A kill drops out of the last 10: kept when it has your DPS, was long enough for a record and its sim is still to come.
+local function dropped(e)
+  if not (e.dps and e.dps > 0 and e.snap) or tooShort(e) or e.noSim or isRecorded(e) then return end
+  local list = unsimmed()
+  list[#list + 1] = slim(e)
+  newestFirst(list)
+end
+-- It has its record now, or it can never get one.
+local function forget(e)
+  local list = unsimmed()
+  for i = #list, 1, -1 do
+    if list[i] == e then table.remove(list, i); contexts[e.snap] = nil end
+  end
+end
+
 local checkedList
 function HI.list()
   local s = WL.charStore and WL.charStore(true)
@@ -689,6 +894,8 @@ function HI.list()
     end
     s.history = good
     checkedList = good
+    local ok, err = pcall(records, true)                     -- before a kill can drop out: each that is simmed has its record
+    if not ok then HI.lastError = tostring(err) end
   end
   return s.history
 end
@@ -751,7 +958,7 @@ local function store(w, meter, why)
   local list, at = HI.list(), 1
   while list[at] and list[at].at > e.at do at = at + 1 end   -- newest first, also when an earlier one had to wait longer
   table.insert(list, at, e)
-  while #list > MAX_KILLS do table.remove(list) end
+  while #list > MAX_KILLS do dropped(table.remove(list)) end
   changed()
   return e
 end
@@ -913,6 +1120,7 @@ for _, ev in ipairs({ 'UNIT_SPELLCAST_SENT', 'UNIT_SPELLCAST_START', 'UNIT_SPELL
                       'UNIT_SPELLCAST_SUCCEEDED', 'UNIT_SPELLCAST_CHANNEL_START', 'UNIT_SPELLCAST_CHANNEL_STOP' }) do
   if frame.RegisterUnitEvent then frame:RegisterUnitEvent(ev, 'player') else frame:RegisterEvent(ev) end
 end
+WL.perfWatch('history', frame)                               -- /wsim perf
 WL.logoutHooks[#WL.logoutHooks + 1] = function()             -- a reload while kills wait for the meter: kept without it
   for i = 1, #queue do pcall(store, queue[i], queue[i].meter, METER_LATE) end
   queue = {}
@@ -921,12 +1129,13 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- the sim of the kills
 -- ---------------------------------------------------------------------------------------------------------------------
-local function wantsReal(e) return e.had ~= nil and not e.had.why and not e.real end
-local function waits(e) return (not e.sim or wantsReal(e)) and e.snap ~= nil and not e.noSim and not e.waiting end
+-- How many kills wait for their sim, and how many of these are not among the last 10 any more.
 function HI.pending()
-  local n, list = 0, HI.list()
+  local n, more, list = 0, 0, HI.list()
   for i = 1, #list do if waits(list[i]) then n = n + 1 end end
-  return n
+  list = unsimmed()
+  for i = 1, #list do if waits(list[i]) then more = more + 1 end end
+  return n + more, more
 end
 local function simFights() return max(10, min(SIM_FIGHTS, floor(tonumber(WL.db.options.fights) or SIM_FIGHTS))) end
 
@@ -949,36 +1158,57 @@ function HI.start(wait)
   if not WL.db then return false, 'Not ready yet.' end
   if inCombat() then return false, 'You are in combat: your kills are simmed after the fight.' end
   if WL.jobRunning() then return false, 'A sim is running: wait for it or press Stop.' end
-  local todo, list = {}, HI.list()
-  for i = 1, #list do
-    local e = list[i]
-    if waits(e) then
-      local C, err = contextOf(e)
-      if C then
-        local errs = WL.validateBuild(C.build, true)
-        if #errs > 0 then C, err = nil, errs[1] end
-      end
-      if C then todo[#todo + 1] = e else e.noSim = 'This kill could not be simmed: ' .. tostring(err) end
-    end
-  end
-  if #todo == 0 then return false, 'No kill waits for its sim.' end
+  if HI.pending() == 0 then return false, 'No kill waits for its sim.' end
+  local list, runs = HI.list(), {}
   -- each kill: the sim with your Raid setup, then the one with only what was on you - unless both are the same
-  local runs = {}
-  for i = 1, #todo do
-    local e = todo[i]
+  local function prepare(e)
+    local C, err = contextOf(e)
+    if C then
+      local errs = WL.validateBuild(C.build, true)
+      if #errs > 0 then C, err = nil, errs[1] end
+    end
+    if not C then e.noSim = 'This kill could not be simmed: ' .. tostring(err); return end
     if not e.sim then runs[#runs + 1] = { e = e } end
     if wantsReal(e) then
-      local ok, cfg, d = pcall(realConfig, e, contextOf(e).cfg, contextOf(e).other)
+      local ok, cfg, d = pcall(realConfig, e, C.cfg, C.other)
       if not ok then HI.lastError = tostring(cfg); e.real = { why = 'what was on you could not be worked out.' }
-      elseif #d.missing == 0 and #d.extra == 0 and not d.world then e.real = { same = true, open = d.open, other = d.other }
+      elseif #d.missing == 0 and #d.extra == 0 and not d.world then
+        e.real = { same = true, open = d.open, other = d.other }
+        if e.sim then record(e) end                          -- simmed before: only its record is brought up to date
       else runs[#runs + 1] = { e = e, cfg = cfg, d = d } end
     end
   end
+  for i = 1, #list do if waits(list[i]) then prepare(list[i]) end end
+  -- then the kills that are not shown any more, each made ready when its turn comes: first the next one, and how many runs
+  -- all of them take at most
+  local tried = {}
+  local function more()
+    local first, count = nil, 0
+    for _, e in ipairs(unsimmed()) do
+      if waits(e) and not tried[e] then first = first or e; count = count + (e.sim and 0 or 1) + (wantsReal(e) and 1 or 0) end
+    end
+    return first, count
+  end
+  local function prepareMore()                               -- until there is something to sim, or none is left
+    local at = #runs
+    while #runs == at do
+      local e = more()
+      if not e then return end
+      tried[e] = true
+      prepare(e)
+      if not waits(e) and #runs == at then forget(e) end
+    end
+  end
+  if #runs == 0 then prepareMore() end
   if #runs == 0 then changed(); return false, 'No kill waits for its sim.' end
   local n = simFights()
-  local ok = WL.startJob('History: ' .. runs[1].e.name, n * #runs, function(j)
-    j.result.kind, j.result.count = 'history', 0
-    for i = 1, #runs do
+  local ok = WL.startJob('History: ' .. runs[1].e.name, n * (#runs + select(2, more())), function(j)
+    j.result.kind, j.result.count, j.result.ended = 'history', 0, 0   -- ended: runs after which a kill waited no more
+    local i = 0
+    while true do
+      if i == #runs then prepareMore(); j.total = n * (#runs + select(2, more())) end
+      if i == #runs then break end
+      i = i + 1
       local e, second = runs[i].e, runs[i].cfg
       local C = contextOf(e)
       j.label = 'History: ' .. e.name
@@ -1015,6 +1245,8 @@ function HI.start(wait)
       end
       j.done = n * i                                         -- a run that stopped early moves the bar on to the next one
       if not second then j.result.count = j.result.count + 1 end
+      record(e)
+      if not waits(e) then forget(e); j.result.ended = j.result.ended + 1 end   -- one that is not shown any more (it may have dropped out just now)
       changed()
     end
   end, false, wait)

@@ -3,6 +3,55 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.21.0
+
+New ways to use the sim. A /reload is enough after updating.
+
+**Sim my bags**
+- A new button on the Items page sims every item in your bags that you can wear against what you wear, and lists them best
+  first. Click an item for the whole answer.
+- A sim you start yourself goes first, and the bags go on after it. In combat they wait.
+- Items with an effect the sim does not play are marked.
+
+**Loot rolls**
+- An item that comes up for a Need / Greed roll is simmed by itself, and the answer stands on the small Sim button beside
+  it ("+12 DPS"). Never in combat: a roll that comes in a fight is simmed right after it. You can switch it off on the
+  Items page.
+
+**What is each buff worth to me?**
+- A new button on Raid setup lists every raid buff, boss debuff and consumable with the DPS it is worth to you: what you
+  would lose without the ones you have ticked, and what you would gain with the others. A flask, oil or food you do not use
+  is compared in place of the one you do. The list says what it cannot compare.
+- The tick boxes show the same numbers in their tooltips until you change your settings or gear.
+
+**History: Progress**
+- A new view beside the last 10 kills: for each boss your latest and best percentage of the sim, your best DPS, and whether
+  your latest kill was better or worse than the ones before. Click a boss for a bar per kill.
+- Every simmed kill leaves its numbers there, also after it drops out of the last 10 (up to 30 kills of each boss, your
+  best ones always). Kills you already have saved are included. It needs the game's damage meter to be on.
+- Kills that drop out of the last 10 before you open History are no longer lost: up to 25 more wait for their sim.
+- Fixed: a kill could stay unsimmed when the window was closed in the middle of a sim.
+
+**Helper bar**
+- Its look can be changed in Options: size (60 to 200%), transparency, and whether it shows only the next spell or one or
+  two more. "Default look" takes it back.
+
+**Help and reports**
+- New players see three short steps to their first result on My DPS.
+- Bug report: a button on the Codes page (or /wsim report) makes a short text to copy and paste into Discord. Names of
+  characters, realms and guilds are taken out.
+- /wsim perf measures for 30 seconds what the addon costs: milliseconds per frame for each part, your frame rate and its
+  memory. Nothing is measured at any other time.
+
+**From the website (its v288)**
+- The worth of hit on My DPS is right close to the hit cap. With less than 2% hit missing it came out too low, with 1% missing
+  only about half; now it counts only the hit that still fits. Further away, and at the cap, nothing changes.
+- Loaded builds: the numbers of a spell line inside a group (such as "below 30% mana") are kept. They were lost after a
+  /reload, so load such a build's code again once.
+- A build code with talents that do not exist loads without them, and the Codes page says how many were left out.
+- Two unusual conditions in builds of your own no longer stop the sim with an error: a filler spell that waits for the Death
+  Coil finisher, and the cast time of a spell you do not have.
+
 ## v0.20.0
 
 A big round of fixes and improvements all over the addon. After this update your character is read afresh, by itself, a few

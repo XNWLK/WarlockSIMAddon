@@ -56,6 +56,8 @@ end
 -- the kills wait for a calm reading of the character, then they are simmed
 function T.start() T.wait(35); return HI.start() end
 function T.pump() local n = 0; while WL.jobRunning() do MOCK.frame(); n = n + 1; assert(n < 500000, 'the job never ends') end end
+-- a clock of its own while fn runs, half a millisecond on at every look: a frame never plays more than a few fights
+function T.slowly(fn) local real, ms = debugprofilestop, 0; debugprofilestop = function() ms = ms + 0.5; return ms end; WL.db.options.speed = 'smooth'; local ok, err = pcall(fn); debugprofilestop = real; WL.db.options.speed = 'auto'; assert(ok, err) end
 function T.has(list, what) for _, x in ipairs(list or {}) do if (x.what or x):find(what, 1, true) then return x end end return nil end
 function T.fact(v, label) for _, x in ipairs(v.facts) do if x.label == label then return x end end return nil end
 function T.row(v, key) for _, x in ipairs(v.spells) do if x.key == key then return x end end return nil end
@@ -198,21 +200,23 @@ step('HI.start: not in combat, not while another sim runs, nothing to do; a stor
   assert(WL.simCharacter() ~= false); ok, why = HI.start(); assert(ok == false and why:find('running'), tostring(why)); WL.cancelJob()
   assert(HI.start() == true and WL.jobRunning()); T.pump(); assert(T.result and T.result.kind == 'history' and T.result.count == 1)
   local e = HI.list()[1]; local s = e.sim; ok, why = HI.start(); assert(ok == false and why and e.sim == s); assert(e.pct and e.better ~= nil)`);
-step('Stop in the middle leaves the rest waiting', `T.clear(); for i = 1, 3 do T.kill('Boss ' .. i, 20, 20000) end; T.wait(35); assert(HI.pending() == 3); WL.db.options.speed = 'smooth'; assert(HI.start())
-  local n = 0; while HI.pending() == 3 do MOCK.frame(); n = n + 1; assert(n < 100000) end; MOCK.frame(); WL.cancelJob(); WL.db.options.speed = 'auto'
+step('Stop in the middle leaves the rest waiting', `T.clear(); for i = 1, 3 do T.kill('Boss ' .. i, 20, 20000) end; T.wait(35); assert(HI.pending() == 3); T.slowly(function() assert(HI.start())
+  local n = 0; while HI.pending() == 3 do MOCK.frame(); n = n + 1; assert(n < 100000) end; MOCK.frame(); WL.cancelJob() end)
   for _, e in ipairs(HI.list()) do assert(not e.noSim) end
   assert(HI.pending() == 2 and HI.list()[1].simDps and not HI.list()[3].simDps and T.err == 'Stopped.', HI.pending()); assert(HI.start()); T.pump(); assert(HI.pending() == 0)`);
 step('a sim of the kills with a wait (the page\'s: in combat, the page not shown) rests and keeps its place; a sim you start takes over, the kills simmed so far stay', `T.clear(); for i = 1, 3 do T.kill('Boss ' .. i, 20, 20000) end; T.wait(35); assert(HI.pending() == 3); WL.db.options.speed = 'smooth'
+  T.slowly(function()                                       -- how fast this computer is plays no part
   local hold = false; assert(HI.start(function() return hold or MOCK.combat == true end) == true and WL.jobRunning())
   local n = 0; while HI.pending() == 3 do MOCK.frame(); n = n + 1; assert(n < 100000) end; MOCK.frame()
   local d = (WL.jobProgress()); MOCK.combat = true; for i = 1, 100 do MOCK.frame() end
   assert(WL.jobPaused() and not WL.jobRunning() and (WL.jobProgress()) == d and HI.pending() == 2, 'fed in combat')
-  T.calm(); MOCK.frame(); assert(WL.jobRunning() and (WL.jobProgress()) > d, 'not taken up after the fight')
+  T.calm(); n = 0; repeat MOCK.frame(); n = n + 1 until not WL.jobRunning() or (WL.jobProgress()) > d or n == 5000; assert(WL.jobRunning() and (WL.jobProgress()) > d, 'not taken up after the fight')
   hold = true; MOCK.frame(); d = (WL.jobProgress()); for i = 1, 100 do MOCK.frame() end; assert((WL.jobProgress()) == d and HI.pending() == 2, 'fed while the page is not shown')
   T.result = nil; assert(WL.simCharacter() ~= false and WL.jobRunning(), 'your sim does not take over'); T.pump(); assert(T.result and T.result.kind ~= 'history', 'yours')
   WL.db.options.speed = 'auto'
   for _, e in ipairs(HI.list()) do assert(not e.noSim) end
-  assert(HI.pending() == 2 and HI.list()[1].simDps and not HI.list()[2].simDps, 'kept: ' .. HI.pending()); hold = false; assert(HI.start(function() return hold end)); T.pump(); assert(HI.pending() == 0 and T.result.kind == 'history')`);
+  assert(HI.pending() == 2 and HI.list()[1].simDps and not HI.list()[2].simDps, 'kept: ' .. HI.pending()); hold = false; assert(HI.start(function() return hold end)); T.pump(); assert(HI.pending() == 0 and T.result.kind == 'history')
+  end)`);
 step('a sim that stops with an error: said on that kill, the others go on; the same error twice', `T.clear(); for i = 1, 3 do T.kill('Boss ' .. i, 8, 9000) end; T.wait(35); local was, n = WL.simulate, 0
   WL.simulate = function(...) n = n + 1; if n ~= 2 then coroutine.yield(); error('made up', 0) end; return was(...) end; T.result = nil; assert(HI.start()); T.pump(); WL.simulate = was
   local l = HI.list(); assert(HI.pending() == 0 and T.result and n == 4, 'reached ' .. n); assert(l[1].noSim and l[2].simDps and not l[2].noSim and l[3].noSim, 'which'); assert(HI.start() == false)
@@ -456,6 +460,127 @@ step('many short fights are spread over the frames: the clock is asked once per 
     for i = 1, 30 do assert(one.dpsList[i] == two.dpsList[i]) end; assert(z.dps == x.dps) end)
   WL.onTick = tick; assert(ok, err)
   assert(WL.simulate(b, 'orc', cfg, { iterations = 2 }).dps > 0, 'outside a job')`);
+// ---- progress: the small record of each simmed kill ----------------------------------------------------------------------
+host.run(`
+-- a simmed kill as it is saved; a record as it is kept
+function T.old(name, at, dps, sim, real) return { v = 1, name = name, at = at, seconds = 60, dps = dps, total = dps and dps * 60, spells = {}, casts = {}, notes = {}, had = real and { buffs = {}, cons = {} } or nil,
+  sim = sim and { dps = sim, dur = 60, busy = 50, spells = {}, up = {}, commit = 'abc' } or nil, real = real and { dps = real } or nil, snap = { ch = { sheet = {}, state = {}, talents = {} }, set = {}, o = {} } } end
+function T.rec(name, at, dps, sim, real) return { name = name, at = at, sec = 60, dps = dps, sim = sim, real = real, commit = 'abc' } end
+function T.boss(name) for _, b in ipairs(HI.progress()) do if b.name == name then return b end end return nil end
+function T.fresh(history, progress) WL.db.charsOld = nil; T.clear(); local s = WL.charStore(true); s.history, s.progress = history, progress; return s end
+`, '@progress');
+step('progress: a kill leaves its record when it is simmed, not before; its second number and a new sim bring the same one up to date', `T.fresh(); WL.cfg = WL.newConfig(); WL.cfg.buffs.fortitude.on = true; WL.cfg.consumables.flaskSupremePower.on = true
+  T.kill('Ragnaros', 8, 12000); T.wait(35); local s = WL.charStore(true); assert(#HI.progress() == 0 and #s.progress == 0, 'before its sim')
+  local seen = {}; local was = HI.onChange; HI.onChange = function() local r = s.progress[1]; if r then seen[#seen + 1] = r.real and 'both' or 'first' end end
+  assert(HI.start()); T.pump(); HI.onChange = was; local e, r = HI.list()[1], s.progress[1]
+  assert(#s.progress == 1 and table.concat(seen, ' ') == 'first both', 'when: ' .. table.concat(seen, ' '))
+  assert(r.name == 'Ragnaros' and r.at == e.at and r.sec == 20 and r.dps == 600 and math.abs(r.sim - e.simDps) < 0.006 and math.abs(r.real - e.real.dps) < 0.006 and r.commit == WL.SIM_COMMIT, WL.jsonEncode(r))
+  local n = 0; for _ in pairs(r) do n = n + 1 end; assert(n == 7, 'more than a few numbers')
+  local b = T.boss('Ragnaros'); assert(#b.kills == 1 and math.abs(b.latest.pct - e.pct) < 0.01 and math.abs(b.latest.secondPct - e.real.pct) < 0.01 and b.best == b.latest and b.trend == nil and b.change == nil, 'a claim from one kill')
+  e.sim, e.simDps, e.real = nil, nil, nil; r.sim = 1; assert(HI.start()); T.pump(); assert(#s.progress == 1 and math.abs(s.progress[1].sim - e.simDps) < 0.006 and s.progress[1].real, 'simmed again')
+  -- no DPS of yours: nothing to compare
+  MOCK.meter = { off = true, sessions = {} }; T.kill('Garr', 8); assert(T.start()); T.pump(); assert(HI.list()[1].simDps and #s.progress == 1, 'without your DPS'); WL.cfg = WL.newConfig(); T.clear()`);
+step('progress: filled once from the kills saved, also those of the entries of old; again at the next start: no doubles', `local s = T.fresh({ T.old('B', 3000, 500, 600, 550), T.old('A', 2000, 480, 600), T.old('C', 1500, 480), T.old('D', 1400, nil, 600), 'broken' })
+  WL.db.charsOld = { ['Tester-'] = { history = { T.old('A', 2000, 480, 600), T.old('A', 1000, 300, 600) } }, ['Tester-Camwow EU5 (2)'] = { history = { T.old('A', 900, 330, 600), 7, { v = 1 } } }, ['Testerina-'] = { history = { T.old('A', 800, 1, 600) } }, Tester = 5, [3] = {} }
+  HI.list(); local function ats() local o = {}; for i, r in ipairs(s.progress) do o[i] = r.name .. r.at end; return table.concat(o, ' ') end
+  assert(ats() == 'A900 A1000 A2000 B3000', 'filled: ' .. ats()); assert(s.progress[4].real == 550 and s.progress[4].commit == 'abc')
+  for i = 1, 2 do s.history, s.progress = WL.copy(s.history), WL.copy(s.progress); HI.progress(); assert(ats() == 'A900 A1000 A2000 B3000', 'again: ' .. ats()) end
+  -- the entries of old count the first time only; a kill simmed by an older version in between is added
+  WL.db.charsOld['Tester-'].history[3] = T.old('Z', 1, 1, 1); s.history = { T.old('E', 4000, 100, 200) }; s.progress = WL.copy(s.progress); HI.list(); assert(ats() == 'A900 A1000 A2000 B3000 E4000', ats())
+  local l = HI.progress(); assert(#l == 3 and l[1].name == 'E' and l[2].name == 'B' and l[3].name == 'A' and #l[3].kills == 3, 'the boss killed last first')
+  for i = 1, 12 do table.insert(s.history, 1, T.old('F', 5000 + i, 100, 200)) end; s.history = WL.copy(s.history); assert(#HI.list() == 10 and T.boss('E'), 'dropped out of the 10: the record stays'); WL.db.charsOld = nil`);
+step('progress: latest, best with its date, most DPS, the trend (up to 5 before; under 3 points: steady)', `local function go(...) local p = {}; for i, x in ipairs({ ... }) do p[i] = T.rec('A', i * 100, x, 1000) end; T.fresh(nil, p); return T.boss('A') end
+  local b = go(700, 900, 800); assert(b.latest.pct == 80 and b.best.pct == 90 and b.best.at == 200 and b.most.dps == 900 and b.before == 80 and b.count == 2 and b.change == 0 and b.trend == 'steady')
+  b = go(100, 800, 800, 800, 800, 800, 850); assert(b.count == 5 and b.before == 80 and b.change == 5 and b.trend == 'better', 'only the 5 before'); assert(go(800, 830).trend == 'better' and go(800, 820).trend == 'steady' and go(800, 770).trend == 'worse' and go(800, 780).trend == 'steady')
+  b = go(800); assert(b.trend == nil and b.change == nil and b.before == nil)
+  T.fresh(nil, { T.rec('A', 100, 800, 800), T.rec('A', 200, 900, 1000) }); b = T.boss('A'); assert(b.best.at == 100 and b.most.at == 200, 'the most DPS is not the best percentage')`);
+step('progress: 30 of a boss, 1000 in all, the best ones never dropped', `local p = {}; for i = 1, 45 do p[i] = T.rec('A', i, i == 3 and 990 or i == 5 and 2000 or 500 + i, i == 5 and 4000 or 1000) end; p[46] = T.rec('B', 1, 5, 10)
+  local s = T.fresh(nil, p); local b = T.boss('A'); assert(#b.kills == 30 and b.kills[1].at == 3 and b.kills[2].at == 5 and b.kills[3].at == 18 and b.latest.at == 45 and b.best.at == 3 and b.most.at == 5 and #T.boss('B').kills == 1, #b.kills .. ' from ' .. b.kills[3].at)
+  p = {}; for x = 1, 60 do for i = 1, 20 do p[#p + 1] = T.rec('Boss ' .. x, x * 1000 + i, 500, 1000) end end; p[#p + 1] = T.rec('Once', 1, 5, 10)
+  s = T.fresh(nil, p); HI.progress(); assert(#s.progress == 1000 and T.boss('Once') and #HI.progress() == 61, #s.progress .. ' in all'); local least = 99; for _, x in ipairs(HI.progress()) do if x.name ~= 'Once' then least = math.min(least, #x.kills) end end; assert(least >= 16, 'evenly: ' .. least)
+  p = {}; for i = 1, 1100 do p[i] = T.rec('One ' .. i, i, 5, 10) end; s = T.fresh(nil, p); HI.progress(); assert(#s.progress == 1000)`);
+step('progress: broken or hand-edited records: dropped, the good ones stay', `local good = T.rec('A', 100, 500, 1000); local p = { good, 'x', 5, {}, T.rec('A', 'x', 5, 5), T.rec(7, 1, 5, 5), T.rec('', 1, 5, 5), T.rec('A', 1, 0, 5), T.rec('A', 1, 5, 0), T.rec('A', 1, -5, 5), T.rec('A', 1, 0/0, 5), T.rec('A', 1/0, 5, 5), T.rec('A', 1e300, 5, 5), T.rec('A', 1, {}, 5), T.rec('A', 100, 600, 1000),
+    odd = T.rec('B', 200, 500, 1000, 'many'), [99] = T.rec('C', 300, 500, 1000, 900) }; p[90] = T.rec('C', 301, 5, 10); p[90].sec, p[90].commit, p[90].extra = 'long', 5, {}
+  local s = T.fresh(nil, p); local l = HI.progress(); assert(#l == 3 and #s.progress == 4 and #T.boss('A').kills == 1 and not T.boss('B').latest.secondPct and T.boss('C').latest.at == 301 and T.boss('C').latest.seconds == nil, #s.progress)
+  for _, x in ipairs({ 'nothing', 5, true }) do T.fresh('x', x); assert(#HI.progress() == 0 and type(WL.charStore(true).progress) == 'table') end
+  T.fresh(nil, {}); WL.db.charsOld = 'x'; assert(#HI.progress() == 0); T.fresh({ T.old('A', 1, 5, 10) }, nil); WL.db.charsOld = 5; assert(#HI.progress() == 1); WL.db.chars[WL.charKey()] = 7; assert(#HI.progress() == 0); T.fresh()`);
+step('progress: two entries of one character joined: every kill once, also those over the 10', `local real = WL.charStore(true); local db = WL.db; local keep = db.chars
+  local function join(a, b) db.chars, db.charsOld = { ['Tester-'] = a, Tester = b }, nil; return WL.charStore(true) end
+  local function ats(s) local o = {}; for i, r in ipairs(s.progress or {}) do o[i] = r.name .. r.at .. (r.real and '+' or '') end; return table.concat(o, ' ') end
+  local h = {}; for i = 1, 10 do h[i] = T.old('H', 9000 + i, 500, 1000) end
+  local s = join({ progress = { T.rec('A', 1, 5, 10), T.rec('A', 2, 5, 10, 7), 'x' }, history = { T.old('K', 50, 500, 1000) } }, { progress = { T.rec('A', 2, 5, 10), T.rec('A', 3, 5, 10) }, history = h })
+  assert(#s.history == 10 and s.history[10].name == 'H', 'the 10'); assert(ats(s) == 'A1 A2+ A3 K50 H9001 H9002 H9003 H9004 H9005 H9006 H9007 H9008 H9009 H9010', ats(s))
+  local before = ats(s); HI.progress(); assert(ats(WL.charStore(true)) == before, 'after the page')
+  -- no records yet (both of an older version): all kills of both
+  s = join({ history = { T.old('K', 50, 500, 1000) } }, { history = h, progress = 'x' }); assert(s.progress == nil and #s.history == 10); HI.progress(); assert(ats(s):find('^K50 H9001 ') and #s.progress == 11, ats(s))
+  db.chars, db.charsOld = keep, nil; assert(WL.charStore(true) == real); T.fresh()`);
+// ---- the kills that drop out of the last 10 before they are simmed ---------------------------------------------------------
+host.run(`
+function T.late() local o = {}; for i, e in ipairs(WL.charStore(true).unsimmed or {}) do o[i] = e.name end; return table.concat(o, ' ') end
+function T.recs() local o = {}; for i, r in ipairs(WL.charStore(true).progress) do o[i] = r.name end; return table.concat(o, ' ') end
+-- as the game writes a value into the saved file
+function T.saved(v) if type(v) ~= 'table' then return type(v) == 'string' and string.format('%q', v) or tostring(v) end
+  local o = { '{\\n' }; for i = 1, #v do o[#o + 1] = T.saved(v[i]) .. ',\\n' end
+  for k, x in pairs(v) do if not (type(k) == 'number' and k >= 1 and k <= #v) then o[#o + 1] = '[' .. T.saved(k) .. '] = ' .. T.saved(x) .. ',\\n' end end; return table.concat(o) .. '}' end
+function T.night(from, to) for i = from, to do T.kill('K' .. i, 7, 9000) end end
+function T.reload() local s = WL.charStore(true); s.history, s.progress, s.unsimmed = WL.copy(s.history), WL.copy(s.progress), WL.copy(s.unsimmed); return s end
+local clear = T.clear; function T.clear() clear(); local s = WL.charStore(true); s.unsimmed, s.progress = nil, nil; WL.cancelJob(); WL.db.options.fights = 40 end
+`, '@late');
+step('two raids in an evening: what drops out of the 10 waits for its sim, over a reload too; the shown ones first, then these, newest first; each leaves its record and is gone', `T.clear(); WL.cfg = WL.newConfig(); WL.cfg.buffs.fortitude.on = true; WL.doReadCharacter(); T.night(1, 14); T.wait(35)
+  local s = T.reload(); local n, more = HI.pending(); assert(#HI.list() == 10 and n == 14 and more == 4 and T.late() == 'K4 K3 K2 K1', n .. ' ' .. tostring(more) .. ' ' .. T.late()); s = WL.charStore(true)
+  local e = s.unsimmed[1]; assert(e.dps and e.snap and e.had and e.hidden == 0 and not e.spells and not e.up and not e.notes and next(e.casts) == nil, 'more than its sim needs'); local kb = #T.saved(e) / 1024; assert(kb < 5, 'size ' .. kb)
+  local order, was, at, totals = {}, HI.onChange, 0, {}; local sim = WL.simulate; WL.simulate = function(...) order[#order + 1] = select(3, WL.jobProgress()):match('K%d+$'); return sim(...) end
+  HI.onChange = function() local d, t = WL.jobProgress(); if d then assert(d >= at and d <= t, 'progress ' .. d .. ' of ' .. t); at = d; totals[#totals + 1] = t end end
+  assert(HI.start()); local _, all = WL.jobProgress(); assert(all == 28 * 40, 'fights in all: ' .. all); T.pump(); HI.onChange, WL.simulate = was, sim
+  local want = {}; for i = 14, 1, -1 do want[#want + 1] = 'K' .. i; want[#want + 1] = 'K' .. i end; assert(table.concat(order, ' ') == table.concat(want, ' '), 'the order: ' .. table.concat(order, ' '))
+  assert(T.result.count == 14 and T.result.fights == all and at <= all and HI.pending() == 0 and #s.unsimmed == 0 and #HI.list() == 10, T.result.count .. ' ' .. T.result.fights); assert(#s.progress == 14)
+  for _, r in ipairs(s.progress) do assert(r.real and r.sim > 0 and r.commit == WL.SIM_COMMIT, r.name) end; assert(HI.start() == false); WL.cfg = WL.newConfig(); WL.doReadCharacter(); return string.format('%.1f KB a waiting kill, %.1f KB a shown one', kb, #T.saved(HI.list()[1]) / 1024)`);
+step('the same number for a kill as if it had been simmed among the 10', `T.clear(); WL.cfg = WL.newConfig(); WL.cfg.consumables.demonicRune.on = true; T.kill('Same', 8, 9000); T.wait(35); local s = WL.charStore(true); local kept = WL.copy(s.history[1]); assert(HI.start()); T.pump(); local a = s.progress[1]
+  s.history, s.progress = { kept }, nil; HI.list(); T.night(1, 10); T.wait(35); assert(T.late() == 'Same'); assert(HI.start()); T.pump(); local b; for _, r in ipairs(s.progress) do if r.name == 'Same' then b = r end end; assert(b and a.sim == b.sim and a.real and a.real == b.real, WL.jsonEncode({ a, b })); WL.cfg = WL.newConfig()`);
+step('which are kept: only with your DPS, a character and no reason against it; not a simmed one; 25 at most, the oldest go first', `T.clear(); local off = MOCK.meter; MOCK.meter = { off = true, sessions = {} }; T.kill('NoMeter', 2); MOCK.meter = off
+  T.kill('Simmed', 7, 9000); assert(T.start()); T.pump(); T.kill('Never', 7, 9000); T.wait(35); HI.list()[1].noSim = 'x'; T.night(1, 40)
+  assert(T.late():match('^%S+') == 'K30' and T.late():match('%S+$') == 'K6' and #WL.charStore(true).unsimmed == 25, T.late()); assert(T.recs() == 'Simmed'); T.wait(35); local n, more = HI.pending(); assert(n == 35 and more == 25)
+  -- none of the 10 waits: these are simmed all the same; Stop keeps the rest; in the total nothing is counted twice
+  T.clear(); T.night(1, 13); T.wait(35); for _, e in ipairs(HI.list()) do e.noSim = 'x' end; assert(HI.pending() == 3); T.slowly(function() assert(HI.start()); local i = 0; while HI.pending() == 3 do MOCK.frame(); i = i + 1; assert(i < 100000) end end)
+  WL.cancelJob(); assert(HI.pending() == 2 and T.late() == 'K2 K1' and T.recs() == 'K3', T.late() .. ' / ' .. T.recs()); assert(HI.start()); T.pump(); assert(HI.pending() == 0 and T.recs() == 'K1 K2 K3' and T.result.count == 2)`);
+step('it drops out while its character is still to be read once more, between its two sims, while the sims run; one that fails', `T.clear(); WL.cfg = WL.newConfig(); WL.cfg.buffs.fortitude.on = true; local sp = GetSpellBonusDamage; local clean = sp(2); GetSpellBonusDamage = function(s) return sp(s) + 170 end
+  T.kill('Proc', 7, 9000); GetSpellBonusDamage = sp; local e = HI.list()[1]; T.night(1, 10); assert(T.late() == 'Proc' and WL.charStore(true).unsimmed[1] == e and e.waiting and e.snap.ch.sheet.sp == clean + 170 and HI.pending() == 0, 'still to be read'); T.wait(35); assert(not e.waiting and e.snap.ch.sheet.sp == clean and select(2, HI.pending()) == 1, 'read once more')
+  -- between its two sims: the first number is in the record, the second follows
+  T.clear(); T.kill('Half', 7, 9000); T.wait(35); e = HI.list()[1]; T.slowly(function() assert(HI.start()); local i = 0; while not e.sim do MOCK.frame(); i = i + 1; assert(i < 100000) end end); WL.cancelJob(); local s = WL.charStore(true); assert(e.real == nil and s.progress[1].real == nil and s.progress[1].sim)
+  T.night(1, 10); assert(T.late() == 'Half' and next(s.unsimmed[1].sim.spells) == nil); s = T.reload(); T.wait(35); assert(select(2, HI.pending()) == 1, 'after a reload'); assert(HI.start()); T.pump(); assert(s.progress[1].name == 'Half' and s.progress[1].real and #s.progress == 11 and #s.unsimmed == 0, 'the second number')
+  -- a new kill while the sims wait for the end of the fight pushes one out that is still to come: once, in its turn
+  T.clear(); T.night(1, 10); T.wait(35); local hold = false; assert(HI.start(function() return hold end)); hold = true; T.night(11, 12); assert(T.late() == 'K2 K1'); hold = false; WL.wakeJobs(); T.pump(); s = WL.charStore(true); assert(#s.unsimmed == 0 and #s.progress >= 10 and T.recs():find('^K1 K2 K3 '), T.late() .. ' / ' .. T.recs())
+  local _, ok = nil, T.start(); if ok then T.pump() end; assert(#s.progress == 12 and HI.pending() == 0, T.recs())
+  -- one that cannot be simmed is gone, the others go on
+  T.clear(); T.night(1, 13); T.wait(35); local was = WL.simulate; WL.simulate = function(...) if select(3, WL.jobProgress()):find('K2$') then error('made up', 0) end; return was(...) end; assert(HI.start()); T.pump(); WL.simulate = was
+  assert(HI.pending() == 0 and T.late() == '' and #WL.charStore(true).progress == 12 and not T.recs():find('K2 '), T.recs()); WL.cfg = WL.newConfig(); T.clear()`);
+step('broken waiting kills in the file: dropped, the good ones stay; none twice, none that is shown or has its record', `T.clear(); T.night(1, 14); T.wait(35); local s = WL.charStore(true); local g = WL.copy(s.unsimmed)
+  local bad = { 'x', 5, {}, { v = 1, name = 'A' }, WL.copy(g[1]), WL.copy(HI.list()[3]) }; for i, f in ipairs({ 'snap', 'dps', 'seconds', 'at', 'name', 'v' }) do local e = WL.copy(g[1]); e.at = 1700000000 + i; e[f] = {}; bad[#bad + 1] = e end
+  local odd = WL.copy(g[2]); odd.casts, odd.hidden, odd.had, odd.sim, odd.at, odd.name = 5, 'x', 7, { dps = 'a' }, 1700000001, 'Odd'; bad[#bad + 1] = odd
+  for _, e in ipairs(g) do bad[#bad + 1] = e end; s.progress[1] = T.rec('K1', g[4].at, 5, 10); s.unsimmed = bad; bad[90] = WL.copy(g[3]); bad[90].name = 'Far'
+  local n, more = HI.pending(); assert(T.late() == 'K4 K3 Far K2 Odd' or T.late() == 'K4 K3 K2 Far Odd', T.late()); assert(more == 5 and HI.start()); T.pump(); assert(HI.pending() == 0 and #s.unsimmed == 0 and T.recs():find('Odd') and T.recs():find('Far'), T.recs())
+  for _, x in ipairs({ 'x', 5, true }) do s.unsimmed = x; assert(HI.pending() == 0 and type(s.unsimmed) == 'table') end; T.clear()`);
+step('two entries joined: the waiting kills of both, and those that drop out by it', `T.clear(); T.night(1, 13); T.wait(35); local db = WL.db; local keep, a = db.chars, WL.copy(WL.charStore(true)); T.night(14, 17); T.wait(35); local b = WL.copy(WL.charStore(true)); assert(#b.unsimmed == 7)
+  table.remove(b.unsimmed, 6); a.unsimmed[#a.unsimmed + 1] = 'x'; db.chars, db.charsOld = { ['Tester-'] = a, Tester = b }, nil; local s = WL.charStore(true); local n, more = HI.pending()
+  assert(#s.history == 10 and T.names():find('^K17,') and T.late() == 'K7 K6 K5 K4 K3 K2 K1' and n == 17 and more == 7, T.names() .. ' / ' .. T.late()); assert(HI.start()); T.pump(); assert(#s.progress == 17 and #s.unsimmed == 0)
+  db.chars, db.charsOld = keep, nil; T.clear()`);
+step('a kill under 15 s: simmed among the 10 as before, but no record, no place among the waiting ones; records of such kills from before go', `T.clear(); T.kill('Rag', 40, 30000); T.kill('Rag', 4, 14000); assert(T.start()); T.pump()
+  local s, e = WL.charStore(true), HI.list()[1]; assert(e.seconds == 10 and e.pct > 150 and HI.view(e).costNote:find('Too short', 1, true), 'the short one: ' .. tostring(e.pct)); local b = T.boss('Rag'); assert(#s.progress == 1 and #b.kills == 1 and b.best.seconds == 100 and b.trend == nil, 'a record of it')
+  s.progress = { T.rec('Rag', 100, 500, 1000), T.rec('Rag', 200, 2000, 1000), T.rec('Rag', 300, 510, 1000), T.rec('Rag', 400, 520, 1000) }; s.progress[2].sec, s.progress[3].sec, s.progress[4].sec = 14.99, 15, nil
+  b = T.boss('Rag'); assert(#b.kills == 4 and b.kills[2].at == 300 and b.best.pct < 100 and T.recs() == 'Rag Rag Rag Rag', 'tidied: ' .. #b.kills)
+  assert(not HI.recordOf({ v = 1, name = 'A', at = 5, seconds = 14.998, dps = 5, sim = { dps = 5 } }) and HI.recordOf({ v = 1, name = 'A', at = 5, seconds = 15, dps = 5, sim = { dps = 5 } }), 'not rounded up')
+  -- 30 short ones on the way out take no place; one saved among the waiting ones goes
+  T.clear(); T.night(1, 3); for i = 1, 30 do T.kill('S' .. i, 2, 3000) end; T.wait(35); assert(T.late() == 'K3 K2 K1', T.late()); local x = WL.copy(WL.charStore(true).unsimmed[1]); x.seconds, x.name = 14, 'Short'; table.insert(WL.charStore(true).unsimmed, 1, x); T.reload(); HI.pending(); assert(T.late() == 'K3 K2 K1', T.late()); T.clear()`);
+step('everything ticked was on you: the second number is the first one, also for a kill saved with its first number only; it waits for nothing more', `T.clear(); WL.cfg = WL.newConfig(); local keep = MOCK.auras; MOCK.auras = {}; for _, x in pairs(WL.cfg.buffs) do x.on = false end; for _, x in pairs(WL.cfg.consumables) do x.on = false end; WL.doReadCharacter()
+  local ok, err = pcall(function()
+    T.kill('Same', 8, 9000); assert(T.start()); T.pump(); local s, e = WL.charStore(true), HI.list()[1]; local r = s.progress[1]; assert(e.real.same and r.real == r.sim and #s.progress == 1, WL.jsonEncode(r)); local k = T.boss('Same').latest; assert(k.secondPct == k.pct and k.secondDps == k.simDps and HI.pending() == 0)
+    s.progress[1].real = nil; s = T.reload(); assert(T.boss('Same').latest.secondPct and #s.progress == 1 and HI.pending() == 0, 'filled in at the next start')
+    -- its first number only (stopped between the two): the page's job has nothing to play, the record is brought up to date; shown, and dropped out
+    HI.list()[1].real = nil; s.progress[1].real = nil; assert(HI.pending() == 1 and HI.start() == false and s.progress[1].real == s.progress[1].sim and HI.pending() == 0, 'shown')
+    HI.list()[1].real = nil; s.progress[1].real = nil; for i = 1, 10 do T.kill('N' .. i, 2, 3000) end; assert(T.late() == 'Same', T.late()); s = T.reload(); assert(select(2, HI.pending()) == 1, 'it still wants its second number'); assert(T.start()); T.pump(); assert(T.late() == '' and s.progress[1].real == s.progress[1].sim, 'dropped out')
+    -- the second number could not be worked out: none
+    T.clear(); T.kill('Why', 8, 9000); T.wait(35); HI.list()[1].had = { why = 'x' }; assert(HI.start()); T.pump(); assert(T.boss('Why') and T.boss('Why').latest.secondPct == nil) end)
+  MOCK.auras = keep; WL.cfg = WL.newConfig(); WL.doReadCharacter(); T.clear(); assert(ok, err)`);
 console.log(host.limits());
 console.log(bad ? 'FAIL: ' + bad + ' steps failed' : 'OK: ' + done + ' steps of the History page\'s data pass');
 process.exit(bad ? 1 : 0);

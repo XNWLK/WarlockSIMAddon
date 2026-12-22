@@ -48,13 +48,13 @@ function piece(i, n, fights) {
 }
 // All pieces' outputs together: { total: fights, scenes: played, problem }. problem: a scene that no piece has played.
 function sum(runs) {
-  let total = 0, scenes = 0, list = 0, tables = 0;
+  let total = 0, scenes = 0, list = 0, tables = 0, weights = 0;
   runs.forEach(r => {
     const m = /^(\d+) fights compared .*, (\d+) scenes in the list$/m.exec(r.out.replace(/\r/g, ''));
     if (m) { total += +m[1]; list = Math.max(list, +m[2]); }
-    r.out.split(/\r?\n/).filter(l => /^(ok  |FAIL) /.test(l)).forEach(l => { if (/^(ok  |FAIL) stats and spell tables: /.test(l)) tables++; else scenes++; });
+    r.out.split(/\r?\n/).filter(l => /^(ok  |FAIL) /.test(l)).forEach(l => { if (/^(ok  |FAIL) stats and spell tables: /.test(l)) tables++; else if (/^(ok  |FAIL) stat weights near the hit cap: /.test(l)) weights++; else scenes++; });
   });
-  const problem = !list || scenes !== list || tables !== 1 ? 'only ' + scenes + ' of ' + list + ' scenes and ' + tables + ' of 1 spell table checks were played' : '';
+  const problem = !list || scenes !== list || tables !== 1 || weights !== 1 ? 'only ' + scenes + ' of ' + list + ' scenes, ' + tables + ' of 1 spell table checks and ' + weights + ' of 1 stat weight checks were played' : '';
   return { total, scenes, problem };
 }
 // Keeps the result of complete, passed runs; before = state() from before they started. Returns why not, or ''.

@@ -5,7 +5,7 @@
 //   node tools/check-all.js --one    one check after the other (slower; for a computer with few cores)
 //   CHECK_WORKERS=10 node tools/check-all.js   at most 10 at a time
 // The checks do not depend on each other, so they run at the same time, each in its own process (one core each). The two long
-// ones are split: the engine check into pieces (CHECK_SHARD=i/n: every n-th scene), check-ui.js into its two halves; that
+// ones are split: the engine check into pieces (CHECK_SHARD=i/n: every n-th scene), check-ui.js into its three parts; that
 // together they played every scene and every step is looked at here. Data.lua is made again beside the real one: a difference is
 // a FAIL. Each line gives how long its check took.
 // The engine check is left out when it has passed on exactly the same files already (tools/engine-run.js); its line says so.
@@ -37,13 +37,13 @@ function treeNow() {
 }
 
 // About how long each takes (seconds, one at a time), only to start the longest first: the short ones then fill the gaps.
-const LONG = { 'check-ui.js': 75, 'check-ui.js 1': 42, 'check-ui.js 2': 41, 'check-helper.js': 45, 'check-character.js': 3, 'check-history.js': 10 }, ENGINE = 150;
+const LONG = { 'check-ui.js': 85, 'check-ui.js 1': 36, 'check-ui.js 2': 14, 'check-ui.js 3': 41, 'check-helper.js': 45, 'check-character.js': 3, 'check-history.js': 10 }, ENGINE = 150;
 const job = (file, a, env) => ({ name: file + (a && a.length ? ' ' + a.join(' ') : ''), file, args: a || [], env: env || {} });
 const SIM_NAME = process.env.SIM_DIR ? 'SIM_DIR (' + process.env.SIM_DIR + ')' : 'sim commit ' + S.addonCommit();
 const DATA = path.join(os.tmpdir(), 'warlocksim-data-' + process.pid + '.lua');
-const halves = workers > 1 ? [job('check-ui.js', ['1']), job('check-ui.js', ['2'])] : [job('check-ui.js')];
+const uiParts = workers > 1 ? ['1', '2', '3'].map(p => job('check-ui.js', [p])) : [job('check-ui.js')];
 const data = Object.assign(job('gen-data.js', [S.addonCommit(), '--out', DATA]), { name: 'Data.lua', data: true });
-const plain = [job('check-api.js'), job('check-limits.js'), data, job('check-codes.js'), job('check-character.js'), job('check-items.js')].concat(halves, [job('check-helper.js'), job('check-history.js')]);
+const plain = [job('check-api.js'), job('check-limits.js'), data, job('check-codes.js'), job('check-character.js'), job('check-items.js')].concat(uiParts, [job('check-helper.js'), job('check-history.js')]);
 
 const t0 = Date.now();
 const secs = s => (s >= 60 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : s.toFixed(1) + ' s');
@@ -78,7 +78,7 @@ function stepsMissing(runs) {
   });
   const miss = [];
   for (let i = 1; i <= all; i++) if (!got.has(i)) miss.push(i);
-  return !all ? 'check-ui.js does not say how many steps it has' : miss.length ? 'steps of check-ui.js that neither half played: ' + miss.join(', ') : got.size !== all ? 'check-ui.js: more steps played than it has' : '';
+  return !all ? 'check-ui.js does not say how many steps it has' : miss.length ? 'steps of check-ui.js that no part played: ' + miss.join(', ') : got.size !== all ? 'check-ui.js: more steps played than it has' : '';
 }
 
 async function main() {
@@ -102,7 +102,7 @@ async function main() {
     console.log('ok   ' + r.name + ': ' + lastLine(r) + '  [' + secs(r.secs) + ']');
   });
   fs.rmSync(DATA, { force: true });
-  if (halves.every(r => r.code === 0)) { const m = stepsMissing(halves); if (m) fail('check-ui.js', m); }
+  if (uiParts.every(r => r.code === 0)) { const m = stepsMissing(uiParts); if (m) fail('check-ui.js', m); }
   // the engine pieces as one line: their fights added up, the time of the slowest piece
   let fights = 0;
   if (old) {

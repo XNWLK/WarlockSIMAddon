@@ -464,7 +464,7 @@ end
 
 -- Which page shows a result: a ranking and a build picked from it on Builds, a What if on What if, the rest on My DPS.
 function WL.showResult(r)
-  if not main or (r and r.kind == 'history') then return end   -- the History page reads its kills itself
+  if not main or (r and (r.kind == 'history' or r.kind == 'worth')) then return end   -- the History page reads its kills itself, Raid setup its list
   local k = 'dps'
   if r and (r.kind == 'rank' or (r.kind == 'single' and r.back)) then k = 'builds' elseif r and r.kind == 'whatif' then k = 'whatif' end
   views[k].current, views[k].old = r, r ~= nil and not WL.resultIsNow(r)
@@ -541,6 +541,51 @@ local function characterWarnings(ch)
   for i = 1, #ch.notes do w[#w + 1] = ch.notes[i] end
   return w
 end
+-- The first steps (WL.db.firstSteps, Core.lua): for someone new, in the place of the empty result. Gone for good after the first
+-- result or with the x.
+local FIRST_ROW = 24
+local function buildFirstSteps(p)
+  local f = CreateFrame('Frame', nil, p)
+  f:SetPoint('TOPLEFT', p.view.frame, 'TOPLEFT', 0, 0); f:SetPoint('TOPRIGHT', p.view.frame, 'TOPRIGHT', 0, 0); f:SetHeight(26 + 3 * FIRST_ROW + 22)
+  local bg = f:CreateTexture(nil, 'BACKGROUND'); bg:SetAllPoints(); bg:SetColorTexture(0, 0, 0, 0.35)
+  local title = Text(f, 'GameFontNormal', 'Your first sim in three steps'); title:SetPoint('TOPLEFT', 8, -7)
+  local x = CreateFrame('Button', nil, f, 'UIPanelCloseButton')
+  x:SetSize(22, 22); x:SetPoint('TOPRIGHT', 0, 0)
+  x:SetScript('OnClick', function() WL.db.firstSteps = false; WL.refresh() end)
+  tip(x, 'Hides these steps for good.')
+  f.rows = {}
+  for i = 1, 3 do
+    local r = { num = Text(f, 'GameFontNormal', i .. '.'), tick = f:CreateTexture(nil, 'ARTWORK'), text = Text(f, 'GameFontHighlightSmall') }
+    local y = -26 - (i - 1) * FIRST_ROW
+    r.num:SetPoint('TOPLEFT', 10, y - 5)
+    r.tick:SetSize(16, 16); r.tick:SetPoint('TOPLEFT', 6, y - 3); r.tick:SetTexture('Interface\\RaidFrame\\ReadyCheck-Ready')
+    r.text:SetPoint('TOPLEFT', 30, y - 6); r.text:SetPoint('TOPRIGHT', i == 2 and -112 or -8, y - 6)
+    if r.text.SetWordWrap then r.text:SetWordWrap(false) end
+    f.rows[i] = r
+  end
+  f.raid = Button(f, 'Raid setup', 96, function() WL.selectPage('raid') end, 'Opens Raid setup: the raid buffs, boss debuffs and consumables you usually have, and how long the fight is.')
+  f.raid:SetPoint('TOPRIGHT', -8, -26 - FIRST_ROW - 1)
+  f.item = Line(f, 'GameFontDisableSmall', 30, -26 - 3 * FIRST_ROW - 4, 8)
+  if f.item.SetWordWrap then f.item:SetWordWrap(false) end
+  f.sync = function()
+    local steps = WL.db.firstSteps
+    local show = type(steps) == 'table' and p.view.current == nil
+    f:SetShown(show); p.view.frame:SetShown(not show)
+    if not show then return end
+    local done = { WL.char ~= nil, steps.raid == true, false }
+    f.rows[1].text:SetText(done[1] and 'Your character is read, by itself.' or 'Your character is read by itself shortly after the fight.')
+    f.rows[2].text:SetText('Check Raid setup: which buffs do you usually have?')
+    f.rows[3].text:SetText('Press Sim, at the top right.')
+    for i = 1, 3 do f.rows[i].tick:SetShown(done[i]); f.rows[i].num:SetShown(not done[i]) end
+    local click = WL.itemClickText()
+    f.item:SetText(click and ('Later: ' .. click .. ' any item to sim it.') or '')
+  end
+  return f
+end
+-- the first result is there (any sim you started): the steps have done their job
+local function firstStepsDone(res)                          -- kills and loot rolls are simmed by themselves: they do not count
+  if res and res.kind ~= 'history' and res.kind ~= 'roll' and WL.db.firstSteps then WL.db.firstSteps = false end
+end
 local function buildDpsPage(p)
   p.who = Line(p, 'GameFontNormal', 0, 0, 100)
   p.sim = Button(p, 'Sim', 90, simMine, 'Reads your character (out of combat) and plays the fights: your DPS, the share of each spell and (if switched on in Options) what each stat is worth.')
@@ -616,6 +661,8 @@ local function buildDpsPage(p)
     'If a Spellstone or Firestone was active while your character was read, its bonus is inside your numbers already: leave this on the first choice. Pick a stone here only if you read your character without one.\n\nOn the first choice no stone is added at all, whatever the stone in Raid setup says (also not for the ready builds compared with your numbers). A stone picked here counts while the stone in Raid setup is on Auto; a single stone picked in Raid setup counts for every build, yours too. One stone at a time, never two.')):SetPoint('TOPLEFT', 286, 0)
   p.view = newView(p, { 'No result yet', 'Press Sim: your character is read and played.' }, true)
   views.dps = p.view; p.view.page = 'dps'
+  p.first = buildFirstSteps(p)
+  p.view.onRender = p.first.sync
   p.layout = function()
     local open = opts().dpsMore and true or false
     p.moreRow:SetShown(open)
@@ -624,6 +671,7 @@ local function buildDpsPage(p)
   end
   p.sync = function()
     local ch = WL.char
+    p.first.sync()
     if p.sim.SetEnabled then p.sim:SetEnabled(not WL.jobRunning()) end
     if not ch then
       p.who:SetText('No character read yet')
@@ -721,9 +769,160 @@ local function buildWhatIfPage(p)
   end
 end
 
+-- The Items page's second view: every item in your bags against what you wear, best first. The sims are ItemUI.lua's
+-- (WL.simBags, WL.bagSims); this only shows them. page: the Items page; home: its usual content, hidden meanwhile.
+local BAG_H = 30
+local function buildBagView(page, home)
+  local v = CreateFrame('Frame', nil, page)
+  v:SetAllPoints(); v:Hide()
+  page.bags = v
+  local open = { better = true }                          -- the groups that are unfolded; only the better items at first
+  local function show(on) home:SetShown(not on); v:SetShown(on); page.sync() end
+  v.back = Button(v, '< Items', 76, function() show(false) end)
+  v.back:SetPoint('TOPLEFT', 0, 3)
+  local title = Text(v, 'GameFontNormal', 'Your bags against what you wear'); title:SetPoint('TOPLEFT', 86, -2)
+  local function start()
+    hideMenu()
+    local ok, err = WL.simBags()
+    if not ok then say(err, true) end
+    if ok or WL.bagSims() then show(true) end
+    WL.refresh()
+  end
+  v.again = Button(v, 'Sim again', 86, start, 'Looks into your bags again and sims what is new. What was simmed with the gear and settings you have now is taken as it is.')
+  v.again:SetPoint('TOPRIGHT', 0, 3)
+  page.simBags = Button(home, 'Sim my bags', 104, function() local b = WL.bagSims(); if b and b.run then show(true) else start() end end,
+    'Sims every item in your bags that you can wear now against what you wear in its slot, one after the other, and lists them best first. Enchants are left out on both sides, as in every item sim.\n\nNot in combat. A sim you start yourself goes first; the bags go on after it.')
+  page.simBags:SetPoint('TOPRIGHT', 0, 4)
+  v.status = Line(v, 'GameFontHighlightSmall', 0, -25, 0)
+  if v.status.SetWordWrap then v.status:SetWordWrap(false) end
+  local scroll = CreateFrame('ScrollFrame', 'WarlockSimBagScroll', v, 'UIPanelScrollFrameTemplate')
+  scroll:SetPoint('TOPLEFT', 0, -44); scroll:SetPoint('BOTTOMRIGHT', -24, 0)
+  local child = CreateFrame('Frame', nil, scroll)
+  child:SetSize(400, 10); scroll:SetScrollChild(child)
+  v.rows, v.heads = {}, {}
+  local function newBagRow()
+    local b = CreateFrame('Button', nil, child)
+    b:SetHeight(BAG_H - 2)
+    b.back = b:CreateTexture(nil, 'BACKGROUND'); b.back:SetAllPoints(); b.back:SetColorTexture(0.25, 1, 0.25, 0.1)
+    local hl = b:CreateTexture(nil, 'HIGHLIGHT'); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.08)
+    b.icon = b:CreateTexture(nil, 'ARTWORK'); b.icon:SetSize(24, 24); b.icon:SetPoint('LEFT', 2, 0)
+    local function line(font, left, y, justify)
+      local t = Text(b, font); t:SetJustifyH(justify)
+      if left then t:SetPoint('TOPLEFT', 32, y); t:SetPoint('TOPRIGHT', -128, y) else t:SetPoint('TOPRIGHT', -4, y); t:SetWidth(122) end
+      if t.SetWordWrap then t:SetWordWrap(false) end
+      return t
+    end
+    b.name, b.dps = line('GameFontHighlight', true, -2, 'LEFT'), line('GameFontHighlight', false, -2, 'RIGHT')
+    b.sub, b.mark = line('GameFontDisableSmall', true, -16, 'LEFT'), line('GameFontDisableSmall', false, -16, 'RIGHT')
+    b:SetScript('OnClick', function(self) if self.bagRow then WL.showBagItem(self.bagRow.link) end end)
+    b:SetScript('OnEnter', function(self)
+      local d = self.bagRow
+      if not (GameTooltip and d) then return end
+      GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+      if not pcall(GameTooltip.SetHyperlink, GameTooltip, d.link) then GameTooltip:SetText(d.link) end
+      GameTooltip:AddLine(' ')
+      if d.ans.sum then                                    -- the whole answer, as on the item panel
+        for s in (WL.bagAnswer(d.link) or ''):gmatch('[^\n]+') do GameTooltip:AddLine(s, 1, 1, 1, true) end
+        if self.second then GameTooltip:AddLine('Another item above is better for this slot.', 1, 0.82, 0, true) end
+      else GameTooltip:AddLine(d.ans.why, 1, 0.82, 0, true) end
+      GameTooltip:Show()
+    end)
+    b:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    return b
+  end
+  -- the list: the better ones open, the others folded under their count
+  local GROUPS = { { 'better', 'Better than what you wear' }, { 'same', 'About the same' }, { 'worse', 'Worse' }, { 'none', 'Without a number' } }
+  local function draw(by, old)
+    local w = math.max(200, (page.pw or 466) - 26)
+    child:SetWidth(w)
+    local y, n, taken = 0, 0, {}
+    for g = 1, #GROUPS do
+      local key, list = GROUPS[g][1], by[GROUPS[g][1]]
+      local h = v.heads[g]
+      if not h then
+        h = Fold(child, '', function() return open[key] end, function() open[key] = not open[key] end)
+        v.heads[g] = h
+      end
+      h:SetShown(#list > 0)
+      if #list > 0 then
+        h.text:SetText(GROUPS[g][2] .. ' (' .. #list .. ')'); h.sync()
+        h:ClearAllPoints(); h:SetPoint('TOPLEFT', 0, -y); h:SetWidth(w)
+        y = y + 22
+      end
+      for i = 1, open[key] and #list or 0 do
+        local d = list[i]
+        local s = d.ans.sum
+        n = n + 1
+        local b = v.rows[n] or newBagRow()
+        v.rows[n], b.bagRow = b, d
+        b.second = key == 'better' and not d.both and taken[d.slot] or false   -- one slot: only its best item is lit up
+        if key == 'better' then taken[d.slot] = true end
+        b.back:SetShown(key == 'better' and not b.second)
+        b.icon:SetTexture(d.icon or 'Interface\\Icons\\INV_Misc_QuestionMark')
+        b.name:SetText(d.link)
+        b.sub:SetText(s and string.format('%s, instead of %s', d.where, s.label) or (d.where .. ': ' .. d.ans.why))
+        b.dps:SetText(s and string.format('|cff%s%+.1f DPS|r |cff999999+-%.1f|r', key == 'same' and 'cccccc' or key == 'better' and '40ff40' or 'ff5050', s.diff, s.err) or '')
+        b.mark:SetText(s and s.unplayed and '|cffffb060effect not counted|r' or '')
+        b:SetAlpha(old and 0.45 or 1)
+        b:ClearAllPoints(); b:SetPoint('TOPLEFT', 0, -y); b:SetWidth(w); b:Show()
+        y = y + BAG_H
+      end
+      if #list > 0 then y = y + 4 end
+    end
+    for i = n + 1, #v.rows do v.rows[i].bagRow = nil; v.rows[i]:Hide() end
+    child:SetHeight(math.max(10, y))
+  end
+  -- one line over the list: how far it is, and the answer
+  local function statusText(bag, done, all, better)
+    if all == 0 then return 'There is nothing in your bags that you can wear.' end
+    local found = better == 1 and '1 item is better' or better .. ' items are better'
+    if bag.run then
+      if bag.old then found = 'Your buffs or talents have changed since' end   -- it goes on with your numbers of its start
+      local where = WL.jobGivesWay() == nil and WL.jobRunning() and 'After your sim' or InCombatLockdown and InCombatLockdown() and 'After the fight' or 'Simming'
+      return where .. ': ' .. done .. ' of ' .. all .. ' done.' .. (bag.old and ' ' .. found .. '.' or better > 0 and ' So far ' .. found .. '.' or '')
+    end
+    if bag.old and bag.stopped and bag.stopped ~= 'you' then return '|cffff8040Settings, gear or buffs changed after ' .. done .. ' of ' .. all .. ': press Sim again.|r' end
+    if bag.old then return '|cffff8040Settings, gear or buffs changed since: press Sim again for new numbers.|r' end
+    if bag.stopped then return '|cffffb060Stopped: ' .. done .. ' of ' .. all .. ' done.|r' .. (better > 0 and ' ' .. found .. '.' or '') end
+    if better == 0 then return 'Nothing in your bags is better than what you wear.' end
+    return '|cff40ff40' .. found .. ' than what you wear.|r'
+  end
+  v.sync = function()
+    if not v:IsVisible() then return end
+    local bag = WL.bagSims()
+    if not bag then show(false); return end
+    local by, done, all = { better = {}, same = {}, worse = {}, none = {} }, 0, 0
+    for i = 1, #bag.rows do
+      local a = bag.rows[i].ans
+      if not (a and a.none) then all = all + 1 end        -- none: you cannot wear it after all (level, class)
+      if a and not a.none then
+        done = done + 1
+        local s = a.sum
+        local list = by[not s and 'none' or math.abs(s.diff) <= s.err and 'same' or s.diff > 0 and 'better' or 'worse']
+        list[#list + 1] = bag.rows[i]
+      end
+    end
+    for _, list in pairs(by) do
+      table.sort(list, function(a, b)
+        local x, z = a.ans.sum and a.ans.sum.diff or 0, b.ans.sum and b.ans.sum.diff or 0
+        if x ~= z then return x > z end
+        return a.at < b.at
+      end)
+    end
+    v.status:SetText(statusText(bag, done, all, #by.better))
+    draw(by, bag.old and not bag.run)
+  end
+  WL.onBags = v.sync                                      -- an item is done, or the sims ended
+  v:RegisterEvent('PLAYER_REGEN_DISABLED'); v:RegisterEvent('PLAYER_REGEN_ENABLED')
+  v:SetScript('OnEvent', v.sync)
+  if WL.perfWatch then WL.perfWatch('other', v) end
+end
+
 -- Items: the last 10 item sims, and how items are simmed
 local ITEM_ROWS = 10
-local function buildItemsPage(p)
+local function buildItemsPage(page)
+  local p = CreateFrame('Frame', nil, page)               -- the usual content; the list of your bags takes its place (buildBagView)
+  p:SetAllPoints()
   Line(p, 'GameFontHighlightSmall', 0, 0, 0, 'Items you simmed, newest first. Click one to sim it again.')
   p.empty = Line(p, 'GameFontDisableSmall', 0, -20, 0)
   p.rows = {}
@@ -759,6 +958,8 @@ local function buildItemsPage(p)
   local l2 = Text(p, 'GameFontNormalSmall', 'Fights per item sim'); l2:SetPoint('TOPLEFT', 0, y - 48)
   keep(Edit(p, 50, function() return opts().itemFights end, function(v) opts().itemFights = math.max(20, math.min(2000, floor(v))) end,
     'How many fights an item sim plays (the click on an item, and the numbers on your character sheet). More fights = smaller differences show reliably, and a longer wait. 150 is a quick look; 500 and more to tell close items apart.')):SetPoint('TOPLEFT', 116, y - 44)
+  keep(Check(p, 'Sim loot rolls by itself', function() return opts().rollSim ~= false end, function(v) opts().rollSim = v end,
+    'When a Need / Greed popup comes up for an item you can wear, it is simmed without a click and the answer stands on the small Sim button beside the popup: "+12 DPS", "-5 DPS" or "about the same". Click the button for the whole answer.\n\nOnly while you are out of combat: a roll that comes in a fight is simmed right after it. Several rolls are simmed one after the other, and a sim you start goes first.\n\nOff: the button says Sim, and sims when you click it. "Sim an item with: Off" hides the button.')):SetPoint('TOPLEFT', 190, y - 43)
   p.sync = function()
     local list, busy = WL.itemHistory(), WL.jobRunning()
     for i = 1, ITEM_ROWS do
@@ -774,6 +975,9 @@ local function buildItemsPage(p)
     local click = WL.itemClickText()
     p.empty:SetText(#list == 0 and ('None yet. ' .. (click and (click .. ' an item in your bags, on your character sheet or at a vendor to sim it.') or 'Choose a click below to sim items.')) or '')
   end
+  buildBagView(page, p)
+  page.sync = function() p.sync(); page.bags.sync() end
+  page.layout = function() page.bags.sync() end
 end
 
 -- Builds: every ready build with your gear, in order
@@ -852,7 +1056,187 @@ local function cell(r, i, text, x, width, justify, font)
   c:ClearAllPoints(); c:SetPoint('TOPLEFT', x, 0); c:SetSize(math.max(1, width), r.h)
   c:SetJustifyH(justify or 'LEFT'); c:SetText(text); c:Show()
 end
+-- History, "Progress": every boss with how you did on it over time, and one boss with a bar for each kill. The numbers come
+-- from WL.history.progress. Its frames are made when it is opened for the first time.
+local PCT_SAYS = 'The percentage is your DPS next to what the sim does with the gear, talents and Raid setup of that day: better gear alone does not raise it, and because the sim\'s rules change with updates and luck moves a single kill by several points, kills far apart compare only roughly.'
+local PROGRESS_SAYS = 'Every kill that was simmed, with your DPS from the game\'s damage meter. The last 30 of each boss are kept, your best ones always. Not in here: kills without your DPS (the meter was off) and fights under 15 seconds.'
+local TREND_LOOK = { better = { '|cff40d040', 'better' }, worse = { '|cffff8040', 'worse' }, steady = { '|cffaaaaaa', 'steady' } }
+local function dayText(at)
+  if date('%Y%m%d', at) == date('%Y%m%d') then return 'today' end
+  if math.abs(time() - at) > 300 * 86400 then return date('%b %Y', at) end
+  return (date('%d %b', at):gsub('^0', ''))
+end
+local function pctWord(x) return pctColor(x) .. fmt(floor(x + 0.5)) .. '%|r' end
+-- the latest kill of a boss against the ones before it, in a sentence
+local function trendText(b)
+  if not b.trend then return 'One kill so far: the next one shows which way it goes.' end
+  local n = math.abs(b.change)
+  return 'The latest kill is ' .. (b.trend == 'steady' and 'about as good as ' or TREND_LOOK[b.trend][1] .. n .. ' points ' .. b.trend .. '|r than ')
+    .. (b.count == 1 and 'the one before it (' .. fmt(b.before) .. '%).' or 'the ' .. b.count .. ' before it (' .. fmt(b.before) .. '% on average).')
+end
+local function killText(k)                                 -- a kill in the tooltips
+  local t = { '|cffffd100' .. whenText(k.at) .. ', ' .. lengthText(k.seconds) .. '|r', pctWord(k.pct) .. ' of the sim with your Raid setup' }
+  local same = k.secondPct and k.secondDps == k.simDps       -- everything ticked that counts was on you
+  if same then t[#t + 1] = 'The same with only the buffs you really had'
+  elseif k.secondPct then t[#t + 1] = pctWord(k.secondPct) .. ' with only the buffs you really had' end
+  t[#t + 1] = 'You ' .. fmt(k.dps) .. ' DPS, the sim ' .. fmt(k.simDps) .. (k.secondDps and not same and ' (' .. fmt(k.secondDps) .. ' with the buffs you had)' or '')
+  return table.concat(t, '\n')
+end
+local function newProgress(p)
+  local P = { on = false, boss = nil, bosses = {}, rows = {}, facts = {}, bars = {} }
+  local open                                               -- the numbers of the boss that is open (P.boss: its name)
+  local function rule(f, y)
+    local ln = f:CreateTexture(nil, 'ARTWORK'); ln:SetColorTexture(0.58, 0.51, 0.79, 0.6)
+    ln:SetPoint('TOPLEFT', 0, y); ln:SetPoint('TOPRIGHT', 0, y); ln:SetHeight(1)
+  end
+  -- the switch under the list
+  local function switch(x, width, text, on, tooltip)
+    local b = CreateFrame('Button', nil, p)
+    b:SetSize(width, 20); b:SetPoint('TOPLEFT', x, -(28 + 18 + HISTORY_ROWS * HISTORY_H + 8))
+    b.bg = b:CreateTexture(nil, 'BACKGROUND'); b.bg:SetAllPoints()
+    local hl = b:CreateTexture(nil, 'HIGHLIGHT'); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.08)
+    b.label = Text(b, 'GameFontNormalSmall', text); b.label:SetAllPoints(); b.label:SetJustifyH('CENTER'); b.label:SetJustifyV('MIDDLE')
+    b:SetScript('OnClick', function() P.on, P.boss = on, nil; p.sync() end)
+    tip(b, tooltip); b:Hide()
+    return b
+  end
+  P.last = switch(0, 104, 'Last 10 kills', false, 'Your last 10 boss kills, each with what it cost you.')
+  P.over = switch(108, 84, 'Progress', true, 'Are you getting better? Every boss with your kills over time.\n\n' .. PROGRESS_SAYS .. '\n\n' .. PCT_SAYS)
+  local function build()
+    -- the bosses
+    local f = CreateFrame('Frame', nil, p); P.list = f
+    f:SetPoint('TOPLEFT', 0, -28); f:SetPoint('TOPRIGHT', 0, -28); f:SetHeight(18 + HISTORY_ROWS * HISTORY_H)
+    P.head = newRow(f, 16); P.head:SetPoint('TOPLEFT', 0, 0); P.head:SetPoint('TOPRIGHT', 0, 0)
+    P.head.tipText = PCT_SAYS .. '\n\n' .. PROGRESS_SAYS .. '\n\nTrend: the latest kill against the average of up to 5 before it, in points. Less than 3 points either way counts as steady; luck alone can move one kill by more than that.'
+    rule(f, -17)
+    P.scroll = CreateFrame('ScrollFrame', 'WarlockSimProgressScroll', f, 'UIPanelScrollFrameTemplate')
+    P.scroll:SetPoint('TOPLEFT', 0, -18); P.scroll:SetPoint('BOTTOMRIGHT', -24, 0)
+    P.child = CreateFrame('Frame', nil, P.scroll); P.child:SetSize(400, 10)
+    P.scroll:SetScrollChild(P.child)
+    P.none = Line(p, 'GameFontHighlight', 0, -30, 0)
+    -- one boss
+    local d = CreateFrame('Frame', nil, p); P.page = d
+    d:SetPoint('TOPLEFT', 0, -28); d:SetPoint('BOTTOMRIGHT', 0, 0)
+    for i = 1, 4 do
+      local r = newRow(d, 16); r:SetPoint('TOPLEFT', 0, i == 1 and 0 or -18 - (i - 2) * 16); r:SetPoint('TOPRIGHT', 0, i == 1 and 0 or -18 - (i - 2) * 16)
+      P.facts[i] = r
+    end
+    rule(d, -17)
+    P.facts[1].tipText = 'Of the sim: your DPS next to the sim with your Raid setup. Buffs you had: next to the sim with only the buffs that were really on you.\n\n' .. PCT_SAYS
+    P.trend = newRow(d, 18); P.trend:SetPoint('TOPLEFT', 0, -70); P.trend:SetPoint('TOPRIGHT', 0, -70)
+    P.chart = CreateFrame('Frame', nil, d); P.chart:SetPoint('TOPLEFT', 0, -92); P.chart:SetPoint('TOPRIGHT', 0, -92)
+    P.lines = {}
+    for i, at in ipairs({ 0, 50, 100 }) do
+      local ln = P.chart:CreateTexture(nil, 'BACKGROUND'); ln:SetColorTexture(1, 1, 1, at == 50 and 0.1 or 0.3); ln:SetHeight(1)
+      ln.at, ln.text = at, Text(P.chart, 'GameFontDisableSmall', at .. '%')
+      ln.text:SetSize(34, 12); ln.text:SetJustifyV('MIDDLE')
+      P.lines[i] = ln
+    end
+    P.caption = Text(d, 'GameFontDisableSmall'); if P.caption.SetWordWrap then P.caption:SetWordWrap(false) end
+  end
+  P.hide = function() if P.list then P.list:Hide(); P.none:Hide(); P.page:Hide() end end
+  P.load = function(list)
+    P.bosses, open = type(list) == 'table' and list or {}, nil
+    for i = 1, #P.bosses do if P.bosses[i].name == P.boss then open = P.bosses[i] end end
+    if not open then P.boss = nil end
+  end
+  -- nothing recorded: what has to happen, and why nothing did (P.shown, P.noDps: the last kills, and those without your DPS)
+  local function noneText()
+    local t = { 'Nothing to compare yet.' }
+    if (P.noDps or 0) > 0 then
+      t[2] = '|cffff9040The game\'s damage meter gave no DPS of yours for ' .. (P.shown == 1 and 'your last kill' or P.noDps == P.shown and 'any of your last ' .. P.shown .. ' kills'
+        or P.noDps .. ' of your last ' .. P.shown .. ' kills') .. ', so nothing is left of ' .. (P.noDps == 1 and 'it' or 'them') .. ' here. The meter must be on (the game\'s options).|r'
+    else t[2] = 'Your DPS comes from the game\'s own damage meter: it must be on, a kill without your DPS leaves nothing here.' end
+    t[3] = 'Every other boss kill of 15 seconds or more leaves a few numbers here once it is simmed: the last 30 of each boss are kept, your best ones always. From the second kill on you see which way it goes.'
+    t[4] = 'Kills are simmed while this page is open, and up to 35 can wait for that: a long raid evening or two.'
+    return table.concat(t, '\n\n')
+  end
+  local function drawBosses(w)
+    local xs = { { 0, 50 }, { 54, w - 24 - 54 - 266 }, { w - 286, 32 }, { w - 246, 92 }, { w - 150, 54 }, { w - 92, 66 } }
+    local function put(r, list)
+      for c = 1, #xs do cell(r, c, list[c], xs[c][1], xs[c][2], (c == 3 or c >= 5) and 'RIGHT' or 'LEFT', c == 1 and r ~= P.head and 'GameFontNormalLarge' or nil) end
+    end
+    put(P.head, { '|cffffd100Latest|r', '|cffffd100Boss|r', '|cffffd100Kills|r', '|cffffd100Best|r', '|cffffd100Best DPS|r', '|cffffd100Trend|r' })
+    P.child:SetSize(w - 24, math.max(1, #P.bosses * HISTORY_H))
+    for i = 1, #P.bosses do
+      local r, b = P.rows[i], P.bosses[i]
+      if not r then
+        r = newRow(P.child, HISTORY_H); P.rows[i] = r
+        r:SetPoint('TOPLEFT', 0, -(i - 1) * HISTORY_H); r:SetPoint('TOPRIGHT', 0, -(i - 1) * HISTORY_H)
+        if i % 2 == 0 then r.back:SetPoint('RIGHT', 0, 0); r.back:SetColorTexture(1, 1, 1, 0.03); r.back:Show() end
+        local hl = r:CreateTexture(nil, 'HIGHLIGHT'); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.08)
+        r:SetScript('OnClick', function(self) P.boss = self.boss; p.sync() end)
+      end
+      r.boss = b.name
+      local look = TREND_LOOK[b.trend]
+      put(r, { pctWord(b.latest.pct), b.name, fmt(#b.kills), pctWord(b.best.pct) .. '  |cffaaaaaa' .. dayText(b.best.at) .. '|r', fmt(b.most.dps),
+        look and look[1] .. (b.change > 0 and '+' or '') .. fmt(b.change) .. ' ' .. look[2] .. '|r' or '|cff808080-|r' })
+      r.tipText = '|cffffd100' .. b.name .. '|r\n' .. trendText(b) .. '\n\nLatest: ' .. killText(b.latest) .. '\n\nBest: ' .. killText(b.best) .. '\n\nClick: all your kills of it.'
+      r:Show()
+    end
+    for i = #P.bosses + 1, #P.rows do P.rows[i]:Hide() end
+  end
+  local function drawBoss(w, h)
+    local b = open
+    local xs = { { 2, 78 }, { 84, 62 }, { 150, 88 }, { 242, 56 }, { 302, 98 }, { 404, 52 } }
+    local function put(i, list) for c = 1, #xs do cell(P.facts[i], c, list[c], xs[c][1], xs[c][2]) end end
+    put(1, { '', '|cffffd100Of the sim|r', '|cffffd100Buffs you had|r', '|cffffd100Your DPS|r', '|cffffd100When|r', '|cffffd100Length|r' })
+    for i, x in ipairs({ { 'Latest', b.latest }, { 'Best', b.best }, { 'Most DPS', b.most } }) do
+      local k = x[2]
+      put(i + 1, { x[1], pctWord(k.pct), k.secondPct and pctWord(k.secondPct) or '|cff808080-|r', fmt(k.dps), '|cffaaaaaa' .. whenText(k.at) .. '|r', lengthText(k.seconds) })
+      P.facts[i + 1].tipText = killText(k) .. (k.secondPct and '' or '\nNo second number with only the buffs you really had for this kill.')
+    end
+    cell(P.trend, 1, trendText(b), 2, w - 4)
+    P.trend.tipText = trendText(b) .. '\n\n' .. PCT_SAYS
+    -- the bars: from 0, as high as the percentage; the line at 100% is the sim
+    local n, height, top = #b.kills, math.max(60, math.min(260, h - 28 - 92 - 20)), 100
+    for i = 1, n do top = math.max(top, b.kills[i].pct) end
+    local unit = (height - 16) / top
+    P.chart:SetHeight(height)
+    for _, ln in ipairs(P.lines) do
+      ln:ClearAllPoints(); ln:SetPoint('BOTTOMLEFT', 36, ln.at * unit); ln:SetWidth(w - 36)
+      ln.text:ClearAllPoints(); ln.text:SetPoint('BOTTOMLEFT', 0, math.max(0, ln.at * unit - 6))
+    end
+    local step = math.min(44, floor((w - 40) / n))
+    for i = 1, n do
+      local c, k = P.bars[i], b.kills[i]
+      if not c then
+        c = CreateFrame('Button', nil, P.chart); P.bars[i] = c
+        local hl = c:CreateTexture(nil, 'HIGHLIGHT'); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.08)
+        c.bar = c:CreateTexture(nil, 'ARTWORK')
+        c.text = Text(c, 'GameFontHighlightSmall'); c.text:SetJustifyH('CENTER')
+        tip(c, function(self) return self.tipText end)
+      end
+      local red, green, blue = pctColor(k.pct):match('^|cff(%x%x)(%x%x)(%x%x)')
+      local high = math.max(1, k.pct * unit)
+      c:ClearAllPoints(); c:SetPoint('BOTTOMLEFT', 40 + (i - 1) * step, 0); c:SetSize(step, height)
+      c.bar:SetColorTexture(tonumber(red, 16) / 255, tonumber(green, 16) / 255, tonumber(blue, 16) / 255, i == n and 0.9 or 0.6)
+      c.bar:ClearAllPoints(); c.bar:SetPoint('BOTTOMLEFT', 2, 0); c.bar:SetSize(math.max(2, step - 4), high)
+      c.text:ClearAllPoints(); c.text:SetPoint('BOTTOMLEFT', 0, high + 2); c.text:SetSize(step, 12)
+      c.text:SetText(step >= 30 and fmt(k.pct) .. '%' or '')
+      c.tipText = killText(k)
+      c:Show()
+    end
+    for i = n + 1, #P.bars do P.bars[i]:Hide() end
+    P.caption:ClearAllPoints(); P.caption:SetPoint('TOPLEFT', 40, -92 - height - 4); P.caption:SetSize(w - 40, 14)
+    P.caption:SetText(n == 1 and dayText(b.latest.at) .. '. Hover for the numbers.'
+      or dayText(b.kills[1].at) .. ' to ' .. dayText(b.latest.at) .. ', newest on the right. Hover for the numbers.')
+  end
+  P.draw = function(w, h)
+    if not P.list then build() end
+    if #P.bosses == 0 then P.none:SetText(noneText()) end
+    P.list:SetShown(open == nil and #P.bosses > 0); P.none:SetShown(#P.bosses == 0); P.page:SetShown(open ~= nil)
+    if open then drawBoss(w, h) elseif #P.bosses > 0 then drawBosses(w) end
+  end
+  P.showSwitch = function(yes)
+    for _, b in ipairs({ P.last, P.over }) do
+      b:SetShown(yes); b.bg:SetColorTexture(0.58, 0.51, 0.79, (b == P.over) == P.on and 0.5 or 0.12)
+    end
+  end
+  return P
+end
 local function buildHistoryPage(p)
+  local P = newProgress(p)                                 -- the other view: P.on = shown instead of the last kills, P.boss = the boss open in it
   local entry, view, shown                                 -- the kill that is open, its numbers, the kills listed
   local waits = {}                                         -- [kill] = its sim is still to come
   local running, stopped, busy, had, why = false, false, false, 0, nil
@@ -870,7 +1254,7 @@ local function buildHistoryPage(p)
     if not ok then WL.lastError = tostring(a); return nil, 'This could not be worked out.' end
     return a, b
   end
-  local function pending() return tonumber((ask('pending'))) or 0 end
+  local function pending() local n, more = ask('pending'); return tonumber(n) or 0, tonumber(more) or 0 end   -- more: of these, no longer among the last 10
   local function inCombat() return InCombatLockdown ~= nil and InCombatLockdown() and true or false end
   local function visible() return main ~= nil and main:IsShown() and p:IsShown() end
   -- the sim of the kills is on its way: running, or waiting for the end of the fight / for this page (WL.jobPaused)
@@ -879,7 +1263,7 @@ local function buildHistoryPage(p)
   local function oneLine(t) if t.SetWordWrap then t:SetWordWrap(false) end; return t end
 
   -- the top line: the way back, the boss (or what the list is), Sim
-  p.back = Button(p, '< All bosses', 100, function() entry = nil; p.sync() end)
+  p.back = Button(p, '< All bosses', 100, function() entry, P.boss = nil, nil; p.sync() end)
   p.back:SetPoint('TOPLEFT', 0, 3)
   p.title = oneLine(Line(p, 'GameFontNormalLarge', 110, 0, 66))
   p.about = oneLine(Line(p, 'GameFontHighlightSmall', 0, -3, 66))
@@ -1053,7 +1437,7 @@ local function buildHistoryPage(p)
     elseif simming() then par(inCombat() and 'Simmed after the fight.' or 'Simming...', '|cffaaaaaa')
     elseif pending() == 0 then par('There is no sim of this fight to compare with.', '|cffaaaaaa')
     elseif inCombat() then par('Not simmed yet: it waits until you are out of combat.', '|cffaaaaaa')
-    elseif WL.jobRunning() then par('Not simmed yet: another sim is running.', '|cffaaaaaa')
+    elseif WL.jobRunning() or WL.jobGivesWay() then par('Not simmed yet: another sim is running.', '|cffaaaaaa')
     else par(why and tostring(why) or 'Not simmed yet: press Sim.', '|cffaaaaaa') end
     if v.costNote then par(tostring(v.costNote), '|cffaaaaaa') end
     if not v.dps and not v.costNote then
@@ -1113,7 +1497,7 @@ local function buildHistoryPage(p)
   -- pw is the page's width with its gap to the menu; 8 of it are not the page's own (createNav)
   local function draw()
     local w = (p.pw or 466) - 8
-    if entry then drawDetail(w - 28) elseif shown then drawList(w) end
+    if entry then drawDetail(w - 28) elseif P.on then P.draw(w, p.ph or 378) elseif shown then drawList(w) end
   end
   p.layout = function() if shown then draw() end end
   p.sync = function()
@@ -1127,21 +1511,34 @@ local function buildHistoryPage(p)
       entry = found
     end
     view = nil
-    local n = pending()
+    local n, more = pending()
     local any = #shown > 0
     if entry then
       local v = ask('view', entry)
       view = type(v) == 'table' and v or { dps = entry.dps, simDps = entry.simDps, pct = entry.pct, notes = { 'The details of this fight could not be worked out.' } }
       p.title:SetText(tostring(view.title or entry.name or 'Unknown boss'))
     end
-    p.back:SetShown(entry ~= nil); p.title:SetShown(entry ~= nil); scroll:SetShown(entry ~= nil)
-    p.about:SetShown(entry == nil); p.list:SetShown(entry == nil and any); p.empty:SetShown(entry == nil and not any)
+    if P.on then
+      P.load(ask('progress'))
+      P.shown, P.noDps = #shown, 0
+      for i = 1, #shown do if type(shown[i].dps) ~= 'number' then P.noDps = P.noDps + 1 end end
+      if P.boss then p.title:SetText(P.boss) end
+    else P.hide() end
+    local one = entry ~= nil or P.boss ~= nil              -- a kill or a boss is open
+    P.showSwitch(not one and (any or P.on or #(ask('progress') or {}) > 0))
+    p.back:SetShown(one); p.title:SetShown(one); scroll:SetShown(entry ~= nil)
+    p.about:SetShown(not one); p.list:SetShown(entry == nil and any and not P.on); p.empty:SetShown(entry == nil and not any and not P.on)
     p.sim:SetShown(n > 0 and any and not WL.jobRunning() and not simming())
     if p.sim.SetEnabled then p.sim:SetEnabled(not inCombat()) end
-    if not any then p.about:SetText('')
+    if not any and not P.on then p.about:SetText('')
+    elseif P.on and n > 0 then
+      p.about:SetText(n .. (n == 1 and ' kill still waits for its sim' or ' kills still wait for their sim') .. (simming() and (inCombat() and ' (after the fight).' or ' (running).')
+        or inCombat() and ' (after the fight).' or (WL.jobRunning() or WL.jobGivesWay()) and ' (another sim is running).' or why and ': ' .. tostring(why) or '.'))
     elseif simming() then p.about:SetText(inCombat() and 'Your kills are simmed after the fight.' or 'Simming your kills...')
     elseif n > 0 then
-      p.about:SetText(n .. (n == 1 and ' kill' or ' kills') .. ' not simmed yet' .. (inCombat() and ' (waits until you are out of combat).' or WL.jobRunning() and ' (another sim is running).' or why and ': ' .. tostring(why) or '.'))
+      p.about:SetText(n .. (n == 1 and ' kill' or ' kills') .. ' not simmed yet' .. (inCombat() and ' (waits until you are out of combat).' or (WL.jobRunning() or WL.jobGivesWay()) and ' (another sim is running).' or why and ': ' .. tostring(why)
+        or more > 0 and ', ' .. more .. ' of them no longer in this list.' or '.'))
+    elseif P.on then p.about:SetText(#P.bosses > 0 and 'How close you came to the sim over time. Click a boss: its kills.' or '')
     else p.about:SetText('Your last boss kills, newest first. Click one: what it cost you.') end
     -- whose sim is still to come; a kill that says why it has none waits for nothing
     waits = {}
@@ -1154,6 +1551,7 @@ local function buildHistoryPage(p)
     end
     draw()
   end
+  p.progress = P
   p.open = function(e) entry = e; if scroll.SetVerticalScroll then scroll:SetVerticalScroll(0) end; p.sync() end
 
   -- the sim of the kills: only while this page is open, out of combat, nothing else running; after Stop not again by itself
@@ -1168,19 +1566,22 @@ local function buildHistoryPage(p)
     if not running and not ok then why = reason or 'The sim could not start.' end
     WL.refresh()
   end
-  local function auto() if not stopped and visible() then p.start() end end
+  local function auto() if not stopped and visible() and not WL.jobGivesWay() and not WL.itemsToCome() then p.start() end end   -- your bags or a loot roll are simmed: after them
+  WL.onItemsDone = auto
   onChange = function()
     if not visible() then return end
     p.sync(); auto()
   end
   -- a sim of the kills that waited for this page goes on at once
-  p.opened = function() entry, stopped, why = nil, false, nil; WL.wakeJobs(); p.sync(); auto() end
+  p.opened = function() entry, stopped, why = nil, false, nil; P.on, P.boss = false, nil; WL.wakeJobs(); p.sync(); auto() end
   -- it gave way to a sim you started: taken up again when that one ends, or when this page is opened
   p.jobDropped = function() if running then running = false; if visible() then p.sync() end end end
   p.jobEnded = function(res)
-    if res and res.kind == 'history' or (not res and running) then
+    if res and res.kind == 'history' or (not res and (running or visible())) then   -- visible: Stop also when they had given way to another sim
       running = false
-      if not res or pending() >= had then stopped = true end -- stopped by you, or it could not sim what was waiting
+      -- stopped by you, or it could not sim what was waiting. With a kill less that waits it may go on: another one can have come
+      -- meanwhile (killed while the window was closed)
+      if not res or ((tonumber(res.ended) or 0) == 0 and pending() >= had) then stopped = true end
       p.sync()
     end
     if res then auto() end
@@ -1188,6 +1589,7 @@ local function buildHistoryPage(p)
   local ev = CreateFrame('Frame', nil, p)
   ev:RegisterEvent('PLAYER_REGEN_ENABLED'); ev:RegisterEvent('PLAYER_REGEN_DISABLED')
   ev:SetScript('OnEvent', function(_, event) if visible() then p.sync(); if event == 'PLAYER_REGEN_ENABLED' then auto() end end end)
+  WL.perfWatch('other', ev)                               -- /wsim perf
   p.back:Hide(); p.title:Hide(); scroll:Hide(); p.list:Hide(); p.empty:Hide(); p.sim:Hide()
   history()
 end
@@ -1254,6 +1656,212 @@ local function buildDemonRows(f, row, header, label, place)
   place(r, keep(Check(r, 'Succubus: Soothing Kiss on cooldown', function() return f().petSoothingKiss end, function(v) f().petSoothingKiss = v end,
     'For the Succubus: Soothing Kiss whenever it is ready (every 4 s) - it lowers her threat (Improved Sayaad: more). It costs her mana; her damage stays the same.')), 6)
 end
+-- Raid setup, "What is each buff worth to me?" (WL.simWorth in Core.lua): the list, over the page's own lists until Back.
+local WORTH_FILTERS = { { value = 'all', label = 'Everything' }, { value = 'buffs', label = 'Raid buffs' }, { value = 'debuffs', label = 'On the boss' }, { value = 'consumables', label = 'Consumables' } }
+local function worthDps(row)                               -- "+34.2 DPS", green or red; grey while the +- is as big as the number
+  local x = floor(math.abs(row.worth) * 10 + 0.5) / 10
+  return (math.abs(row.worth) <= row.err and '|cffaaaaaa' or row.worth >= 0 and '|cff40ff40' or '|cffff6060') .. (row.worth < 0 and '-' or '+') .. fmt(x, 1) .. ' DPS|r'
+end
+local function worthNothing(row) return row.same or math.abs(row.worth) + row.err < 0.05 end
+local function worthPct(row, base) return base > 0 and fmt(100 * row.worth / base, 1) .. '%' or '-' end
+-- Beyond "on" and "off": 'onYou' = it was on you when you were read, and is not ticked; 'idle' = ticked, but it does not count.
+-- The tick is the one of now, so a list of another setup says nothing about it (old).
+local function worthMark(row, old)
+  local x = WL.cfg[row.tbl][row.key]
+  local ticked = x and x.on
+  if row.onYou and not ticked then return 'onYou' end
+  if ticked and not row.on and not old then return 'idle' end
+  return nil
+end
+-- What was compared, in words: the tooltip of a row.
+local function worthTip(row, base, old)
+  local d = WL.DEFAULT_CONFIG[row.tbl][row.key]
+  local t = { '|cffffd100' .. row.name .. '|r' .. ((d and d.desc) and '\n' .. d.desc or ''), '' }
+  local mark = worthMark(row, old)
+  if mark == 'onYou' then t[#t + 1] = 'It was on you when you were read, so it is in your numbers although it is not ticked.' end
+  if mark == 'idle' then
+    local other = table.concat(row.instead, ', ')
+    t[#t + 1] = 'Ticked, but not counted now: ' .. (other == '' and 'something it needs is missing.' or row.wasOnYou and other .. ' was on you when you were read.' or 'only one of a kind counts, and that is ' .. other .. '.')
+  end
+  local with = #row.instead > 0 and ('with it instead of ' .. table.concat(row.instead, ', ')) or 'with it'
+  local what = row.on and 'Your setup as it is, against the same without it: ' or 'Your setup as it is, against the same ' .. with .. ': '
+  local x = fmt(math.abs(row.worth), 1) .. ' DPS (+- ' .. fmt(row.err, 1) .. ')'
+  if worthNothing(row) then t[#t + 1] = what .. 'no difference' .. (row.n > 0 and ' in any of the ' .. row.n .. ' fights' or '') .. '.' .. (row.why and '\n' .. row.why .. '.' or '')
+  else
+    t[#t + 1] = what .. (row.on and (row.worth >= 0 and 'you would lose ' or 'you would gain ') or (row.worth >= 0 and 'you would gain ' or 'you would lose ')) .. x .. ', ' .. fmt(100 * math.abs(row.worth) / math.max(base, 1), 1) .. '% of your DPS.'
+    if math.abs(row.worth) <= row.err then t[#t + 1] = 'The +- is as big as the number: it may be nothing.' end
+    t[#t + 1] = '|cffaaaaaaBoth sides played the same ' .. row.n .. ' fights.|r'
+  end
+  return table.concat(t, '\n')
+end
+-- The line for the tooltip of a tick box, '' while nothing is known or it belongs to another setup.
+local function worthLine(tbl, key)
+  local row = WL.worthOf(tbl, key)
+  if not row then return '' end
+  local r = WL.worthList()
+  return '\n\n|cffffd100Worth to you:|r ' .. (worthNothing(row) and 'nothing' or worthDps(row) .. ' |cffaaaaaa+- ' .. fmt(row.err, 1) .. '|r, ' .. worthPct(row, r.base.dps) .. ' of your DPS')
+    .. (#row.instead > 0 and (' instead of ' .. table.concat(row.instead, ', ')) or '')
+end
+-- hidden: the page's own frame, out of the way while the list is open. Gives p.worth = { open(), close(), draw(), isOpen() }.
+local function buildWorthView(p, hidden)
+  local v = CreateFrame('Frame', nil, p)
+  v:SetAllPoints(p); v:Hide()
+  local filter = 'all'
+  local function oneLine(t) if t.SetWordWrap then t:SetWordWrap(false) end; return t end
+  v.backBtn = Button(v, '< Raid setup', 100, function() p.worth.close() end)
+  v.backBtn:SetPoint('TOPLEFT', 0, 3)
+  v.title = oneLine(Text(v, 'GameFontNormalLarge', 'Worth to you')); v.title:SetPoint('TOPLEFT', 110, 0)
+  v.pick = keep(Dropdown(v, 110, function() return WORTH_FILTERS end, function() return filter end, function(x) filter = x end, 'Which of them the list shows.'))
+  v.pick:SetPoint('TOPRIGHT', 0, 2)
+  v.go = Button(v, 'New numbers', 96, function() p.worth.start() end, function()
+    local r, old = WL.worthList()
+    return r and not old and 'It was stopped: simulates the ones that are missing.' or 'Reads your character (not in combat) and simulates everything again with what you wear and tick now.'
+  end)
+  v.go:SetPoint('TOPRIGHT', -116, 3)
+  v.about = CreateFrame('Frame', nil, v)
+  v.about:SetPoint('TOPLEFT', 0, -26); v.about:SetPoint('TOPRIGHT', 0, -26); v.about:SetHeight(16)
+  v.about.text = oneLine(Text(v.about, 'GameFontHighlightSmall')); v.about.text:SetAllPoints()
+  tip(v.about, function()
+    return (cutOff(v.about.text) and v.about.text:GetText() .. '\n\n' or '') .. 'Each one is compared on its own, with everything else as you have it now. Several together are not worth exactly their sum.\n\n+-: how far off a number can be.'
+  end)
+  local scroll = CreateFrame('ScrollFrame', 'WarlockSimWorthScroll', v, 'UIPanelScrollFrameTemplate')
+  scroll:SetPoint('TOPLEFT', 0, -46); scroll:SetPoint('BOTTOMRIGHT', -24, 0)
+  local child = CreateFrame('Frame', nil, scroll)
+  child:SetSize(400, 10)
+  scroll:SetScrollChild(child)
+  v.scroll, v.child, v.rowPool, v.headPool, v.parPool = scroll, child, {}, {}, {}
+  local function shown() return main ~= nil and main:IsShown() and p:IsShown() and v:IsShown() end
+
+  local function draw()
+    if not shown() then return end
+    local r, old, running = WL.worthList()
+    local w = (p.pw or 466) - 8 - 28
+    local nRow, nHead, nPar, y = 0, 0, 0, 0
+    child:SetWidth(w); child:SetAlpha(old and 0.45 or 1)
+    local function place(f, h) f:ClearAllPoints(); f:SetPoint('TOPLEFT', 0, -y); f:SetWidth(w); f:Show(); y = y + h end
+    local function line(h)
+      nRow = nRow + 1
+      local f = v.rowPool[nRow] or newRow(child, 16)
+      v.rowPool[nRow] = f
+      for i = 1, #f.cells do f.cells[i]:Hide() end
+      f.tipText = nil
+      place(f, h)
+      return f
+    end
+    local cols = { { 2, w - 2 - 194 }, { w - 190, 82 }, { w - 104, 52 }, { w - 48, 46 } }
+    local function head(text, tipText)
+      nHead = nHead + 1
+      local f = v.headPool[nHead]
+      if not f then
+        f = newRow(child, 18); v.headPool[nHead] = f
+        f.rule = f:CreateTexture(nil, 'ARTWORK'); f.rule:SetColorTexture(0.58, 0.51, 0.79, 0.6)
+        f.rule:SetPoint('BOTTOMLEFT', 0, 0); f.rule:SetPoint('BOTTOMRIGHT', 0, 0); f.rule:SetHeight(1)
+      end
+      if y > 0 then y = y + 6 end
+      place(f, 20)
+      cell(f, 1, text, 0, cols[1][2], nil, 'GameFontNormal')
+      cell(f, 2, '|cffaaaaaaWorth|r', cols[2][1], cols[2][2], 'RIGHT'); cell(f, 3, '|cffaaaaaa+-|r', cols[3][1], cols[3][2], 'RIGHT'); cell(f, 4, '|cffaaaaaaof DPS|r', cols[4][1], cols[4][2], 'RIGHT')
+      f.tipText = tipText
+    end
+    local function par(text, tipText)                      -- a sentence that may run over several lines
+      nPar = nPar + 1
+      local f = v.parPool[nPar]
+      if not f then
+        f = CreateFrame('Frame', nil, child); v.parPool[nPar] = f
+        f.text = Text(f, 'GameFontHighlightSmall'); f.text:SetPoint('TOPLEFT', 2, 0)
+        tip(f, function(self) return self.tipText end)
+      end
+      y = y + 6
+      f.text:SetWidth(w - 4); f.text:SetText(text)
+      local h = f.text.GetStringHeight and f.text:GetStringHeight()
+      if type(h) ~= 'number' or h <= 0 then h = 12 * math.ceil(#text * 6 / (w - 4)) end
+      h = floor(h + 0.5) + 2
+      f:SetHeight(h); f.tipText = tipText
+      place(f, h)
+    end
+    local base = r and r.base and r.base.dps or 0
+    local have, could, nothing, alike, done = {}, {}, {}, {}, 0
+    for _, row in ipairs(r and r.rows or {}) do
+      if row.worth then done = done + 1 end
+      if row.worth and (filter == 'all' or filter == row.tbl) and r.base then
+        local list = not worthNothing(row) and (row.on and have or could) or #row.instead > 0 and alike or nothing
+        list[#list + 1] = row
+      end
+    end
+    local function show(list, title, tipText)
+      if #list == 0 then return end
+      table.sort(list, function(a, b) if a.worth ~= b.worth then return a.worth > b.worth end; return a.name < b.name end)
+      head(title, tipText)
+      for i = 1, #list do
+        local row = list[i]
+        local f = line(16)
+        local mark = worthMark(row, old)
+        cell(f, 1, row.name .. (mark == 'onYou' and ' |cffaaaaaa(on you)|r' or mark == 'idle' and ' |cffaaaaaa(ticked, not counted)|r' or ''), cols[1][1], cols[1][2])
+        cell(f, 2, worthDps(row), cols[2][1], cols[2][2], 'RIGHT')
+        cell(f, 3, '|cffaaaaaa' .. fmt(row.err, 1) .. '|r', cols[3][1], cols[3][2], 'RIGHT')
+        cell(f, 4, worthPct(row, base), cols[4][1], cols[4][2], 'RIGHT')
+        f.tipText = worthTip(row, base, old)
+        if #row.instead > 0 then
+          local g = line(16)
+          cell(g, 1, '|cffaaaaaainstead of ' .. table.concat(row.instead, ', ') .. '|r', 14, w - 16)
+          g.tipText = f.tipText
+        end
+      end
+    end
+    show(have, 'You have: lost without it', 'What you have ticked (or what was on you when you were read). The number is what you would lose without it.')
+    show(could, 'Not ticked: gained with it', 'What is not ticked. The number is what you would gain with it. One of a kind you have already (a flask, an oil, food ...) is compared in place of that one.')
+    local function names(list, extra)
+      local a, b = {}, {}
+      for i = 1, #list do
+        local row = list[i]
+        a[i] = row.name .. (extra and ' (like ' .. table.concat(row.instead, ', ') .. ')' or row.on and (worthMark(row, old) == 'onYou' and ' (on you)' or ' (ticked)') or '')
+        b[i] = '|cffffd100' .. row.name .. '|r: ' .. (row.why or row.n > 0 and 'No difference in any of the ' .. row.n .. ' fights' or 'It changes nothing')
+      end
+      return table.concat(a, ', '), table.concat(b, '\n')
+    end
+    if #nothing > 0 then local a, b = names(nothing); par('|cffffd100Worth nothing to you:|r |cffaaaaaa' .. a .. '.|r', b) end
+    if #alike > 0 then local a, b = names(alike, true); par('|cffffd100No better and no worse than what you have:|r |cffaaaaaa' .. a .. '.|r', b) end
+    if filter == 'all' or filter == 'consumables' then
+      for _, s in ipairs(r and r.skipped or {}) do par('|cffffd100Not compared:|r |cffaaaaaa' .. table.concat(s.names, ', ') .. ': ' .. s.why .. '.|r') end
+    end
+    for i = nRow + 1, #v.rowPool do v.rowPool[i]:Hide() end
+    for i = nHead + 1, #v.headPool do v.headPool[i]:Hide() end
+    for i = nPar + 1, #v.parPool do v.parPool[i]:Hide() end
+    child:SetHeight(y + 8)
+    local left = r and r.left or 0
+    local t = 'Not simmed yet.'
+    if r then
+      t = r.base and string.format('Your DPS now: %s |cffaaaaaa+- %s|r', fmt(base, 1), fmt(r.base.err, 1)) or running and 'Simming your setup as it is...' or 'Stopped before anything was known.'
+      if r.base and (running or left > 0) then t = t .. string.format('   %d of %d done%s', done, #r.rows, running and '...' or ' (stopped)') end
+      if old then t = '|cffff8040Settings, gear or buffs changed since' .. (running and '.' or ': press New numbers.') .. '|r   ' .. t end
+    end
+    v.about.text:SetText(t)
+    v.go:SetText(r and not old and left > 0 and 'Go on' or 'New numbers')
+    v.go:SetShown(not WL.jobRunning() and (not r or old or left > 0))
+  end
+
+  p.worth = { view = v, draw = draw, isOpen = function() return v:IsShown() end }
+  function p.worth.start()
+    startSim(function()
+      local err = readNow()
+      if err then return false, err end
+      return WL.simWorth()
+    end)
+  end
+  function p.worth.close() hideMenu(); v:Hide(); hidden:Show(); p.sync() end
+  -- The button of the page: shows the list; it starts by itself when there is none for what you wear and tick now.
+  function p.worth.open()
+    local r, old, running = WL.worthList()
+    if not running and (not r or old or r.left > 0) then
+      if WL.jobRunning() and not r then say('Another sim is running: wait for it or press Stop.', true); return end
+      p.worth.start()
+      if not WL.worthList() then return end                -- it could not start: the bar at the bottom says why
+    end
+    hidden:Hide(); v:Show()
+    if scroll.SetVerticalScroll then scroll:SetVerticalScroll(0) end
+    draw()
+  end
+end
 local function buildRaidPage(p)
   local scroll =CreateFrame('ScrollFrame', 'WarlockSimBuffScroll', p, 'UIPanelScrollFrameTemplate')
   scroll:SetPoint('TOPLEFT', 0, 0); scroll:SetPoint('BOTTOMRIGHT', -24, 0)
@@ -1300,6 +1908,14 @@ local function buildRaidPage(p)
     b:SetPoint('TOPLEFT', x, -2); x = x + (none and 70 or 102)
   end
   p.now = Line(pr, 'GameFontDisableSmall', 2, -29, 0)
+  -- what each of them is worth (buildWorthView)
+  local wr = row(28)
+  buildWorthView(p, scroll)
+  p.worthBtn = Button(wr, 'What is each buff worth to me?', 220, function() p.worth.open() end,
+    'Simulates your character with and without each raid buff, boss debuff and consumable of this page, one by one, and lists what each is worth to you with your gear: what to pay for, what to ask for. A flask, oil or food you do not have ticked is compared in place of the one you have.\n\nIt takes one to a few minutes; you can go on playing, and Stop keeps what is done. Reads your character first (not in combat).')
+  p.worthBtn:SetPoint('TOPLEFT', 0, -1)
+  p.worthNow = Line(wr, 'GameFontDisableSmall', 228, -6, 0)
+  if p.worthNow.SetWordWrap then p.worthNow:SetWordWrap(false) end
   -- buffs, debuffs, consumables
   local heads = {}
   local function item(tbl, key, section, others)
@@ -1312,7 +1928,7 @@ local function buildRaidPage(p)
         local g = WL.cfg.consumables[key].group
         for _, x in pairs(WL.cfg.consumables) do if x.group == g then x.on = false end end
       end
-    end, e.name .. '\n' .. (e.desc or '') .. (tbl == 'consumables' and WL.consumableGroupText(key) or ''))
+    end, function() return e.name .. '\n' .. (e.desc or '') .. (tbl == 'consumables' and WL.consumableGroupText(key) or '') .. worthLine(tbl, key) end)
     cb:SetPoint('TOPLEFT', 8, 0)
     cb.label:SetPoint('RIGHT', r, 'RIGHT', e.count ~= nil and -100 or -4, 0)
     if cb.label.SetWordWrap then cb.label:SetWordWrap(false) end
@@ -1467,7 +2083,8 @@ local function buildRaidPage(p)
   end, 'Puts everything on this page back to what the sim starts with. Your character stays as read.')
   p.reset:SetPoint('TOPLEFT', 0, -8)
   relayout()
-  p.layout = function() child:SetWidth(math.max(300, (p.pw or 460) - 28)) end
+  p.layout = function() child:SetWidth(math.max(300, (p.pw or 460) - 28)); p.worth.draw() end
+  p.opened = function() if p.worth.isOpen() then p.worth.close() end end   -- the page opens with its lists
   p.sync = function()
     for i = 1, #checks do checks[i].sync() end
     for _, h in ipairs(heads) do
@@ -1476,8 +2093,48 @@ local function buildRaidPage(p)
       h.f.text:SetText(string.format('%s  |cffaaaaaa(%d of %d)|r', h.label, on, n))
     end
     local pre = WL.presetNow()
+    local wl, wOld, wRuns = WL.worthList()
+    p.worthNow:SetText(not wl and '' or wRuns and 'Simming: click to see the list' or wOld and 'Something changed since' or wl.left > 0 and 'Stopped: click to go on' or 'The list is ready')
+    p.worth.draw()
     p.now:SetText(pre and ('Now: ' .. pre.name) or WL.startingSetup() and 'Now: the sim\'s starting settings. Pick one above, or tick your own below.' or 'Now: your own choice')
   end
+end
+
+-- The bug report (WL.reportText, Core.lua) in a text box of its own over the Codes page, all of it selected for Ctrl+C. It is
+-- made when it is asked for the first time.
+local function buildReport(p)
+  local f = CreateFrame('Frame', nil, p)
+  f:SetAllPoints(p); f:SetFrameLevel((p:GetFrameLevel() or 1) + 20); f:EnableMouse(true)
+  local bg = f:CreateTexture(nil, 'BACKGROUND'); bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.04, 0.08, 1)
+  local title = Text(f, 'GameFontNormal', 'Bug report'); title:SetPoint('TOPLEFT', 0, -2)
+  Line(f, 'GameFontHighlightSmall', 0, -20, 0, 'Press Ctrl+C, then paste it into Discord. It holds no names.')
+  local scroll = CreateFrame('ScrollFrame', 'WarlockSimReportScroll', f, 'UIPanelScrollFrameTemplate')
+  scroll:SetPoint('TOPLEFT', 2, -40); scroll:SetPoint('BOTTOMRIGHT', -26, 34)
+  local sbg = scroll:CreateTexture(nil, 'BACKGROUND'); sbg:SetAllPoints(); sbg:SetColorTexture(0, 0, 0, 0.45)
+  local box = CreateFrame('EditBox', nil, scroll)
+  box:SetMultiLine(true); box:SetAutoFocus(false); box:SetFontObject(ChatFontNormal or GameFontHighlightSmall)
+  box:SetWidth(math.max(200, (p.pw or 460) - 34))
+  scroll:SetScrollChild(box)
+  local function selectAll() box:SetFocus(); box:HighlightText() end
+  local function close() box:ClearFocus(); f:Hide() end
+  scroll:SetScript('OnMouseDown', selectAll)
+  box:SetScript('OnMouseUp', selectAll)
+  box:SetScript('OnEditFocusGained', function(self) self:HighlightText() end)
+  box:SetScript('OnEscapePressed', close)
+  box:SetScript('OnTextChanged', function(self, typed)      -- typed over by accident: the text comes back
+    if typed and self:GetText() ~= f.text then self:SetText(f.text); self:HighlightText() end
+  end)
+  Button(f, 'Select all', 100, selectAll, 'Selects the whole text again.'):SetPoint('BOTTOMLEFT', 0, 4)
+  Button(f, 'Close', 80, close):SetPoint('BOTTOMLEFT', 106, 4)
+  p:SetScript('OnHide', close)                              -- another page or the window closed: not there the next time
+  f.box = box
+  f.open = function(text)
+    f.text = text
+    box:SetText(text)
+    f:Show()
+    selectAll()
+  end
+  return f
 end
 
 -- Codes: settings and build codes from the website in and out, a gear code of what you wear, the loaded builds
@@ -1518,6 +2175,8 @@ local function buildCodesPage(p)
     WL.refresh()
   end, 'Reads the code in the box. A settings code replaces Raid setup (and the gear numbers used when no character is read). A build code adds a build with its priority list.')
   load:SetPoint('TOPLEFT', 0, -110)
+  p.bug = Button(p, 'Bug report', 100, function() WL.showReport() end, 'Something wrong? This makes a short text about your character, your settings and the last error, to paste into Discord. It holds no names. /wsim report does the same.')
+  p.bug:SetPoint('TOPRIGHT', 0, -110)
   local mk = Text(p, 'GameFontNormal', 'Make a code'); mk:SetPoint('TOPLEFT', 0, -144)
   local s = Button(p, 'My settings', 100, function()
     show(WL.encodeSettings(WL.characterConfig()))
@@ -1558,7 +2217,11 @@ local function buildCodesPage(p)
     r:Hide()
     p.loaded[i] = r
   end
-  p.layout = function() box:SetWidth(math.max(200, (p.pw or 460) - 34)) end
+  p.layout = function()
+    local w = math.max(200, (p.pw or 460) - 34)
+    box:SetWidth(w)
+    if p.report then p.report.box:SetWidth(w) end
+  end
   p.sync = function()
     local list = WL.imported or {}
     for i = 1, LOADED_ROWS do
@@ -1590,7 +2253,7 @@ local function buildOptionsPage(p)
     'Stops a sim as soon as its result is exact enough, instead of always playing every fight: the number of fights set becomes the most that are played (never fewer than 40).\n\nA DPS stops when its +- is 0.5% of it. A comparison (an item, What if, a stat weight, the numbers on the character sheet) plays the same fights on both sides and stops when the +- of the difference is 0.5 DPS or a tenth of the difference - often after a few dozen fights.\n\nOff: every sim plays exactly the number of fights set.')):SetPoint('TOPLEFT', -2, y)
   y = y - 24
   keep(Check(p, 'Stat weights: what hit, crit, haste, Intellect and Spell Pierce are worth', function() return opts().weights end, function(v) opts().weights = v end,
-    'Also works out what hit, crit, haste, Intellect and Spell Pierce are worth in spell power for your build (My DPS); for Undead also Stamina (Touch of the Grave hits by your health). Needs six more runs on the same fights (Undead: seven); each stops as soon as its weight is exact enough.')):SetPoint('TOPLEFT', -2, y)
+    'Also works out what hit, crit, haste, Intellect and Spell Pierce are worth in spell power for your build (My DPS); for Undead also Stamina (Touch of the Grave hits by your health). Hit counts only up to the cap: close to it, its worth is measured over the hit that still fits. Needs six more runs on the same fights (Undead: seven); each stops as soon as its weight is exact enough.')):SetPoint('TOPLEFT', -2, y)
   y = y - 36
   head('The helper bar')
   keep(Check(p, 'Show it', function() return opts().helper == true end, function(v) WL.helper.toggle(v) end,
@@ -1606,6 +2269,27 @@ local function buildOptionsPage(p)
   keep(Dropdown(p, 150, function() return { { value = 'all', label = 'Everywhere' }, { value = 'raid', label = 'Raid bosses only' } } end,
     function() return opts().helperWhere == 'raid' and 'raid' or 'all' end, function(v) opts().helperWhere = v; if WL.helper.F then WL.helper.endFight() end end,
     "Everywhere: in every fight - raid bosses, dungeons, the open world. The time to kill is your target's, and the rotation follows it: on a pack of trash that dies in a few seconds no long DoTs, no Bane of Doom.\n\nRaid bosses only: the bar shows on a raid boss (or a world boss) and nowhere else.")):SetPoint('TOPLEFT', 110, y)
+  y = y - 26
+  -- the look of the bar (H.look, H.setLook)
+  local function tens(from, to, default)
+    local list = {}
+    for v = from, to, 10 do list[#list + 1] = { value = v, short = v .. '%', label = v .. '%' .. (v == default and ' (default)' or '') } end
+    return list
+  end
+  local SEE = '\n\nIt changes at once, also in a fight. "Move the bar" shows the bar while you try.'
+  label('Size', 0)
+  keep(Dropdown(p, 70, function() return tens(60, 200, 100) end, function() return (WL.helper.look()) end, function(v) WL.helper.setLook('helperSize', v) end,
+    'How big the helper bar is. It stays where you put it and never leaves the screen.' .. SEE)):SetPoint('TOPLEFT', 110, y)
+  label('Transparency', 190)
+  keep(Dropdown(p, 70, function() return tens(0, 80, 0) end, function() return (select(2, WL.helper.look())) end, function(v) WL.helper.setLook('helperClear', v) end,
+    'How much of the game you see through the helper bar: 0% is the usual look, 80% is only just there.' .. SEE)):SetPoint('TOPLEFT', 280, y)
+  y = y - 26
+  label('Spells shown', 0)
+  keep(Dropdown(p, 150, function() return { { value = 1, label = 'Only the next' }, { value = 2, label = 'The next and one more' }, { value = 3, label = 'The next and two more' } } end,
+    function() return (select(3, WL.helper.look())) end, function(v) WL.helper.setLook('helperSpells', v) end,
+    'How many spells the helper bar shows. With fewer the bar gets narrower. Cooldowns and mana items to use with the next spell are always shown.' .. SEE)):SetPoint('TOPLEFT', 110, y)
+  Button(p, 'Default look', 120, function() WL.helper.setLook(); WL.refresh(); say('The helper bar has its default look again.') end,
+    'Size 100%, transparency 0%, the next spell and two more. The bar stays where it is.'):SetPoint('TOPLEFT', 280, y)
   y = y - 36
   head('The addon')
   keep(Check(p, 'Minimap button', function() return opts().minimapButton ~= false end, function(v) opts().minimapButton = v; WL.updateMinimapButton() end,
@@ -1631,6 +2315,7 @@ local function selectPage(key)
   hideMenu()
   if not pages[key] then key = 'dps' end
   opts().page = key
+  if key == 'raid' and WL.db.firstSteps then WL.db.firstSteps.raid = true end
   for i = 1, #PAGES do
     local k = PAGES[i].key
     pages[k]:SetShown(k == key)
@@ -1724,13 +2409,14 @@ end
 
 -- the bar at the bottom shows a sim of yours while it runs; one that waits (the History page's, in combat) only on its page
 local function footBusy()
+  if WL.jobGivesWay() then return not WL.jobPaused() or (pages.items ~= nil and pages.items:IsShown()) end   -- your bags, a loot roll
   return WL.jobRunning() or (WL.jobPaused() and pages.history ~= nil and pages.history:IsShown()) or false
 end
 local function footShow(busy) foot.progress:SetShown(busy); foot.stop:SetShown(busy); foot.status:SetShown(not busy); foot.hover:SetShown(not busy) end
 -- a sim began or ended, or your character was read again (the character sheet does that too): the open page follows
 local function lookAgain()
   local k = opts().page
-  if k == 'items' or views[k] then pages[k].sync(); lookAtResult() end
+  if k == 'items' or k == 'raid' or views[k] then pages[k].sync(); lookAtResult() end
 end
 local function createFoot()
   local line = main:CreateTexture(nil, 'ARTWORK'); line:SetColorTexture(0.58, 0.51, 0.79, 0.6)
@@ -1754,7 +2440,11 @@ local function createFoot()
   if foot.tip.SetWordWrap then foot.tip:SetWordWrap(false) end
   foot.fights = Text(main, 'GameFontDisableSmall'); foot.fights:SetPoint('BOTTOMRIGHT', -PAD - 14, 9); foot.fights:SetJustifyH('RIGHT')
   main:RegisterEvent('PLAYER_EQUIPMENT_CHANGED')          -- other items on: the result on screen may be of before (your character is not read for it)
-  main:SetScript('OnEvent', function() foot.char = false end)
+  main:RegisterEvent('PLAYER_REGEN_ENABLED'); main:RegisterEvent('PLAYER_ALIVE'); main:RegisterEvent('PLAYER_UNGHOST')
+  main:SetScript('OnEvent', function(_, event)
+    if event == 'PLAYER_EQUIPMENT_CHANGED' then foot.char = false; return end
+    WL.readAfterFight(event == 'PLAYER_REGEN_ENABLED')
+  end)
   main:SetScript('OnUpdate', function()
     local done, total, label, secs, paused = WL.jobProgress()
     local busy = done ~= nil and footBusy()
@@ -1770,6 +2460,7 @@ local function createFoot()
     local left = done > 0 and secs * (total - done) / done or nil
     foot.progressText:SetText(string.format('%s: %d of %d fights%s', label, done, total, left and string.format(' - about %d s left', floor(left + 0.5)) or ''))
   end)
+  WL.perfWatch('other', main)                             -- /wsim perf
 end
 
 local function create()
@@ -1806,8 +2497,15 @@ WL.onJobEnd = function(res, err)
     for _, v in pairs(views) do if v.current and (v.current == partial or v.current.back == partial) then render(v) end end
   end
   partial = nil
+  firstStepsDone(res)
   if res and res.kind == 'item' then
     if WL.onItemResult then WL.onItemResult(res) end
+  elseif res and res.kind == 'worth' then
+    if main then say(string.format('|cffaaaaaaWhat each buff is worth: %d fights in %s s. The list is on Raid setup.|r', res.fights or 0, fmt(res.seconds or 0, 1))) end
+  elseif res and (res.kind == 'bags' or res.kind == 'roll') then
+    local bag = res.kind == 'bags' and WL.bagSims()
+    if main and bag and (bag.stopped == 'gear' or bag.stopped == 'settings') then say('|cffffb060Your bags: stopped on the way, as your ' .. bag.stopped .. ' changed. Sim them again on the Items page.|r')
+    elseif main and bag and not bag.stopped then say(string.format('|cffaaaaaaYour bags are simmed: %d fights in %s s.|r', res.fights or 0, fmt(res.seconds or 0, 1))) end
   elseif res and res.kind == 'history' then
     if main then say(string.format('|cffaaaaaaYour kills are simmed: %d fights in %s s.|r', res.fights or 0, fmt(res.seconds or 0, 1))) end
   elseif res then
@@ -1831,7 +2529,9 @@ end
 -- a part of the result is ready (the DPS before the stat weights, the builds one by one): show it while the rest is simmed
 WL.onJobPartial = function(res)
   if res and res.kind == 'history' then return end
+  if res and res.kind == 'worth' then if main then pages.raid.worth.draw() end; return end
   WL.lastResult, partial = res, res
+  firstStepsDone(res)
   if main then WL.showResult(res) end
 end
 -- Opening the window reads your character (out of combat): one look at the game's numbers when it opens, nothing while
@@ -1839,6 +2539,20 @@ end
 local function readOnOpen()
   if InCombatLockdown and InCombatLockdown() then return end
   WL.doReadCharacter()
+end
+-- Opened while you were fighting and no character is known yet (the first steps say it is read by itself): read once when the
+-- fight is over; died in it: when you live again. As every reading nobody asked for it waits (up to WL.waitToRead) while the
+-- game still hides your buffs or a short one is on you. A character that is there stays as it is.
+local fightOver, looking                                  -- when the fight ended; a look is already on its way
+function WL.readAfterFight(over)
+  if over then fightOver = GetTime() end
+  if looking or WL.char or not main:IsShown() or (InCombatLockdown and InCombatLockdown()) then return end
+  local out = fightOver and GetTime() - fightOver or 0
+  local wait = fightOver and WL.waitToRead(out, out) or 0
+  if wait > 0 and C_Timer and C_Timer.After then
+    looking = true
+    C_Timer.After(math.min(wait, 2), function() looking = nil; WL.readAfterFight() end)
+  elseif WL.doReadCharacter(true) then WL.refresh() end
 end
 function WL.toggleWindow()
   if not WL.db then return end
@@ -1871,4 +2585,18 @@ function WL.simFromKey()
   ready = true
   selectPage('dps')
   simMine()
+end
+
+-- /wsim report and the button on the Codes page: the text is made first, so opening the window changes nothing in it
+function WL.showReport()
+  if not WL.db then return end
+  local text = WL.reportText()
+  if not main then create() end
+  if not main:IsShown() then main:Show() end
+  ready = true
+  selectPage('codes')
+  local p = pages.codes
+  p.report = p.report or buildReport(p)
+  p.report.open(text)
+  say('Write under it what went wrong, and what you did just before.')
 end

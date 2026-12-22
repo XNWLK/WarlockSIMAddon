@@ -282,6 +282,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   local function gcd() return max(cb.minGcd, cb.gcd / (BERSERK and hasteFactor() or hasteBase)) end
   S.has, S.ready, S.buff, S.dotLeft, S.hasteFactor, S.castTime, S.gcd = has, ready, buff, dotLeft, hasteFactor, castTime, gcd
+  S.table = tbl                                                -- sim v288: the build's own spells (a rule's cast time, Engine.lua ruleCast)
 
   -- Spirit regeneration per second outside the 5-second rule: WL.spiritRegen2s per 2 s (sim v250: 6.25 + Spirit / 8 a second
   -- above 50 Spirit, Spirit / 4 up to 50), accrued continuously.
@@ -3117,11 +3118,21 @@ end
 
 -- Stat weights: DPS gained per 1 SP, per 1% hit, per 1% crit, per 1% haste, per 1 Int, per 1 Spell Pierce.
 -- Common random numbers: the baseline and every +stat run use the same seeds, so most of the noise cancels.
+-- Sim v288: how much of stat k the run adds. Hit only counts up to the cap (combat.maxHitPct): with less room than the step the run adds
+-- exactly the room, so that the weight is per 1% you can still use; with under 0.5% of room, too small a step to measure, it
+-- takes 2% away instead. At or over the cap the step stays (more hit: no gain).
+function WL.weightStep(build, raceKey, cfg, k)
+  local d = cfg.weightDeltas[k]
+  if k ~= 'hitPct' or not build then return d end
+  local room = cfg.combat.maxHitPct - WL.computeStats(build, raceKey, cfg).hitPctUncapped
+  if not (room > 1e-6) or room >= d then return d end
+  return room < 0.5 and -d or room
+end
 function WL.statWeightRun(build, raceKey, cfg, n, k, onFight)
   local c = cfg
   if k then
     c = copy(cfg); c.extra = c.extra or {}
-    c.extra[k] = (c.extra[k] or 0) + cfg.weightDeltas[k]
+    c.extra[k] = (c.extra[k] or 0) + WL.weightStep(build, raceKey, cfg, k)
   end
   return WL.simulate(build, raceKey, c, { iterations = n, onFight = onFight }).dps
 end
@@ -3144,8 +3155,9 @@ function WL.weightKeysFor(keys, raceKey)
   out[#out + 1] = 'sta'
   return out
 end
-function WL.combineWeights(cfg, base, dpsByKey)
+-- build, raceKey: whose weights these are (for the step of hit, WL.weightStep).
+function WL.combineWeights(cfg, base, dpsByKey, build, raceKey)
   local out = { base = base }
-  for k, d in pairs(dpsByKey) do out[k] = (d - base) / cfg.weightDeltas[k] end
+  for k, d in pairs(dpsByKey) do out[k] = (d - base) / WL.weightStep(build, raceKey, cfg, k) end
   return out
 end

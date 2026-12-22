@@ -329,6 +329,56 @@ function WL.uniqueClash(id, u, otherId, otherU)
   return (u and u.cat and otherU and otherU.cat == u.cat and u.max < 2) and true or false
 end
 
+-- What a Warlock can wear at all, by the game's item class and sub-class: cloth and what has no armour type (rings, necks,
+-- trinkets, things held in the off hand); one-handed swords, staves, daggers, wands and weapons without a type.
+local ARMOR_OK, WEAPON_OK = { [0] = true, [1] = true }, { [7] = true, [10] = true, [14] = true, [15] = true, [19] = true }
+function WL.warlockType(equipLoc, classID, subclassID)
+  if not WL.ITEM_SLOTS[equipLoc or ''] then return false end
+  if classID == 4 then return ARMOR_OK[subclassID] == true end
+  return classID == 2 and WEAPON_OK[subclassID] == true and equipLoc ~= 'INVTYPE_WEAPONOFFHAND'   -- no Warlock fights with two weapons
+end
+-- Can you wear it now? item: what ItemUI.lua read of it (lines: the tooltip's; cannot: the tooltip shows in red what you
+-- lack; red: the colour of each of the lines, see readItem); level, class, race: yours. The last two are a name or a list
+-- of names: some languages have a male and a female form, and a tooltip can write the other one than the game calls you.
+local function named(list, names)
+  list = ', ' .. list .. ','
+  if type(names) == 'string' then names = { names } end
+  for i = 1, names and #names or 0 do if list:find(', ' .. names[i] .. ',', 1, true) then return true end end
+  return not names or #names == 0                         -- not known: it rules nothing out
+end
+function WL.itemWearable(item, level, strings, class, race)
+  if not WL.warlockType(item.equipLoc, item.classID, item.subclassID) or item.cannot then return false end
+  if type(item.req) == 'number' and type(level) == 'number' and item.req > level then return false end
+  for i = 1, 2 do
+    local fmt = i == 1 and (strings('ITEM_CLASSES_ALLOWED') or 'Classes: %s') or i == 2 and (strings('ITEM_RACES_ALLOWED') or 'Races: %s')
+    local head, mine = fmt:match('^(.-)%%s'), i == 1 and class or i == 2 and race
+    if head and head ~= '' then
+      for li = 1, #(item.lines or {}) do
+        local s = clean(item.lines[li])
+        if s:sub(1, #head) == head then
+          local no = item.red and item.red[li]             -- the game's own word, whatever the names are; else the names
+          if no == nil then no = not named(s:sub(#head + 1), mine) end
+          if no then return false end
+        end
+      end
+    end
+  end
+  return true
+end
+-- What makes two item links the same item for a sim: the id, gems, random suffix and bonuses; not its enchant (left out on
+-- both sides), nor what differs from copy to copy (its own number, the level of who linked it).
+function WL.itemKey(link)
+  local f = {}
+  for x in ((link:match('item:([%-%d:]+)') or '') .. ':'):gmatch('([%-%d]*):') do f[#f + 1] = x end
+  local suffix = tonumber(f[7]) or 0
+  local key = { f[1] or link, f[3] or '', f[4] or '', f[5] or '', f[6] or '', suffix ~= 0 and f[7] or '', suffix < 0 and f[8] or '' }
+  local n = tonumber(f[13]) or 0                               -- how many bonuses follow, then how many pairs that change them
+  local pairsAt = 14 + n
+  for i = 14, pairsAt - 1 do key[#key + 1] = f[i] or '' end
+  for i = pairsAt + 1, pairsAt + 2 * (tonumber(f[pairsAt]) or 0) do key[#key + 1] = f[i] or '' end
+  return table.concat(key, ':')
+end
+
 -- "+14 spell power, +7 Intellect, -1% hit"; "nothing the sim counts" when all are zero.
 function WL.describeStats(d, signed)
   local parts = {}

@@ -44,7 +44,7 @@ function talents() {                                        // 51 points by the 
   }
   return t;
 }
-const CAST_OF = WL.RULE_SPELLS.filter(k => !WL.SPELLS[k].talent);   // both engines stop at the cast time of a spell the build does not have
+const CAST_OF = WL.RULE_SPELLS;                             // also spells the build does not have (sim v288: their plain cast time)
 function condition(depth) {
   const op = pick(WL.RULE_OPS), sec = () => pick([0, 0, int(1, 30), int(1, 90), rnd() * 20]);
   const t = pick(['all', 'any', 'not', 'dot', 'dot', 'aura', 'cd', 'fight', 'fight', 'mana', 'shards', 'known', 'refresh', 'paysOff', 'check', 'talent', 'pet', 'setting', 'manaNeed', 'freeMana', 'fsr', 'minDot', 'brand', 'petHp', 'var']);
@@ -54,7 +54,7 @@ function condition(depth) {
     case 'dot': return { t, spell: pick(WL.RULE_DOTS), op, v: chance(0.1) ? { cast: pick(CAST_OF) } : sec() };
     case 'aura': return { t, aura: pick(WL.RULE_AURAS)[0], op, v: sec() };
     case 'cd': return { t, spell: pick(WL.RULE_SPELLS), op, v: sec() };
-    case 'fight': return { t, what: pick(['remaining', 'elapsed', 'bossHp']), op, v: chance(0.1) ? { exec: 1 } : int(0, 120) };
+    case 'fight': return { t, what: pick(['remaining', 'elapsed', 'bossHp']), op, v: chance(0.1) ? { exec: 1 } : chance(0.1) ? { cast: pick(CAST_OF) } : int(0, 120) };
     case 'known': return { t, spell: pick(WL.RULE_SPELLS) };
     case 'refresh': case 'paysOff': return { t, spell: pick(WL.RULE_DOTS) };
     case 'check': return { t, act: pick(Object.keys(WL.APL_CHECKS)) };
@@ -91,6 +91,7 @@ function makeBuild(n) {
     }
   }
   if (chance(0.2)) { const k = pick(b.rotation.filter(a => WL.ACTIONS[a])); b.actWhen = Object.assign({}, b.actWhen); b.actWhen[k] = condition(0); }
+  if (chance(0.08)) { const k = pick(b.rotation.filter(a => WL.ACTIONS[a] && WL.ACTIONS[a].filler).concat(b.rotation.filter(a => WL.ACTIONS[a]).slice(-1))), c = { t: 'check', act: 'deathCoilFinisher' }; b.actWhen = Object.assign({}, b.actWhen); b.actWhen[k] = pick([c, { t: 'not', c }, { t: 'any', c: [c, condition(1)] }]); }   // sim v288: a filler that asks for the check that asks for the filler
   if (JSON.stringify([b.rules, b.actWhen]).indexOf('"var"') >= 0) b.vars = Object.assign({}, b.vars, { V: { cond: { t: 'fight', what: 'elapsed', op: '>', v: 20 } } });
   if (chance(0.15)) { const i = int(0, b.rotation.length - 1), j = int(i, b.rotation.length - 1); b.groups = Object.assign({}, b.groups, { G: b.rotation.slice(i, j) }); b.rotation.splice(i, j - i, 'group:G'); }
   if (chance(0.3)) b.rotation.forEach(k => { const A = WL.ACTIONS[k]; if (A && A.params) { b.params = b.params || {}; b.params[k] = {}; A.params.forEach(p => { b.params[k][p.key] = int(Math.ceil(p.min), Math.min(p.max, 20 + Math.ceil(p.min))); }); } });

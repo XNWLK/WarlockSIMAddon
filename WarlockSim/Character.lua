@@ -82,8 +82,11 @@ function WL.gearFromSheet(sheet, state, worn)
   solve('spi', function(s) return s.spi end, sheet.spi or 0)
   solve('sta', function(s) return s.sta end, sheet.sta or 0)
   solve('sp', function(s) return s.sp end, (sheet.sp or 0) - (state.situSp or 0))
-  g.shadowSp = math.max(0, round4((sheet.spShadow or sheet.sp or 0) - (sheet.sp or 0)))
-  g.fireSp = math.max(0, round4((sheet.spFire or sheet.sp or 0) - (sheet.sp or 0)))
+  -- Shadow / Fire spell power that the sim adds itself is taken off too: of an elixir (Shadow Power, Fire Power) named in
+  -- state.consumables. The reader leaves those in your numbers; the list of Raid setup names them (worthCharacter in Core.lua).
+  local own = WL.computeStats(build, race, cfg).schoolSp
+  g.shadowSp = math.max(0, round4((sheet.spShadow or sheet.sp or 0) - (sheet.sp or 0) - (own.shadow or 0)))
+  g.fireSp = math.max(0, round4((sheet.spFire or sheet.sp or 0) - (sheet.sp or 0) - (own.fire or 0)))
   local supp = WL.talentValue(build, 'suppression', 'hitPct')
   solve('hitPct', function(s) return s.hitPctUncapped end, cfg.combat.baseHitPct + (sheet.hit or 0) + (state.hitHasSuppression and 0 or supp))
   -- Sim v268: the world buff's cast speed is a factor of its own (speedMult, not in hastePct); when it was on you
@@ -274,7 +277,7 @@ function WL.characterBuild(char, template)
     end
     if #b.timeline == 0 then b.timeline = nil end
   end
-  b.params = WL.cleanParams(b.params, WL.expandGroups(b))
+  b.params = WL.cleanParams(b.params, WL.actionsInUse(b))
   b.ranks = WL.cleanRanks and WL.cleanRanks(template.ranks) or nil   -- sim v238: the spell ranks of the build the list comes from
   return b, notes
 end

@@ -74,6 +74,14 @@ function CHK.v248(r)
   v[#v + 1] = num(cc.dazes); v[#v + 1] = num(cc.stuns); v[#v + 1] = num(cc.stunImmune); v[#v + 1] = num(r.fireShieldCasts); v[#v + 1] = num(r.petOomTime)
   return '[' .. table.concat(v, ',') .. ']'
 end
+-- sim v288: the steps and the stat weights themselves (WL.weightStep, WL.statWeightRun, WL.combineWeights)
+function CHK.weights(race, n, keys)
+  local base, by, s, w = WL.statWeightRun(build, race, cfg, n, nil), {}, {}, {}
+  for _, k in ipairs(keys) do by[k] = WL.statWeightRun(build, race, cfg, n, k) end
+  local r = WL.combineWeights(cfg, base, by, build, race)
+  for _, k in ipairs(keys) do s[#s + 1] = string.format('%q:%s', k, num(WL.weightStep(build, race, cfg, k))); w[#w + 1] = string.format('%q:%s', k, num(r[k])) end
+  return '{"base":' .. num(base) .. ',"step":{' .. table.concat(s, ',') .. '},"w":{' .. table.concat(w, ',') .. '}}'
+end
 -- WL.validateBuild: how many problems the addon sees in this build; how many pre-pull buffs of worn items there are
 function CHK.problems() return #WL.validateBuild(build) end
 function CHK.prepull() return #WL.prepullFx(cfg) end

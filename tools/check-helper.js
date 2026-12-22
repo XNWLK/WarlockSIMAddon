@@ -635,5 +635,21 @@ function trashRun(build, mode, seed, extra) {
     return W.jsonEncode({ inside = inside, on = on, over = over, read = W.char ~= old })`));
   if (bad === before) console.log('ok   reading you again: the demon after a wipe, dead, a trinket still up, hidden buffs; a friend targeted; the guessed DPS; a raid left in the fight');
 }
+// ---- the look of the bar (Options): a saved one is there when the bar is made; fewer spells shown = fewer planned, the first the same
+{
+  const before = bad;
+  for (const n of [1, 2, 3]) {
+    reset({ build: 'destro_incin_succ', race: 'orc', set: { auto: true, length: 60, raidDps: 3500 } });
+    const r = JSON.parse(lua(`local W, H, A = WLX, WLX.helper, ARENA; local o = W.db.options; assert(not WarlockSimHelperBar, 'made too early')
+      o.helperSize, o.helperClear, o.helperSpells, o.helperPos = 150, 20, ${n}, { 'BOTTOMLEFT', 300, 210 }
+      A.step(0.2); A.pull(); local most, same, looks = 0, 0, 0
+      for i = 1, 200 do A.step(0.2); if H.F and A.combat then local now = GetTime(); local few = H.plan(now); most = math.max(most, #few.keys)
+        o.helperSpells = 3; local all = H.plan(now); o.helperSpells = ${n}; looks = looks + 1; if few.keys[1] == all.keys[1] then same = same + 1 end end end
+      local b = WarlockSimHelperBar; local q = b.points[1]
+      return W.jsonEncode({ most = most, looks = looks, same = same, scale = b.scale, alpha = b.alpha, x = q[4] * b.scale, y = q[5] * b.scale, error = H.lastError and tostring(H.lastError) or nil })`));
+    if (r.most !== n || r.looks < 100 || r.same !== r.looks || r.scale !== 1.5 || Math.abs(r.alpha - 0.8) > 1e-9 || Math.abs(r.x - 300) > 1e-6 || Math.abs(r.y - 210) > 1e-6 || r.error) fail('the look of the bar, ' + n + ' spells: ' + JSON.stringify(r));
+  }
+  if (bad === before) console.log('ok   the look of the bar: as saved when it is made; 1, 2 or 3 spells planned, the first is the same');
+}
 console.log(bad ? 'FAIL: ' + bad + ' problems' : 'OK: the helper played ' + (builds.length * 2 + trashRuns) + ' fights without a problem');
 process.exit(bad ? 1 : 0);

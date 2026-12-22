@@ -69,6 +69,17 @@ local function up(P, n, t) local e = P.buffs[n]; return e ~= nil and e > (t or P
 function H.enabled() return WL.db ~= nil and WL.db.options.helper == true end
 -- "Helper works": everywhere (the default) or on raid bosses only (Options).
 function H.everywhere() return not (WL.db ~= nil and WL.db.options.helperWhere == 'raid') end
+-- The look of the bar (Options): its size in percent (60 to 200, in tens), how transparent it is (0 to 80 percent, in tens) and
+-- how many spells it shows (1 to 3). Nothing saved, or something broken: 100, 0, 3 - as the bar always looked.
+local function step10(v, lo, hi, default)
+  if type(v) ~= 'number' or v ~= v then return default end
+  return floor(max(lo, min(hi, v)) / 10 + 0.5) * 10
+end
+function H.look()
+  local o = WL.db ~= nil and WL.db.options or {}
+  local n = o.helperSpells
+  return step10(o.helperSize, 60, 200, 100), step10(o.helperClear, 0, 80, 0), (n == 1 or n == 2) and n or 3
+end
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- your character as the sim plays it
@@ -331,6 +342,7 @@ end
 function H.newS(C, P)
   local S = { cfg = C.cfg, build = C.build, maxMana = C.stats.maxMana, multiTargets = 1, nextTarget = 0, havocTarget = 0, swapped = false }
   S.has = function(k) return C.tbl[k] ~= nil end
+  S.table = C.tbl                                              -- the build's own spells (a rule's cast time, Engine.lua ruleCast)
   S.ready = function(k) local c = P.cds[k]; return not c or c <= P.t + EPS end
   S.buff = function(n) return up(P, n) end
   S.dotLeft = function(k) local d = P.dots[k]; return (d and d > P.t + EPS) and d - P.t or 0 end
@@ -1103,7 +1115,8 @@ function H.plan(now)
   -- Nothing runs, you only have not pressed yet: for the list ("right after a cast", by the time since you last spent mana)
   -- that is the moment the global cooldown ended, not a running Wrack. Once the 5-second rule is over the real time counts.
   if v.wait <= 0 and not v.clip and tNow - P.lastSpend < (C.cfg.combat.fsrSeconds or 0) then P.lastSpend = max(P.lastSpend, tNow - H.gcd(C, P)) end
-  for n = 1, 3 do
+  local _, _, count = H.look()                                  -- no plan for spells the bar does not show
+  for n = 1, count do
     local k, ki, late = H.decide(C, P, S)
     if not k then
       if n == 1 and late then v.hint = P.noBoss and 'Too late for a cast: next target' or 'Too late for a cast' end
@@ -1285,6 +1298,37 @@ local function entryOf(C, k, trance)
   return { spell = s and s.id, label = s and (s.name .. rank) or k }
 end
 H.entryOf = entryOf
+-- The size, the place, the transparency and the room for the spells shown (H.look). The bar is a plain frame of the addon's own,
+-- nothing protected is in it or hangs on it, so all of this works in combat too.
+-- options.helperPos = { point, x, y }: how far that point of the bar is from the same point of the screen, in the screen's own
+-- units, whatever the size of the bar. A scaled frame counts its offsets in its own units, so they are divided by the size
+-- here and multiplied by it when it was dragged. That point stays where it is when the size changes; the game picks the one
+-- nearest to where the bar was dropped, so a bar at the edge grows away from it, and SetClampedToScreen does the rest.
+local POINTS = { TOPLEFT = 1, TOP = 1, TOPRIGHT = 1, LEFT = 1, CENTER = 1, RIGHT = 1, BOTTOMLEFT = 1, BOTTOM = 1, BOTTOMRIGHT = 1 }
+local ROOM = { { 184, 58 }, { 204, 94 }, { 236, 126 } }          -- spells shown -> width of the bar, where the cooldowns to use start
+local function applyLook(f)
+  local size, clear, count = H.look()
+  local s, pos = size / 100, WL.db and WL.db.options.helperPos
+  f:SetScale(s)
+  f:SetAlpha(1 - clear / 100)
+  f:ClearAllPoints()
+  if type(pos) == 'table' and POINTS[pos[1]] then f:SetPoint(pos[1], UIParent, pos[1], (tonumber(pos[2]) or 0) / s, (tonumber(pos[3]) or 0) / s)
+  else f:SetPoint('CENTER', UIParent, 'CENTER', 0, -180 / s) end
+  local width, x = ROOM[count][1], ROOM[count][2]
+  f:SetSize(width, 70)
+  f.build:SetWidth(width - 12)
+  f.extra1:ClearAllPoints(); f.extra1:SetPoint('TOPLEFT', f, 'TOPLEFT', x, -8)
+  f.extra2:ClearAllPoints(); f.extra2:SetPoint('TOPLEFT', f, 'TOPLEFT', x + 24, -8)
+end
+-- Changes the look (Options), at once: key = 'helperSize' / 'helperClear' / 'helperSpells'. No key: back to the default look
+-- (the place of the bar stays).
+function H.setLook(key, v)
+  local o = WL.db.options
+  if key then o[key] = v else o.helperSize, o.helperClear, o.helperSpells = nil, nil, nil end
+  if not BAR then return end
+  applyLook(BAR)
+  if H.enabled() then H.render(H.view) end
+end
 local function makeIcon(parent, size)
   local f = CreateFrame('Frame', nil, parent)
   f:SetSize(size, size)
@@ -1303,11 +1347,7 @@ end
 function H.createBar()
   if BAR then return BAR end
   local f = CreateFrame('Frame', 'WarlockSimHelperBar', UIParent)
-  f:SetSize(236, 70)
   f:SetFrameStrata('MEDIUM')
-  local pos = WL.db and WL.db.options.helperPos
-  if type(pos) == 'table' and type(pos[1]) == 'string' then f:SetPoint(pos[1], UIParent, pos[1], pos[2] or 0, pos[3] or 0)
-  else f:SetPoint('CENTER', UIParent, 'CENTER', 0, -180) end
   f:SetClampedToScreen(true)
   f:SetMovable(true)
   f:RegisterForDrag('LeftButton')
@@ -1315,7 +1355,8 @@ function H.createBar()
   f:SetScript('OnDragStop', function(self)
     self:StopMovingOrSizing()
     local p, _, _, x, y = self:GetPoint()
-    if WL.db and type(p) == 'string' then WL.db.options.helperPos = { p, floor((x or 0) + 0.5), floor((y or 0) + 0.5) } end
+    local s = H.look() / 100                                    -- offsets in the bar's own units -> the screen's (applyLook)
+    if WL.db and type(p) == 'string' then WL.db.options.helperPos = { p, floor((x or 0) * s + 0.5), floor((y or 0) * s + 0.5) } end
   end)
   f:EnableMouse(false)
   f.bg = f:CreateTexture(nil, 'BACKGROUND'); f.bg:SetAllPoints(f); f.bg:SetColorTexture(0.05, 0.03, 0.08, 0.72)
@@ -1334,7 +1375,8 @@ function H.createBar()
   f.ttkLabel = f:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
   f.ttkLabel:SetPoint('TOPRIGHT', f, 'TOPRIGHT', -8, -30); f.ttkLabel:SetJustifyH('RIGHT'); f.ttkLabel:SetText('')
   f.build = f:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
-  f.build:SetPoint('BOTTOMLEFT', f, 'BOTTOMLEFT', 6, 4); f.build:SetWidth(224); f.build:SetJustifyH('LEFT'); f.build:SetText('')
+  f.build:SetPoint('BOTTOMLEFT', f, 'BOTTOMLEFT', 6, 4); f.build:SetJustifyH('LEFT'); f.build:SetText('')
+  applyLook(f)
   f:Hide()
   BAR = f
   return f
@@ -1360,8 +1402,9 @@ function H.render(v)
   local trance = not v.pre and type(F) == 'table' and type(F.buffs) == 'table' and (F.buffs.shadowTrance or -1) > (F.t or 0) or false
   setIcon(f.main, v.keys[1] and entryOf(C, v.keys[1], trance))
   f.main:SetAlpha(((v.wait or 0) > 0.2 and not v.clip) and 0.55 or 1)   -- dim while your cast or channel still runs
-  setIcon(f.next1, v.keys[2] and entryOf(C, v.keys[2]))
-  setIcon(f.next2, v.keys[3] and entryOf(C, v.keys[3]))
+  local _, _, count = H.look()
+  setIcon(f.next1, count > 1 and v.keys[2] and entryOf(C, v.keys[2]))
+  setIcon(f.next2, count > 2 and v.keys[3] and entryOf(C, v.keys[3]))
   setIcon(f.extra1, v.extras[1]); setIcon(f.extra2, v.extras[2])
   local first = v.keys[1] and entryOf(C, v.keys[1], trance)
   local label = first and first.label or (v.hint or '')
@@ -1423,6 +1466,7 @@ watcher:SetScript('OnUpdate', function(_, elapsed)
   if not ok then H.view = { keys = {}, extras = {}, active = false }; H.lastError = v end
   if BAR or (ok and v and v.active) or H.unlocked then H.render(ok and v or H.view) end
 end)
+WL.perfWatch('helper', watcher, function() return since == 0 end)   -- /wsim perf
 -- The events are only listened to while the helper is on.
 function H.update()
   local on = H.enabled()
@@ -1459,3 +1503,11 @@ function H.toggleMove()
 end
 watcher:Hide()
 WL.loginHooks[#WL.loginHooks + 1] = H.update
+-- a saved look that is broken is put right once, at login (H.look has the limits)
+WL.loginHooks[#WL.loginHooks + 1] = function()
+  if not WL.db then return end
+  local o, size, clear, n = WL.db.options, H.look()
+  if o.helperSize ~= nil then o.helperSize = size end
+  if o.helperClear ~= nil then o.helperClear = clear end
+  if o.helperSpells ~= nil then o.helperSpells = n end
+end

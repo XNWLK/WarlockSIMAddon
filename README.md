@@ -15,9 +15,13 @@ what each spell contributes and what each stat is worth to you.
 - **Sim your character:** your DPS with its margin, a bar per spell (casts, crits, misses), Life Taps, lowest mana and threat.
 - **Stat weights:** what hit, crit, haste, Intellect and Spell Pierce are worth in spell power for your build.
 - **What if:** +10 spell power, +1% hit, +1% crit, +1% haste or +20 Intellect in one click, or any change you type in.
+- **What is each buff worth to me?** Every raid buff, boss debuff, flask, food, elixir, oil and potion in one list, with the DPS
+  it is worth to you with your own gear: what to pay for, what to ask for.
 - **Rank the builds:** every ready build of the sim played with your gear, in order; your own character is in the list in gold.
 - **Sim an item:** Shift + right-click an item in your bags, on your character sheet, at a vendor or in a loot window — how
   much DPS it would gain or lose you against what you wear. A worn item is simmed against an empty slot.
+- **Sim my bags:** one button, and every item in your bags that you can wear is simmed and listed, best first.
+- **Loot rolls:** the answer stands beside the Need / Greed popup by itself (can be switched off).
 - **Numbers on your character sheet:** over every item, the DPS it is worth to you; above the weapons, the DPS your
   character sims at.
 - **Trinkets and weapon enchants:** known trinkets (Talisman of Ephemeral Power, Zandalarian Hero Charm, The Black Book and
@@ -25,7 +29,7 @@ what each spell contributes and what each stat is worth to you.
 - **The helper** (off by default): in any fight — raid bosses, dungeons, the open world — a small bar shows the spell the
   sim would cast next, the two after it, cooldowns to use with it and the seconds your target has left — and the rotation
   follows that time.
-- **History:** the last 10 bosses you killed, how close you came to the sim in the same time, and what cost you the most.
+- **History:** the last 10 bosses you killed, how close you came to the sim in the same time, and what cost you the most. *Progress* shows whether you get better on each boss.
 - **Codes:** settings and build codes from the website go in and out; *My gear* sends everything you wear to the
   website's gear builder.
 - **Your settings:** the website's presets (Default, Self-buffed, Full buffs) or your own raid buffs, debuffs on the boss and
@@ -60,18 +64,18 @@ practise its priority list in Forever Warlocking — it reads the same build and
 ## What it does
 
 The window has a menu down its left side, one page for each job; each page keeps its own result. Drag the title to move
-the window, and its bottom right corner to make it bigger or smaller. It opens on the page you used last.
+the window, and its bottom right corner to make it bigger or smaller. It opens on the page you used last. The first time, My DPS shows three short steps to your first result.
 
 | Page | |
 |---|---|
 | **My DPS** | *Sim* reads your character (out of combat) and plays the fights: your talents, race, demon, sacrificed demon and your spell power, hit, crit, haste, Intellect, Spirit, Stamina, mana per 5 s and Spell Pierce from the game. Opening the window reads it too. The order of your spells (*Rotation*, the priority list) is taken from the ready build closest to your talents, or from one you pick. Your numbers are in a table (the character sheet, and what the sim counts as your gear), and what each stat is worth in spell power is a table under the result; hover the line under your name for what the addon noticed. |
 | **What if** | Your character with +10 spell power, +1% hit, +1% crit, +1% haste or +20 Intellect in one click, or any change you type in under *Your own change* (a minus for less): the change in DPS, the spells it comes from and what one point is worth. Both sides play the same fights. |
-| **Items** | The last 10 items you simmed, newest first, with their answer; click one to sim it again. Also: the numbers on your character sheet on or off, the click that sims an item and how many fights it plays. |
+| **Items** | The last 10 items you simmed, newest first, with their answer; click one to sim it again. *Sim my bags* sims everything in your bags you can wear and lists it best first. Also: the numbers on your character sheet on or off, the click that sims an item, how many fights it plays, and loot rolls simmed by themselves on or off. |
 | **Builds** | *Rank builds* plays every build of the website with **your** gear numbers and puts them in order — which build is best for your gear. Your own character, with the talents you have now, is in the list in gold. Click a build for its spells; *Use this rotation* makes its priority list yours. |
-| **Raid setup** | The website's three presets — *Default*, *Self-buffed*, *Full buffs* — or your own raid buffs, debuffs on the boss and consumables (each list opens with a click). The fight: length, 1–3 targets, when cooldowns and trinkets are used, boss type and zone; under *More fight settings* precast, movement, hits taken and latency. |
-| **History** | Your last 10 raid boss kills (world bosses too, no dungeon bosses; wipes are not kept). Open the page and they are simmed with your character and Raid setup as they were then, for the same time. Click a kill: your percentage of the sim, a second one against the sim with only the buffs you really had, what it cost you (biggest mistake first), DoT uptimes, Life Taps, casts and damage per spell beside the sim's. Your damage comes from the game's own damage meter, so it has to be on. |
-| **Codes** | Paste a settings code or a build code from the website, or make one to open there (*My settings*, *My build*). *My gear* makes a gear code of everything you wear (items and enchants) for the website's gear builder. Loaded builds are listed, each with a *Remove* button. |
-| **Options** | Number of fights, stopping early once the result is exact enough, stat weights on or off, how much of each frame the sim may take, the helper bar (on, where it works, where it sits), the minimap button. |
+| **Raid setup** | The website's three presets — *Default*, *Self-buffed*, *Full buffs* — or your own raid buffs, debuffs on the boss and consumables (each list opens with a click). *What is each buff worth to me?* plays your character with and without each of them and lists the DPS (with its +-): what you would lose without a ticked one, what you would gain with one that is not ticked; a flask, oil or food you do not use is compared in place of the one you do. It takes one to a few minutes; Stop keeps what is done, and the tick boxes show the numbers in their tooltips until you change your settings or gear. The fight: length, 1–3 targets, when cooldowns and trinkets are used, boss type and zone; under *More fight settings* precast, movement, hits taken and latency. |
+| **History** | Your last 10 raid boss kills (world bosses too, no dungeon bosses; wipes are not kept). Open the page and they are simmed with your character and Raid setup as they were then, for the same time. Click a kill: your percentage of the sim, a second one against the sim with only the buffs you really had, what it cost you (biggest mistake first), DoT uptimes, Life Taps, casts and damage per spell beside the sim's. Your damage comes from the game's own damage meter, so it has to be on. *Progress* (under the list) keeps a few numbers of each simmed kill, also when it has dropped out of the last 10 (the last 30 kills of each boss, your best ones always; not kills without your DPS because the damage meter was off, nor fights under 15 seconds): per boss your latest and best percentage, your best DPS and whether the latest kill was better or worse than the ones before; click a boss for a bar per kill. Kills that drop out of the last 10 before you open the page wait for their sim (up to 25 more), so a long raid evening is not lost. |
+| **Codes** | Paste a settings code or a build code from the website, or make one to open there (*My settings*, *My build*). *My gear* makes a gear code of everything you wear (items and enchants) for the website's gear builder. Loaded builds are listed, each with a *Remove* button. *Bug report* makes a short text to paste into Discord. |
+| **Options** | Number of fights, stopping early once the result is exact enough, stat weights on or off, how much of each frame the sim may take, the helper bar (on, where it works, where it sits, its size, transparency and how many spells it shows), the minimap button. |
 
 **The helper** (off by default; Options, or `/wsim helper`): in a fight a small bar shows the spell the sim would cast
 next with your character, the two after it, cooldowns to use with it and the seconds your target has left. *Helper works*
@@ -84,6 +88,8 @@ Tap while your mana still pays the next spell; right before the target dies it s
 Death Coil, Conflagrate) or that it is too late for a cast. A new target is followed at once (its own health and your DoTs
 on it). It reads the target's health, your mana, your buffs and the target's debuffs from the game; should the game hide
 one of them from addons, it follows your own casts instead. *Move the bar* (Options) or `/wsim helper move` places it.
+*Size* (60% to 200%), *Transparency* and *Spells shown* (only the next one, or one or two more) change its look at once, also in
+a fight; *Default look* takes that back.
 
 The result shows DPS with its margin, a bar per spell (hover for casts, crits and misses), the stat weights in spell
 power, Life Taps, lowest mana and threat.
@@ -113,7 +119,15 @@ you can see what was counted.
 - **An item you are wearing** is simmed against an empty slot: the panel says what the item is worth to you.
 - **An item link in chat:** click it, and under the window that opens there is a **Sim this item** button.
 - **An item that drops for a roll:** beside the Need / Greed popup there is a small **Sim** button (the popup's item
-  icon only takes left clicks, so the right-click does not work there).
+  icon only takes left clicks, so the right-click does not work there). Out of combat the item is simmed by itself and
+  the answer stands on that button ("+12 DPS", "-5 DPS", "about the same"); a roll that comes in a fight is simmed right
+  after it (up to a minute later if you changed your gear since: your procs have to be gone first). *Sim loot rolls by
+  itself* on the Items page switches this off.
+- **Everything in your bags:** *Sim my bags* on the Items page (not in combat) sims every item you can wear now against
+  what you wear, in the same way, and lists them best first: what is better is open, the rest folded below. Hover an item
+  for its details, click it for the item panel. A sim you start yourself goes first; the bags go on after it. When you
+  change your gear or a setting meanwhile, the rest is not simmed: press *Sim again*. Each number is for that one item:
+  two of them together can give a little more or less than their sum.
 
 Enchants are left out on both sides. When the item starts or ends a set bonus, the panel shows the item alone, the set
 bonus and the total. An effect the sim knows goes with its item, whatever slot it is in: the new item's is played in the
@@ -130,9 +144,11 @@ Shift + right-click is taken by another addon or gets in your way.
 | `/wsim minimap` | Shows or hides the minimap button. |
 | `/wsim helper` | The helper bar on or off; `/wsim helper move` lets you drag it where you want it. |
 | `/wsim test` | Plays 10 fights and compares them with the website's engine: the maths check. |
+| `/wsim report` | Opens a bug report to copy (Ctrl+C) and paste into Discord: versions, your numbers, talents, items (by number), settings, the last result and the last error. No character, realm, guild or player names. What finds no room is named at its end. |
 | `/wsim dump` | Saves what the game returned when your character was read (for bug reports). |
 | `/wsim stop` | Stops a running sim. |
 | `/wsim blocked` | Lists actions of this addon the game blocked, if any (for bug reports). |
+| `/wsim perf` | Measures for 30 s what the addon costs: milliseconds per frame for its parts (without clicks and timers), your frame rate, its memory. Fight or sim something meanwhile; typed again it ends earlier. Nothing is measured at any other time. |
 
 ## Good to know
 

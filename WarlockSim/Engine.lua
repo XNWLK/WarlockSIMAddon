@@ -877,7 +877,7 @@ local PICK = {
   end,
   deathCoil = function(S) return S.ready('deathCoil') and 'deathCoil' or nil end,
   deathCoilFinisher = function(S)
-    if not S.ready('deathCoil') then return nil end
+    if not S.ready('deathCoil') or S.inFinisher then return nil end   -- sim v288: a filler whose own condition asks for this check (it would never end): no
     -- addon-only speedup: the build's fillers (WL.actionOf of each entry) are made once per fight and again whenever
     -- S.build is replaced (Sim.lua rebuild: pet swap, demon death); the sim makes them at every call. Same actions, same order.
     local fl = S.fillActs
@@ -888,7 +888,9 @@ local PICK = {
       S.fillActs, S.fillActsOf = fl, S.build
     end
     local f
+    S.inFinisher = true
     for i = 1, #fl do f = fl[i].pick(S); if f then break end end
+    S.inFinisher = false
     local sf = f and (S.spells or WL.SPELLS)[f]
     local need
     if not f then need = S.gcd() elseif sf.kind == 'channel' then need = sf.tickEvery else need = max(S.castTime(f), 0.001) end
@@ -1307,10 +1309,15 @@ local function ruleCmp(a, op, b)
   return abs(a - b) < 1e-6
 end
 local function vars(b) return (b and type(b.vars) == 'table') and b.vars or {} end
+-- Sim v288: the cast time a condition asks for; a spell this build does not have: its plain cast time (it stopped the fight).
+local function ruleCast(S, k)
+  if S.table and not S.table[k] then return WL.SPELLS[k].cast or 0 end
+  return S.castTime(k)
+end
 function WL.ruleNum(v, build, S)
   if type(v) == 'number' then return v end                   -- addon-only speedup: what tonumber(v) at the end gives
   if type(v) == 'table' and v.var ~= nil then local x = vars(build)[v.var]; return (type(x) == 'table' and type(x.num) == 'number') and x.num or 0 / 0 end
-  if type(v) == 'table' and v.cast ~= nil then if not WL.SPELLS[v.cast] then return 0 / 0 end; return S and S.castTime(v.cast) or 1 end   -- S: in a fight; without it a stand-in for the checks
+  if type(v) == 'table' and v.cast ~= nil then if not WL.SPELLS[v.cast] then return 0 / 0 end; return S and ruleCast(S, v.cast) or 1 end   -- S: in a fight; without it a stand-in for the checks
   if type(v) == 'table' and v.exec then return S and S.cfg.fight.executePct or 1 end
   if type(v) == 'table' then return 0 / 0 end
   return tonumber(v) or 0 / 0
@@ -1557,6 +1564,15 @@ function WL.actionLabel(b, key)
   local v, i = WL.actionParams(b, key), 0
   return (A.label:gsub('_', function() i = i + 1; local p = A.params[i]; return p and tostring(v[p.key]) or '_' end))
 end
+-- Every action a build uses: its list, and what is in its groups (also in a group the list does not name).
+function WL.actionsInUse(b)
+  local out = WL.expandGroups(b, b.rotation or {})
+  for _, g in pairs(type(b.groups) == 'table' and b.groups or {}) do
+    if type(g) == 'table' then for i = 1, #g do out[#out + 1] = g[i] end end
+  end
+  return out
+end
+-- rotation: the actions the build uses, those in groups too (WL.actionsInUse; sim v288: a group's action lost its numbers).
 function WL.cleanParams(params, rotation)
   local out, any = {}, false
   for a, own in pairs(params or {}) do

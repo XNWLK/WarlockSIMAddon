@@ -239,7 +239,7 @@ builds.push(Object.assign(norm(WL.BUILDS[0]), { short: 'Tïmeline "test" \ build
 builds.forEach(b => {
   const o = { v: 1, short: b.short, talents: b.talents, pet: b.pet || null, sacrifice: b.sacrifice || null, oil: b.oil, rotation: b.rotation };
   if (b.timeline) o.tl = b.timeline.map(e => [Math.round(e.t * 100) / 100, e.k]);
-  const p = WL.cleanParams(b.params, b.rotation); if (p) o.p = p;
+  const p = WL.cleanParams(b.params, WL.actionsInUse(b)); if (p) o.p = p;
   if (b.actWhen) o.aw = b.actWhen;                                   // conditions on built-in actions (Wrack Succubus)
   if (b.rules) o.rules = b.rules;                                    // rules of its own (Wrack DS since sim v234)
   const code = 'WFB1:' + b64(JSON.stringify(o));
@@ -251,7 +251,7 @@ builds.forEach(b => {
   assert.deepStrictEqual(o2.rotation, norm(rot), b.key + ' rotation');
   assert.strictEqual(o2.pet || null, b.pet || null); assert.strictEqual(o2.sacrifice || null, b.sacrifice || null); assert.strictEqual(o2.oil, b.oil);
   assert.strictEqual(o2.short, String(b.short).slice(0, 40));
-  assert.deepStrictEqual(o2.p || null, norm(WL.cleanParams(b.params, rot) || null), b.key + ' params');
+  assert.deepStrictEqual(o2.p || null, norm(WL.cleanParams(b.params, WL.actionsInUse(Object.assign({}, b, { rotation: rot }))) || null), b.key + ' params');
   if (b.timeline) assert.deepStrictEqual(o2.tl, norm(o.tl), b.key + ' timeline');
   assert.deepStrictEqual(o2.aw || null, b.actWhen ? norm(b.actWhen) : null, b.key + ' conditions on actions');
   assert.deepStrictEqual(o2.rules || null, b.rules ? norm(b.rules) : null, b.key + ' rules');
@@ -347,6 +347,27 @@ builds.forEach(b => {
   assert.deepStrictEqual(JSON.parse(unb64(back.split('|')[0].slice(5))).talents, norm(mt.talents), 'old build code with Malediction');
   assert.strictEqual(back.split('|')[1], mt.notes.join('/'), 'migration note');
   n += 2;
+}
+// sim v288: an action inside a group keeps its numbers (in the list or in a group it does not name), one the build does not use
+// loses them; talents and timeline spells that do not exist are left out, and the addon says so in the page's words
+{
+  const key = WL.ACTIONS.lifeTapNeed.params[0].key, make = f => { const b = norm(WL.BUILDS[0]); b.rotation = b.rotation.filter(a => a !== 'lifeTapNeed'); b.params = { lifeTapNeed: { [key]: 7 } }; f(b); return b; };
+  [[b => { b.groups = { taps: ['lifeTapNeed'] }; b.rotation.unshift('group:taps'); }, 7], [b => { b.groups = { spare: ['lifeTapNeed'] }; }, 7], [b => { b.rotation.unshift('lifeTapNeed'); }, 7], [b => { b.groups = {}; }, null]].forEach(([f, want], i) => {
+    const b = make(f), of = x => (x.params && x.params.lifeTapNeed ? x.params.lifeTapNeed[key] : null);
+    const raw = { v: 1, short: 'G', talents: b.talents, pet: b.pet, sacrifice: b.sacrifice || null, oil: b.oil, rotation: b.rotation, p: b.params, groups: b.groups };
+    const back = host.eval('local b, err = WLX.decodeBuild(' + q('WFB1:' + b64(JSON.stringify(raw))) + '); if not b then return "ERR " .. err end; return WLX.encodeBuild(b)');
+    assert(back.indexOf('ERR') !== 0, back);
+    assert.strictEqual(of(WL.decodeBuild(back)), want, 'numbers of an action, case ' + i); assert.strictEqual(of(WL.decodeBuild(WL.encodeBuild(b))), want, 'the page, case ' + i); n++;
+  });
+  const base = { v: 1, short: 'x', pet: null, sacrifice: null, oil: 'none', rotation: ['shadowBolt'] };
+  [{ talents: { bane: 5, zz: 1 }, tl: [[0, 'corruption'], [1, 'zz'], [2, 'constructor'], [3.5, 'shadowBoltR2'], ['4', 'immolate'], ['x', 'immolate'], [null, 'corruption'], 7] },
+    { talents: { zz: 2 } }, { talents: { bane: -1, ruin: 1 } }, { talents: { bane: 0, ruin: 1 }, tl: [[1, 'zz']] }, { talents: { malediction: 5, zz: 1 } }, { talents: [1, 2] }, { talents: { bane: 5 }, tl: [] }].forEach(o => {
+    const code = 'WFB1:' + b64(JSON.stringify(Object.assign({}, base, o))), page = WL.decodeBuild(code);
+    const r = JSON.parse(host.eval('local b, err = WLX.decodeBuild(' + q(code) + '); if not b then error(err) end; return WLX.jsonEncode({ t = next(b.talents) and b.talents or nil, m = table.concat(b.migrated or {}, "/"), tl = b.timeline and WLX.jsonArray(b.timeline) or nil })'));
+    assert.deepStrictEqual(r.t || {}, norm(page.talents), 'talents of ' + JSON.stringify(o)); assert.deepStrictEqual(r.tl, page.timeline && norm(page.timeline), 'timeline of ' + JSON.stringify(o));
+    assert.strictEqual(r.m, (page.migrated || []).join('/'), 'what was left out of ' + JSON.stringify(o)); n++;
+  });
+  WL.BUILDS.forEach(b => { assert.strictEqual(host.eval('return tostring(WLX.decodeBuild(' + q(WL.encodeBuild(b)) + ').migrated)'), 'nil', b.key + ': nothing left out'); n++; });
 }
 // damaged codes give a message, not an error
 // an old settings code with the food the website renamed (sim v203): it turns on the new one, on both sides, and nothing is unknown

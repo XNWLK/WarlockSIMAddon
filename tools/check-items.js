@@ -244,6 +244,33 @@ do
   local st = WL.enchantStats('+1,3% Spell Hit / +10 Spirit', S, pct)
   check('an enchant with a decimal comma', st or {}, { hit = 1.3, spi = 10 })
 end
+-- what a Warlock can wear, and what makes two links the same item
+do
+  local function wear(name, want, item, level)
+    n = n + 1
+    if WL.itemWearable(item, level or 60, S, 'Warlock', 'Orc') ~= want then bad[#bad + 1] = 'can wear ' .. name .. ': expected ' .. tostring(want) end
+  end
+  wear('a cloth robe', true, { equipLoc = 'INVTYPE_ROBE', classID = 4, subclassID = 1 }); wear('leather', false, { equipLoc = 'INVTYPE_ROBE', classID = 4, subclassID = 2 })
+  wear('a ring', true, { equipLoc = 'INVTYPE_FINGER', classID = 4, subclassID = 0 }); wear('a shield', false, { equipLoc = 'INVTYPE_SHIELD', classID = 4, subclassID = 6 })
+  wear('an orb', true, { equipLoc = 'INVTYPE_HOLDABLE', classID = 4, subclassID = 0 }); wear('a wand', true, { equipLoc = 'INVTYPE_RANGEDRIGHT', classID = 2, subclassID = 19 })
+  wear('a bow', false, { equipLoc = 'INVTYPE_RANGED', classID = 2, subclassID = 2 }); wear('a staff', true, { equipLoc = 'INVTYPE_2HWEAPON', classID = 2, subclassID = 10 })
+  wear('a two-hand sword', false, { equipLoc = 'INVTYPE_2HWEAPON', classID = 2, subclassID = 8 }); wear('an off-hand dagger', false, { equipLoc = 'INVTYPE_WEAPONOFFHAND', classID = 2, subclassID = 15 })
+  wear('a mace', false, { equipLoc = 'INVTYPE_WEAPON', classID = 2, subclassID = 4 }); wear('a shirt', false, { equipLoc = 'INVTYPE_BODY', classID = 4, subclassID = 0 })
+  local function hood(t) t.equipLoc, t.classID, t.subclassID = 'INVTYPE_HEAD', 4, 1; return t end
+  wear('level 60 at 59', false, hood({ req = 60 }), 59); wear('level 60 at 60', true, hood({ req = 60 }))
+  wear('Classes with you', true, hood({ lines = { 'Classes: |cffff0000Mage|r, Warlock' } })); wear('Classes without you', false, hood({ lines = { 'Hood', 'Classes: Priest' } }))
+  wear('Races without you', false, hood({ lines = { 'Races: Undead, Troll' } })); wear('red in the tooltip', false, hood({ cannot = true }))
+  -- the names in every form; the colour of the line before the names
+  local function mine(name, want, item, class, race) n = n + 1; if WL.itemWearable(hood(item), 60, S, class, race) ~= want then bad[#bad + 1] = 'can wear ' .. name .. ': expected ' .. tostring(want) end end
+  local two = { 'Hexenmeisterin', 'Hexenmeister' }
+  mine('the other form of your class', true, { lines = { 'Classes: Magier, Hexenmeister' } }, two); mine('neither form', false, { lines = { 'Classes: Magier' } }, two); mine('a part of a name', false, { lines = { 'Classes: Hexe' } }, two)
+  mine('the other form of your race', true, { lines = { 'Races: Nachtelf' } }, two, { 'Nachtelfe', 'Nachtelf' }); mine('names not known', true, { lines = { 'Classes: Magier' } }, {}, nil)
+  mine('a red line', false, { lines = { 'Hood', 'Classes: Hexenmeister' }, red = { false, true } }, two); mine('a line that is not red', true, { lines = { 'Hood', 'Classes: Hexer' }, red = { false, false } }, two); mine('another line in red', true, { lines = { 'Hood', 'Classes: Hexenmeister' }, red = { true } }, two)
+  local function same(name, want, a, b) n = n + 1; if (WL.itemKey(a) == WL.itemKey(b)) ~= want then bad[#bad + 1] = 'same item, ' .. name .. ': ' .. WL.itemKey(a) .. ' / ' .. WL.itemKey(b) end end
+  same('an enchant', true, '|Hitem:1001::::::::60:::::|h', '|Hitem:1001:2588:::::::60:::::|h'); same('another level and number', true, '|Hitem:1001:::::::77:60:::::|h', '|Hitem:1001:::::::5:12:::::|h')
+  same('a suffix', false, '|Hitem:1001::::::14::60:::::|h', '|Hitem:1001::::::15::60:::::|h'); same('a bonus', false, '|Hitem:1001::::::::60::::1:77|h', '|Hitem:1001::::::::60::::1:78|h')
+  same('who made it', true, '|Hitem:1001::::::::60::::1:77:1:28:5:::Player-1-01|h', '|Hitem:1001::::::::60::::1:77:1:28:5:::|h'); same('another item', false, '|Hitem:1001|h', '|Hitem:1002|h')
+end
 -- every equip location maps to slots that exist
 for loc, slots in pairs(WL.ITEM_SLOTS) do n = n + 1; for _, s in ipairs(slots) do if s < 1 or s > 18 then bad[#bad + 1] = loc .. ' slot ' .. s end end end
 return n .. '|' .. table.concat(bad, '\\n')

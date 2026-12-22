@@ -136,6 +136,26 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     b.actWhen = { shadowBolt: { t: 'not', c: { t: 'refresh', spell: 'siphonLife' } }, lifeTapPet: { t: 'check', act: 'lifeTapPet' } };
     b.rotation = ['rule:9', 'rule:0', 'rule:7', 'rule:1', 'rule:2', 'rule:5', 'rule:3', 'rule:4', 'rule:6'].concat(b.rotation.slice(0, -1)).concat(['rule:8']);
   } }),
+  // sim v288: two conditions that stopped the fight in both engines. A filler whose own condition asks for the Death Coil
+  // finisher (the check looks at the filler: it is not asked again from inside itself), as the action's condition ...
+  S('rules: a filler that asks for the Death Coil finisher', [], { builds: ['demo_pact_succ_sb', 'demo_pact_fire', 'destro_incin_ds', 'wrack_ds'], mod: b => {
+    const f = b.rotation[b.rotation.length - 1];
+    b.rotation = b.rotation.filter(k => k !== 'deathCoilFinisher'); b.actWhen = Object.assign({}, b.actWhen, { [f]: { t: 'not', c: { t: 'check', act: 'deathCoilFinisher' } } });
+  }, unlike: b => { delete b.actWhen[b.rotation[b.rotation.length - 1]]; return b; }, has: ['unlike'] }),
+  // ... and as a rule's, through a named condition, with the finisher itself in the list
+  S('rules: a filler rule that asks for the Death Coil finisher', [], { builds: ['demo_pact_succ_sb', 'destro_incin_imp', 'wrack_succubus'], mod: b => {
+    b.vars = { Ending: { cond: { t: 'check', act: 'deathCoilFinisher' } } };
+    b.rules = (b.rules || []).concat([{ spell: 'searingPain', when: { t: 'any', c: [{ t: 'var', name: 'Ending' }, { t: 'mana', op: '<', v: 20 }] } }]);
+    b.actWhen = Object.assign({}, b.actWhen, { shadowBolt: { t: 'any', c: [{ t: 'var', name: 'Ending' }, { t: 'fight', what: 'elapsed', op: '<', v: 60 }] } });
+    const r = 'rule:' + (b.rules.length - 1);
+    b.rotation = b.rotation.slice(0, -1).filter(k => k !== 'shadowBolt').concat([r, 'shadowBolt', b.rotation[b.rotation.length - 1] === 'shadowBolt' ? 'searingPain' : b.rotation[b.rotation.length - 1]]);
+  } }),
+  // the cast time of a spell the build does not have: its plain cast time
+  S('rules: the cast time of a spell the build does not have', [], { builds: ['demo_pact_succ_sb', 'wrack_ds', 'sm_ruin_classic'], mod: b => {
+    b.rules = (b.rules || []).concat([{ spell: 'corruption', when: { t: 'dot', spell: 'corruption', op: '<=', v: { cast: 'incinerate' } } },
+      { spell: 'searingPain', when: { t: 'fight', what: 'remaining', op: '<', v: { cast: 'incinerate' } } }, { spell: 'baneOfAgony', when: { t: 'dot', spell: 'baneOfAgony', op: '<', v: { cast: 'conflagrate' } } }]);
+    const n = b.rules.length; b.rotation = ['rule:' + (n - 3), 'rule:' + (n - 2), 'rule:' + (n - 1)].concat(b.rotation.filter(k => k !== 'corruption'));
+  }, unlike: b => { b.rules[b.rules.length - 3].when.v = 0; return b; }, has: ['unlike'] }),
   // trinkets and weapon enchants (the gear builder's slots; in the game: the items you wear)
   S('trinkets: spell power, pierce', [['gearBuilder', { on: true, slots: { trinket1: { id: 18820 }, trinket2: { id: 21473 } } }], ['combat.targetResist.shadow', 60], ['combat.targetResist.fire', 60]]),
   S('trinkets: decay, stacks', [['gearBuilder', { on: true, slots: { trinket1: { id: 19950 }, trinket2: { id: 22678 } } }], ['options.trinketUse', { trinket1: 'ready', trinket2: 'execute' }]]),
@@ -1028,8 +1048,31 @@ builds.concat([reach]).forEach(b => {
 }
 if (SHARD[0] === 0) console.log((tableBad ? 'FAIL ' : 'ok   ') + 'stats and spell tables: ' + (builds.length + 1) * RACES.length + ' characters' + (tableBad ? ', ' + tableBad + ' values differ' : ''));
 
+// sim v288: the stat weight of hit is measured over the room to the cap (WL.weightStep): far from it +2%, under 2% of room exactly
+// the room, under 0.5% 2% less, at or over the cap +2%. The same step, runs and weights in both engines for every ready build.
+let weightBad = 0, weightRuns = 0;
+if (SHARD[0] === 0) {
+const N = 4, KEYS = ['sp', 'hitPct', 'critPct'];
+WL.BUILDS.forEach((b, bi) => {
+  const race = RACES[bi % RACES.length], hitCfg = hit => { const c = JSON.parse(JSON.stringify(WL.DEFAULT_CONFIG)); c.gear.hitPct = hit; return c; };
+  const free = WL.DEFAULT_CONFIG.combat.maxHitPct - WL.computeStats(b, race, hitCfg(0)).hitPctUncapped;
+  host.run('CHK.setBuild(' + toLua(b) + ')');
+  [[6, 2], [2.1, 2], [1.3, 1.3], [0.6, 0.6], [0.3, -2], [0.01, -2], [0, 2], [-3, 2]].forEach(([room, want]) => {
+    const cfg = hitCfg(free - room), base = WL.statWeightRun(b, race, cfg, N, null), by = {}, who = 'hit weight ' + b.key + ' ' + race + ', ' + room + '% to the cap: ';
+    KEYS.forEach(k => { by[k] = WL.statWeightRun(b, race, cfg, N, k); });
+    const w = WL.combineWeights(cfg, base, by, b, race), note = s => { weightBad++; if (!firstBad) firstBad = who + s; };
+    host.run('CHK.setScene(' + toLua([['gear.hitPct', free - room]]) + ')');
+    const o = JSON.parse(host.eval('return CHK.weights("' + race + '", ' + N + ', {"' + KEYS.join('","') + '"})'));
+    if (Math.abs(WL.weightStep(b, race, cfg, 'hitPct') - want) > 1e-9) note('the sim\'s step is ' + WL.weightStep(b, race, cfg, 'hitPct') + ', expected ' + want);
+    if (!near(base, o.base)) note('base: sim ' + base + ' addon ' + o.base);
+    KEYS.forEach(k => { const st = WL.weightStep(b, race, cfg, k); if (!near(st, o.step[k])) note('step of ' + k + ': sim ' + st + ' addon ' + o.step[k]); if (!near(w[k], o.w[k])) note('weight of ' + k + ': sim ' + w[k] + ' addon ' + o.w[k]); weightRuns++; });
+  });
+});
+console.log((weightBad ? 'FAIL ' : 'ok   ') + 'stat weights near the hit cap: ' + weightRuns + ' weights' + (weightBad ? ', ' + weightBad + ' values differ' : ''));
+}
+
 console.log('');
 console.log(host.limits());
 console.log(fights + ' fights compared in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s (sim ' + (jsMs / fights).toFixed(2) + ' ms a fight, addon in the test runner ' + (luaMs / fights).toFixed(1) + ' ms), ' + scenes.length + ' scenes in the list');
-if (bad || tableBad) { console.log('FAIL: ' + bad + ' fights differ. First:\n  ' + firstBad); process.exit(1); }
+if (bad || tableBad || weightBad) { console.log('FAIL: ' + bad + ' fights differ. First:\n  ' + firstBad); process.exit(1); }
 console.log('OK: the addon\'s engine and the sim\'s engine agree in all ' + fights + ' fights');
