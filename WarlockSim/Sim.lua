@@ -1083,6 +1083,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local crit = Rcrit() * 100 < stats.critPct + (HL.lowCrit and HL.lowCrit() or 0)
     if crit then amt = amt * cb.critMultiplier end
     deal(key, amt, crit, false, xt and ti or nil)
+    if u.rollsRev and TR.revRoll then TR.revRoll(crit) end    -- sim v292: an item's hit of about your level rolls Revelation too
   end
   -- A proc's chance in % on a landing of spell key (sim v209, WL.procChancePct): chancePct, or ppm on the cast time of the
   -- cast that launched it (TR.landCT); nil: no chance
@@ -1123,6 +1124,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
             local crit = Rcrit() * 100 < stats.critPct + (HL.lowCrit and HL.lowCrit() or 0)
             if crit then amt = amt * cb.critMultiplier end
             deal(key, amt, crit, false, ti > 1 and ti or nil)
+            if p.rollsRev and TR.revRoll then TR.revRoll(crit) end   -- sim v292, as in trHit
           end
         end
       end
@@ -1160,7 +1162,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   TR.epRoll = function(x)
     local p, st = x.fx.proc, eps[x.id]
     if p.cd and S.t < st.cdUntil - EPS then return end
-    if Rproc() * 100 < p.chancePct then
+    if Rproc() * 100 < p.chancePct * (p.lowRank and WL.spellLevelShare(TR.landS) or 1) then   -- sim v292: less or nothing on a low rank (TR.landS: the spell landing now, at its rank)
       st.upTo = S.t + p.duration; if p.cd then st.cdUntil = S.t + p.cd end
       if p.mana then local g = min(p.mana, stats.maxMana - S.mana); S.mana = S.mana + g; res.manaFromConsumables = (res.manaFromConsumables or 0) + g end
     end
@@ -1284,7 +1286,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Revelation (sim v209): + pct % crit for 15 s (a new trigger while it is up resets the 15 s).
   --  * Trigger: a landed direct hit that does not crit (any target), and each Hellfire / Rain of Fire tick whose first
   --    landed hit did not crit, once per tick (sim v217; v214-v216: any landed hit that did not crit) (WL.revelationChancePct at your sheet crit). Never: DoT ticks,
-  --    drain / Wrack ticks, your demon, trinket and item procs.
+  --    drain / Wrack ticks, your demon, trinket and item hits without rollsRev (sim v292).
   --  * Spent at the cast: a direct spell (or Immolate's direct part) takes it when its cast completes (instants: when
   --    cast) and crits when it lands, even after travel time - or not at all if it misses.
   --  * Channels (sim v214, a live hotfix): a channel tick that comes while it is up takes it and spends it (TR.revTick):
@@ -1292,8 +1294,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   if REV then
     local rv, revPct, revCh = eps[REV.id], REV.fx.proc.pct, WL.revelationChancePct(cb, stats.critPct)
     local function revUp() return rv.upTo > S.t + EPS end      -- is it up now
-    TR.revRoll = function(crit)                                 -- a landed direct hit / an area tick
-      if crit or Rproc() * 100 >= revCh then return end
+    TR.revRoll = function(crit, s)                              -- a landed direct hit / an area tick of spell s (nil: an item's hit); sim v292: less or nothing on a low rank
+      if crit or Rproc() * 100 >= revCh * WL.spellLevelShare(s) then return end
       rv.upTo = S.t + REV.fx.proc.duration
     end
     TR.revTake = function(key)                                  -- the cast of key completes now: does it use (and spend) it?
@@ -1563,6 +1565,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local s, e, rk = SPELLS[key], tbl[key], xkey(ti, key)
     local r = row(rk)
     if nf and e.nf ~= nil then e = e.nf; s = e.spell end
+    TR.landS = s
     if Rhit() * 100 >= DM.binHit(key, ti, TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end   -- sim v268: + a binary spell's Spell Pierce hit
     if binResisted(key, ti) then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return false end   -- a binary spell fully resisted
     r.landed = r.landed + 1
@@ -1585,7 +1588,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       amt = amt * vulnMult(s.school, ti, false, key)
       local cx = Rcrit() * 100
       local crit = CHC[key] or cx < e.critPct + (rev and TR.revPct or 0) + (TRX and TR.crit(key, ti) or 0) + (HL.lowCrit and HL.lowCrit() or 0)   -- Revelation on an extra target too
-      if TR.revRoll and not rev then TR.revRoll(crit) end
+      if TR.revRoll and not rev then TR.revRoll(crit, s) end
       if crit then amt = amt * e.critMult end
       deal(rk, amt, crit, false, ti)
       if (key == 'shadowBolt' or key == 'shadowBoltMax') and crit and tv('improvedShadowBolt') ~= 0 then xdeb[ti].isb = S.t + 12 end
@@ -1651,7 +1654,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         if DM.CC_STUN ~= 0 then DM.ccStun(ti, DM.ccStunTick(key)) end   -- sim v248: Pyroclasm, on each target the tick damages
       end
     end
-    if TR.revRoll and rvc == 0 and first == false then TR.revRoll(false) end   -- one roll per tick, only if its first landing did not crit (sim v217)
+    if TR.revRoll and rvc == 0 and first == false then TR.revRoll(false, s) end   -- one roll per tick, only if its first landing did not crit (sim v217)
     if s.selfDamage then loseHealth(selfTick(key), 'self'); DM.petLink(selfTick(key)) end   -- sim v248: Soul Link's share to the demon
   end
 
@@ -1662,6 +1665,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if (target or 0) > 1 then return landExtra(key, eureka, castMult, target, rev, nf) end
     local s, e, r = SPELLS[key], tbl[key], bySpell[key] or row(key)
     if nf and e.nf ~= nil then e = e.nf; s = e.spell end
+    TR.landS = s
     if Rhit() * 100 >= DM.binHit(key, nil, TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end   -- sim v268: + a binary spell's Spell Pierce hit
     if binResisted(key, nil) then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return false end   -- a binary spell fully resisted
     r.landed = r.landed + 1
@@ -1689,7 +1693,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     amt = amt * vulnMult(s.school, nil, false, key)
     local cx = Rcrit() * 100
     local crit = CHC[key] or cx < e.critPct + (rev and TR.revPct or 0) + (TRX and TR.crit(key) or 0) + (HL.lowCrit and HL.lowCrit() or 0)   -- Revelation: taken at the cast
-    if TR.revRoll and not rev then TR.revRoll(crit) end
+    if TR.revRoll and not rev then TR.revRoll(crit, s) end
     if crit then amt = amt * e.critMult end
     deal(key, amt, crit, false)
     if crit and NTRK > 0 then TR.critDone() end                 -- Weakness Analyzer ends on a direct crit
@@ -1955,7 +1959,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         return
       end
       r.landed = r.landed + 1
-      TR.landCT = 0                                       -- a channel prices as an instant (sim v209: never a stale cast time)
+      TR.landS, TR.landCT = s, 0                          -- a channel prices as an instant (sim v209: never a stale cast time)
       -- Hellfire's cast targets you and rolls nothing (castOnSelf, sim v209): no item, set, trinket or enchant procs, no
       -- Touch of the Grave, no Judgement of Wisdom. Its ticks never did.
       if not s.castOnSelf then

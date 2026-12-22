@@ -3,6 +3,17 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.21.2
+
+New numbers from combat logs for Revelation, Insight and Prism of Duality. A /reload is enough after updating.
+
+**Changed**
+- Low spell ranks trigger the weapon enchants Revelation and Insight less often, or never. Rank 2 Shadow Bolt, Shadow Demo's
+  filler, never does, so Shadow Demo with Revelation on the weapon shows less DPS than before. The old number was too high.
+- Hits from Prism of Duality, Left Tusk of Umbrinoth, Blade of Eternal Darkness and Soulrip Staff can trigger Revelation when
+  they do not crit.
+- Prism of Duality procs 2.6 times a minute instead of 2.
+
 ## v0.21.1
 
 Shadow Demo plays two ranks of Shadow Bolt. A /reload is enough after updating.

@@ -104,7 +104,14 @@ function WL.spellAtRank(k, r)
   local F = WL.RANK_FIELDS
   for i = 1, #F do if r[F[i]] ~= nil then o[F[i]] = r[F[i]] end end
   if r.book then o.book = r.book else o.book = nil end
+  o.level = r.level                                         -- sim v292: the rank's spell level (WL.spellLevelShare)
   return o
+end
+-- Sim v292: a spell far under your level rolls Revelation and Insight at a smaller share of their chance: all of it from spell
+-- level 48 up, none at 28 and below (Rank 2 Shadow Bolt: never). WL.SPELLS hold no level: a highest rank has the whole chance.
+function WL.spellLevelShare(s)
+  local l = s and s.level
+  return l and max(0, min(1, (l + 32 - 60) / 20)) or 1
 end
 -- The ranks of build b that change something under cfg: { key = rank entry } (a spell at its "Highest" rank is left out)
 -- and nf = the Nightfall rank entry when it is another rank than the Shadow Bolt the build casts otherwise. nil = none.
