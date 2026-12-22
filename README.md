@@ -197,6 +197,15 @@ world trash or a dungeon boss). `check-helper.js` plays a fight per build with i
 spell. A changed fight rule in the simulator has to be carried into `Sim.lua` / `Engine.lua` by hand; the check fails
 until it is.
 
+## License
+
+Copyright (c) 2026 XNWLK and contributors. This project is free software under the GNU General Public License, version 3
+(GPL-3.0): you may use, change and share it, and a version you share must come under the same license, with its source
+code. The full text is in [LICENSE](LICENSE). It comes without any warranty.
+
+The Sim button on the loot rolls of EllesmereUI and ElvUI was made by [n0n0man](https://github.com/n0n0man) and is
+included under the same license. The game's names, tooltip text, icons and data are not covered by it.
+
 ## Notice
 
 World of Warcraft and Warcraft are trademarks of Blizzard Entertainment, Inc. This is a fan project, not affiliated
