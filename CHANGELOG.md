@@ -3,6 +3,15 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.21.4
+
+A /reload is enough after updating. No DPS changes.
+
+**New**
+- The addon keeps the details of everything you wear with your character: every enchant, the stats of each item and which
+  "of ..." version it is. Programs that read the addon's saved file can then take over your whole character. The game writes that
+  file when you log out or type /reload.
+
 ## v0.21.3
 
 The fixes from a full check of the website's sim. The builds' DPS changes by less than 1. A /reload is enough after updating.

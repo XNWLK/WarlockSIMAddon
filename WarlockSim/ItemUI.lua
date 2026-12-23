@@ -162,6 +162,37 @@ local function codeItem(item, link)
   e.raw = rawStats(item.raw and item.raw.api)
   return e
 end
+-- one enchant of the code: id, name (the game's own words), stats; and whether all of it was understood
+local function codeEnchant(item, link)
+  local text = table.concat(item.enchantLines, ' / ')
+  local stats, understood = WL.enchantStats(text, gameString, toPct)
+  return { id = tonumber(link:match('item:%d+:(%d+)')), name = text, stats = codeStats(stats) }, understood, stats
+end
+-- What the game says about everything you wear, kept with the character (ch.wornInfo, saved) for programs that read the
+-- saved file: { [inventory slot 1 to 19] = { link, name, slot, quality, weapon, stats, enchant = { id, name, stats } } }, the
+-- names and numbers of the gear code. before: the table of the last reading - an item with the same link is not read again.
+-- An item the game has not loaded yet keeps its link only (its stats come with the next reading). Nothing here is used to sim.
+function WL.wornInfo(before)
+  local out = {}
+  for inv = 1, #GEAR_KEYS do
+    local link = try(GetInventoryItemLink, 'player', inv)
+    if type(link) == 'string' then
+      local old = type(before) == 'table' and before[inv]
+      if type(old) == 'table' and old.link == link and type(old.stats) == 'table' then out[inv] = old
+      elseif not itemLoaded(link) then out[inv] = { link = link }
+      else
+        local item = readItem(link)
+        local e = codeItem(item, link)
+        if #item.lines == 0 then out[inv] = { link = link }
+        else
+          out[inv] = { link = link, name = e.name, slot = e.slot, quality = e.quality, weapon = e.weapon, stats = e.stats }
+          if ENCHANTABLE[GEAR_KEYS[inv]] and #item.enchantLines > 0 then out[inv].enchant = (codeEnchant(item, link)) end
+        end
+      end
+    end
+  end
+  return out
+end
 -- the bags the game counts (0 = the backpack); a bag slot without a bag has no slots
 local function bagItems()
   local list = {}
@@ -191,9 +222,9 @@ function WL.gearCode()
       items = items + 1
       local ench = { link = link }
       if ENCHANTABLE[key] and #item.enchantLines > 0 then
-        local text = table.concat(item.enchantLines, ' / ')
-        local stats, understood = WL.enchantStats(text, gameString, toPct)
-        out.enchants[key] = { id = tonumber(link:match('item:%d+:(%d+)')), name = text, stats = codeStats(stats) }
+        local e, understood, stats = codeEnchant(item, link)
+        local text = e.name
+        out.enchants[key] = e
         enchants = enchants + 1
         if not understood then notes[#notes + 1] = 'Enchant not understood, counted as 0: ' .. text end
         ench.text, ench.stats, ench.understood = text, stats, understood

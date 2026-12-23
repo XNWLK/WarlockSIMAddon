@@ -454,8 +454,9 @@ function WL.readCharacter()
     raw.weapon = { itemID, classID, subclassID }
   end
   if C_Item and C_Item.GetWeaponEnchantInfo then
-    local hasMain = try(C_Item.GetWeaponEnchantInfo)
+    local hasMain, _, _, enchant = try(C_Item.GetWeaponEnchantInfo)
     c.weaponEffect = hasMain and true or false
+    c.weaponEnchant = hasMain and num(enchant) or nil                -- which stone or oil: its enchant id (kept in the saved file)
   end
 
   -- the items whose effects the fight knows: the two trinkets, the main hand with its enchant, the off hand (Character.lua)

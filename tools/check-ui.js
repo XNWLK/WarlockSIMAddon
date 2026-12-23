@@ -2572,6 +2572,30 @@ step('sim v294: one choice for every worn on-use item; settings saved before tak
   local e = load({ trinket1 = 'ready', trinket2 = 'ready', back = 'never' }); assert(e.back == 'never' and e.head == nil, 'only the back set: stays')
   local g = load({ trinket1 = 'never', trinket2 = 'never' }, true); assert(g.head == nil, 'a website code opened later stays as it is')
   W.db.settings = keep; MOCK.fire('ADDON_LOADED', 'WarlockSim'); RT.off()`);
+// v0.21.4: what you wear is kept with the character, for programs that read the saved file
+step('worn items are kept with the character: link, stats and enchant of each; read again only when an item changes', `local W = WLX; local eq, tip, cached, info = W.copy(MOCK.equipped), C_TooltipInfo.GetHyperlink, C_Item.IsItemDataCachedByID, C_Item.GetItemInfo
+  local reads = 0; C_TooltipInfo.GetHyperlink = function(l) reads = reads + 1; return tip(l) end
+  local ok, err = pcall(function()
+    MOCK.equipped = { [1] = 1009, [5] = 1008, [11] = 1002, [16] = 1005, [17] = 1006 }; W.char = nil; assert(W.doReadCharacter())
+    local saved = WarlockSimDB.chars[W.charKey()].char; local w = saved.wornInfo; assert(w and w ~= W.char.wornInfo, 'not saved as a copy')
+    local n = 0; for inv, x in pairs(w) do n = n + 1; assert(x.link == MOCK.link(MOCK.equipped[inv]) and saved.worn.items[inv] == MOCK.equipped[inv], 'slot ' .. inv) end; assert(n == 5, n .. ' items')
+    assert(w[1].stats.sp == 35 and w[1].stats.pierce == 13 and w[1].slot == 'head' and w[1].quality == 'epic', 'the head')
+    assert(w[1].enchant.id == 2588 and w[1].enchant.stats.sp == 18 and w[1].enchant.stats.hitPct == 1, 'the head enchant')
+    assert(w[5].stats.int == 20 and w[5].stats.hitPct == 1 and w[5].enchant.id == 1891 and w[5].enchant.name == '+4 All Stats', 'the robe: its own stats, the enchant apart')
+    assert(w[16].weapon == 'sword' and w[16].enchant == nil and w[17].enchant.stats.int == 8 and w[11].enchant == nil, 'weapon, off hand, ring')
+    assert(saved.weaponEnchant == 2628, 'which oil')
+    reads = 0; local again = W.wornInfo(W.char.wornInfo); assert(reads == 0 and again[1] == W.char.wornInfo[1], 'read again with nothing changed')
+    MOCK.equipped[11] = 1001; again = W.wornInfo(W.char.wornInfo); assert(reads == 1 and again[11].stats.sp == 20, 'only the changed item')
+    MOCK.equipped[11] = nil; W.doReadCharacter(); assert(W.char.wornInfo[11] == nil, 'an empty slot')
+    -- an item the game has not loaded: the link alone, its stats the next time
+    MOCK.equipped[11] = 1002; C_Item.IsItemDataCachedByID = function(id) return id ~= 1002 end; C_Item.GetItemInfo = function(l) if l == MOCK.link(1002) then return nil end; return info(l) end
+    W.doReadCharacter(); assert(W.char.wornInfo[11].link and W.char.wornInfo[11].stats == nil, 'stats of an item that is not loaded')
+    C_Item.IsItemDataCachedByID, C_Item.GetItemInfo = cached, info; W.doReadCharacter(); assert(W.char.wornInfo[11].stats.sta == 8, 'not made up for')
+    -- hidden values or an error in it never stop the reading
+    C_TooltipInfo.GetHyperlink = function() error('made up') end; W.char.wornInfo = nil; assert(W.doReadCharacter() and W.char.wornInfo[1].stats == nil, 'without tooltips')
+    local own = W.wornInfo; W.wornInfo = function() error('made up') end; assert(W.doReadCharacter() and W.char.wornInfo == nil); W.wornInfo = own
+  end)
+  MOCK.equipped, C_TooltipInfo.GetHyperlink, C_Item.IsItemDataCachedByID, C_Item.GetItemInfo = eq, tip, cached, info; W.char = nil; W.doReadCharacter(); assert(ok, err)`);
 done();
 function done() {
   console.log('\n' + host.limits());

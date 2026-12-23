@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.21.3'
+WL.VERSION = '0.21.4'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -543,6 +543,8 @@ function WL.doReadCharacter(byItself)
   if not ch then return nil, err end
   if byItself then keepDemon(ch, WL.char) end
   ch.gear = WL.gearFromSheet(ch.sheet, ch.state, ch.worn)
+  local ok, info = pcall(WL.wornInfo, WL.char and WL.char.wornInfo)      -- only kept, never simmed with: an error here must not stop the reading
+  ch.wornInfo = ok and info or nil
   WL.char = ch
   saveCharacter(ch)
   return ch
