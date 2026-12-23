@@ -2562,6 +2562,16 @@ step('an error in the bags ends them (no endless start); the report names the he
 step('sim v289: History has one Shadow Bolt row for both ranks; My DPS names the rank of each', `RT.on(); local b = WLX.copy(WLX.BUILD_BY_KEY.demo_pact_succ_sb); local cfg = WLX.copy(WLX.DEFAULT_CONFIG); local r = WLX.simulate(b, 'orc', cfg, { iterations = 3 })
   assert(r.bySpell.shadowBolt.casts > 0 and r.bySpell.shadowBoltMax.casts > 0, 'two rows in the fight')
   WLX.db.options.template = 'demo_pact_succ_sb'; UT.open('dps'); r.bySpell = { shadowBolt = r.bySpell.shadowBolt, shadowBoltMax = r.bySpell.shadowBoltMax }; WLX.showResult({ kind = 'single', res = r, build = b, race = 'orc' }); assert(MOCK.find('FontString', 'Shadow Bolt (Rank 2)') and MOCK.find('FontString', 'Shadow Bolt (highest rank)'), 'names in My DPS'); RT.off()`);
+step('sim v294: one choice for every worn on-use item; settings saved before take it over', `RT.on(); local W, O = WLX, WLX.cfg.options; W.setTrinketUse(W.cfg, 'execute')
+  for _, s in ipairs({ 'trinket1', 'trinket2', 'offHand', 'mainHand', 'head', 'chest', 'back' }) do assert(O.trinketUse[s] == 'execute', s) end
+  local keep = W.copy(W.db.settings)
+  local function load(tu, later) if not later then W.db.options.useSlots = nil end; W.cfg.options.trinketUse = tu; W.saveSettings(); MOCK.fire('ADDON_LOADED', 'WarlockSim'); return W.cfg.options.trinketUse end
+  local a = load({ trinket1 = 'never', trinket2 = 'never', offHand = 'never' }); assert(a.head == 'never' and a.back == 'never' and a.mainHand == 'never' and a.chest == 'never', 'never for all: taken over')
+  local b = load({ trinket1 = 'never', trinket2 = 'ready' }); assert(b.trinket1 == 'never' and b.trinket2 == 'ready' and b.head == nil, 'two choices of a website code stay')
+  local c = load({ trinket1 = 'ready', trinket2 = 'ready', head = 'never' }); assert(c.head == 'never' and c.trinket1 == 'ready', 'a slot of its own stays')
+  local e = load({ trinket1 = 'ready', trinket2 = 'ready', back = 'never' }); assert(e.back == 'never' and e.head == nil, 'only the back set: stays')
+  local g = load({ trinket1 = 'never', trinket2 = 'never' }, true); assert(g.head == nil, 'a website code opened later stays as it is')
+  W.db.settings = keep; MOCK.fire('ADDON_LOADED', 'WarlockSim'); RT.off()`);
 done();
 function done() {
   console.log('\n' + host.limits());

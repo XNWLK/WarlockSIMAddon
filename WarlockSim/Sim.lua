@@ -402,7 +402,16 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   -- When a cast of `key` started now would finish: a channel counts from its start (its cost is paid then).
   local function finishesAt(key) return S.t + (SPELLS[key].kind == 'channel' and 0 or castTime(key)) end
-  local function addOp0(key, pct) local g = (tbl[key] and tbl[key].op0) or 0; return (1 + g + pct / 100) / (1 + g) end
+  -- Decimation (Shadow Bolt, Searing Pain) and Eureka! on a direct hit, in ONE factor (sim v294): both add to the spell's own
+  -- modifier group, so to each other too (before: two factors, one after the other). HL.decPct: Decimation's %, nil without it.
+  HL.decPct = tv('decimation') ~= 0 and tv('decimation', 'dmgPct') or nil
+  local function op0Now(key, eureka)
+    local p = HL.decPct and (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and HL.decPct or 0
+    if eureka then p = p + EUREKA.dmgPct end
+    if p == 0 then return 1 end
+    local g = (tbl[key] and tbl[key].op0) or 0
+    return (1 + g + p / 100) / (1 + g)
+  end
   local PI
   local manaBuffs = {}
   for i = 1, #S.pre.buffs do
@@ -993,10 +1002,14 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   KM = 1 + KM / 100
   local COE_SCHOOLS = { shadow = true, fire = true, arcane = true, frost = true }   -- the schools Curse of the Elements raises
   local function trMult(o) return WL.fxMult(cfg, o) end
-  local function hitNow()
-    if #LHIT == 0 then return stats.hitPct end
+  TR.hitPct = function()                                        -- temporary spell hit now (your demon's melee gets 8/17 of it, sim v294)
     local h = 0
     for i = 1, #LHIT do local x = LHIT[i]; local u = x.fx.use; if u and u.kind == 'hit' and trUp(x) then h = h + u.pct end end
+    return h
+  end
+  local function hitNow()
+    if #LHIT == 0 then return stats.hitPct end
+    local h = TR.hitPct()
     if h ~= 0 then return min(cb.maxHitPct, stats.hitPctUncapped + h) end
     return stats.hitPct
   end
@@ -1042,7 +1055,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- x the fight's boss type / zone (Blackhand's Breadth: doubled against Orcs and Ogres); target: a debuff on your target,
   -- not on extra targets (ti > 1) (sim v207)
   TR.crit = function(k, ti)
-    local c, sp = #LINT > 0 and trIntNow() * cb.critPerInt or 0, SPELLS[k]
+    local c, sp = #LINT > 0 and trIntNow() * cb.critPerInt or 0, k and SPELLS[k]
     for i = 1, #LCRIT do
       local x = LCRIT[i]
       local u = x.fx.use
@@ -1050,6 +1063,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
     return c
   end
+  -- The crit chance of an item's own hit (a trinket's, a weapon's proc): your spell crit now, with the temporary crit that
+  -- counts for every spell (sim v294; before: the sheet's crit only).
+  TR.itemCrit = function(ti) return stats.critPct + (TRX and TR.crit(nil, ti) or 0) + (HL.lowCrit and HL.lowCrit() or 0) end
   TR.pet = function()
     local m = 1
     for i = 1, #LPET do local x = LPET[i]; local u = x.fx.use; if u and u.kind == 'petDmg' and trUp(x) then m = m * (1 + u.pct / 100) end end
@@ -1060,9 +1076,9 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     for i = 1, #LSPI do
       local x = LSPI[i]
       local u, p = x.fx.use, x.fx.proc
-      if u and u.kind == 'spi' and trUp(x) then v = v + u.spi end
+      if u and u.kind == 'spi' and trUp(x) then v = v + u.spi * KM end   -- x Blessing of Kings (sim v294), as the attributes of 'stats'
       if u and u.kind == 'stats' and trUp(x) then v = v + u.stat * trMult(u) * KM end
-      if p and p.kind == 'spi' and trs[x.slot].procUntil > S.t + EPS then v = v + p.spi end
+      if p and p.kind == 'spi' and trs[x.slot].procUntil > S.t + EPS then v = v + p.spi * KM end
     end
     for i = 1, #ESPI do local x = ESPI[i]; local p = x.fx.proc; if p.kind == 'spiPct' and epUp(x) then v = v + stats.spi * p.pct / 100 end end   -- Insight
     return v
@@ -1080,11 +1096,13 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if xt then coe = xDebLeft(ti, 'coe') > 0 else coe = buff('coe') end
     if coe and COE_SCHOOLS[sc or 'fire'] then amt = amt * (1 + coePct / 100) end   -- not on Holy / Nature
     if sc == 'physical' then amt = amt * (1 - armorRed) end   -- Everlook Pathcarver: the boss's armor after debuffs
-    local crit = Rcrit() * 100 < stats.critPct + (HL.lowCrit and HL.lowCrit() or 0)
+    local crit = Rcrit() * 100 < TR.itemCrit(ti)
     if crit then amt = amt * cb.critMultiplier end
     deal(key, amt, crit, false, xt and ti or nil)
     if u.rollsRev and TR.revRoll then TR.revRoll(crit) end    -- sim v292: an item's hit of about your level rolls Revelation too
   end
+  -- Sim v294: an area effect (aoe: the mortars, Shard of the Fallen Star ...) hits every enemy of the fight, each with its own rolls.
+  local function trHitAll(x, u) trHit(x, u); if u.aoe then for ti = 2, NT do trHit(x, u, ti) end end end
   -- A proc's chance in % on a landing of spell key (sim v209, WL.procChancePct): chancePct, or ppm on the cast time of the
   -- cast that launched it (TR.landCT); nil: no chance
   local function procChancePct(p, key) return WL.procChancePct(p, key and SPELLS[key] or nil, TR.landCT) end
@@ -1094,6 +1112,19 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local ifs = {}
   for i = 1, #IFX do ifs[IFX[i].id] = { icdUntil = -1 } end
   TR.landCT = 0
+  -- Does it proc: chancePct (sim v294, Searing Dagger: always, no roll), else procsPerMin on the cast time.
+  TR.itemRoll = function(p, castT, aoe)
+    if p.chancePct then return p.chancePct >= 100 or Rproc() * 100 < p.chancePct end
+    return Rproc() < p.procsPerMin * (aoe and WL.AREA_CAST_S or max(p.minCast, castT or 0)) / 60
+  end
+  -- A leech (p.ticks, sim v294: Spire of Hakkar, Farraki Kris): how many ticks this proc adds - those before the end of the
+  -- fight, less the ones a leech still running on that target had left (a new one restarts it).
+  TR.leechTicks = function(p, st, ti)
+    local k, fit = 'l' .. (ti or 0), floor((dur - S.t) / p.every + 1e-6)
+    local left = st[k] and st[k] > S.t and -floor(-((st[k] - S.t) / p.every - 1e-6)) or 0
+    st[k] = S.t + p.ticks * p.every
+    return min(p.ticks, fit) - min(left, fit)
+  end
   -- areaCast (sim v224): an extra target of an area channel's cast; only an item with areaCastPerTarget rolls on it.
   -- aoe (sim v237): Rain of Fire's cast, on the boss and on each enemy in its area, priced on WL.AREA_CAST_S (1 s, below
   -- minCast; before: max(minCast, 0) = 1.5 s).
@@ -1102,7 +1133,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local x = IFX[i]
       local p, st = x.fx.proc, ifs[x.id]
       if p.kind == 'ppmCast' and not (S.t < st.icdUntil - EPS) and not (areaCast and not p.areaCastPerTarget)
-        and not (Rproc() >= p.procsPerMin * (aoe and WL.AREA_CAST_S or max(p.minCast, castT or 0)) / 60) then
+        and TR.itemRoll(p, castT, aoe) then
         st.icdUntil = S.t + p.icd
         if p.mana and p.mana ~= 0 then                       -- also when its hit is resisted (sim v224: Kindling Stave has none)
           local g = min(p.mana, stats.maxMana - S.mana)
@@ -1117,11 +1148,12 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
           if bp and bp.landP < 1 and Rvuln() >= bp.landP then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1
           else
             r.landed = r.landed + 1
-            local amt = (p.min + (p.max - p.min) * Rproc()) * trMult(p)   -- sim v224: x boss type (Kindling Stave: x3 against Plants)
+            local tk = p.ticks and TR.leechTicks(p, st, ti) or 1
+            local amt = tk * (p.min + (p.max - p.min) * Rproc()) * trMult(p)   -- sim v224: x boss type (Kindling Stave: x3 against Plants)
             local coe
             if ti > 1 then coe = xDebLeft(ti, 'coe') > 0 else coe = buff('coe') end
             if coe and COE_SCHOOLS[p.school] then amt = amt * (1 + coePct / 100) end
-            local crit = Rcrit() * 100 < stats.critPct + (HL.lowCrit and HL.lowCrit() or 0)
+            local crit = not p.ticks and Rcrit() * 100 < TR.itemCrit(ti)
             if crit then amt = amt * cb.critMultiplier end
             deal(key, amt, crit, false, ti > 1 and ti or nil)
             if p.rollsRev and TR.revRoll then TR.revRoll(crit) end   -- sim v292, as in trHit
@@ -1219,6 +1251,20 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       end
     end
   end
+  -- Sim v294 (the sim's trOnAreaHits): Rain of Fire's cast on an extra enemy in its area rolls the damage procs that roll once
+  -- per enemy (Prism of Duality, Scented Runewood Brooch, Left Tusk of Umbrinoth, Necropile Raiment 3). TR.H: any such proc.
+  for i = 1, NTRK do local p = TRK[i].fx.proc; if p and p.perTarget and p.kind == 'dmg' and WL.fxOn(cfg, p) then TR.H = true end end
+  TR.onAreaHits = function(key, ti)
+    for i = 1, NTRK do
+      local x = TRK[i]
+      local p, st = x.fx.proc, trs[x.slot]
+      if p and p.perTarget and p.kind == 'dmg' and WL.fxOn(cfg, p) and not (p.noRoll and p.noRoll[key])
+        and not (p.icd and S.t < st.icdUntil - EPS) and Rproc() * 100 < (procChancePct(p, key) or -1) then   -- icd: Prism's 100 ms, one proc a cast
+        if p.icd then st.icdUntil = S.t + p.icd end
+        trHit(x, p, ti)
+      end
+    end
+  end
   TR.onAreaCast = function(key)
     for i = 1, NTRK do
       local x = TRK[i]
@@ -1262,7 +1308,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
   end
   TR.shot = function(slot)                                      -- one shot of a summoned helper (Cannonball Runner)
-    for i = 1, NTRK do local x = TRK[i]; if x.slot == slot then trHit(x, x.fx.use); return end end
+    for i = 1, NTRK do local x = TRK[i]; if x.slot == slot then trHitAll(x, x.fx.use); return end end
   end
   -- Sim v224 (the sim's trSwing): one swing of a summoned fighter (Book of the Dead's Summoned Skeleton) - its own one-roll
   -- table (miss -> dodge -> glancing -> hit, never a crit), not your spell hit or crit; Physical, the boss's armor after
@@ -1322,7 +1368,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     cds['tr:' .. x.slot] = S.t + u.cd
     if u.duration then st.upTo = S.t + u.duration * (u.durZones and trMult({ zones = u.durZones }) or 1); st.n = 0 end   -- Golden Banana: longer in Forest areas
     local r = row('trinket:' .. x.id)
-    if u.kind == 'dmg' then r.casts = r.casts + 1; trHit(x, u) end
+    if u.kind == 'dmg' then r.casts = r.casts + 1; trHitAll(x, u) end
     if u.kind == 'dmgOver' then                                 -- Cannonball Runner: shots, one every u.every s
       r.casts = r.casts + 1                                     -- u.first (sim v222): when the first shot lands (default u.every)
       local f0 = u.first ~= nil and u.first or u.every
@@ -1579,12 +1625,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       return true
     end
     if s.kind == 'hybrid' or s.kind == 'direct' then
-      local amt = (s.base + s.coef * spNow(e)) * e.directMult * liveMultX(key, ti, false) * (eureka and eurekaMult(key, false) or 1)
+      local amt = (s.base + s.coef * spNow(e)) * e.directMult * liveMultX(key, ti, false) * op0Now(key, eureka)
       local execute = S.targetHpPct < executePct
-      -- Sim v230: Decimation's +3 / 6% damage at any boss health; only the Soul Fire buff needs the execute phase.
-      if (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and tv('decimation') ~= 0 then
-        amt = amt * addOp0(key, tv('decimation', 'dmgPct')); if execute then buffs.decimation = S.t + 10 end
-      end
+      -- Sim v230: Decimation's +3 / 6% damage at any boss health (op0Now above); only the Soul Fire buff needs the execute phase.
+      if execute and (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and tv('decimation') ~= 0 then buffs.decimation = S.t + 10 end
       amt = amt * vulnMult(s.school, ti, false, key)
       local cx = Rcrit() * 100
       local crit = CHC[key] or cx < e.critPct + (rev and TR.revPct or 0) + (TRX and TR.crit(key, ti) or 0) + (HL.lowCrit and HL.lowCrit() or 0)   -- Revelation on an extra target too
@@ -1682,13 +1726,10 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if s.kind == 'dot' then applyDot(key, makeSnap(castMult)); touchOfTheGrave(0, key); jowProc(false); return true end
     -- direct or hybrid
     local sp = spNow(e)
-    local amt = (s.base + s.coef * sp) * e.directMult * liveMult(key, false) * (eureka and eurekaMult(key, false) or 1)
+    local amt = (s.base + s.coef * sp) * e.directMult * liveMult(key, false) * op0Now(key, eureka)
     if key == 'incinerate' and dotLeft('immolate') > 0 then amt = amt * (1 + s.immolateBonusPct / 100) end
     local execute = S.targetHpPct < executePct
-    if (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and tv('decimation') ~= 0 then
-      amt = amt * addOp0(key, tv('decimation', 'dmgPct'))
-      if execute then buffs.decimation = S.t + 10 end   -- sim v230: the damage at any boss health, the Soul Fire buff only below the execute line
-    end
+    if execute and (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and tv('decimation') ~= 0 then buffs.decimation = S.t + 10 end   -- sim v230: its damage (op0Now above) at any boss health, the Soul Fire buff only below the execute line
     if DM.DRG and s.school == 'fire' then amt = amt + DM.fbAdd(s.coef) end   -- sim v250: Flame Buffet's stacks on the boss
     amt = amt * vulnMult(s.school, nil, false, key)
     local cx = Rcrit() * 100
@@ -1727,6 +1768,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local pb = P.mana
       P.mana = min(P.maxMana, P.mana + JOW.mana)
       res.petManaFromJow = (res.petManaFromJow or 0) + (P.mana - pb)
+      DM.petWake()
       return
     end
     local before = S.mana
@@ -1770,14 +1812,17 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         local xg = x.noGcd and 0 or cb.minGcd                       -- sim v248: the Sapper is off the GCD
         r.casts = r.casts + 1; r.castTime = r.castTime + xg
         if xg ~= 0 then S.busyUntil = S.t; S.gcdReady = S.t + xg end
-        if Rhit() * 100 >= stats.hitPct then r.misses = r.misses + 1
-        else
-          r.landed = r.landed + 1
-          local amt = x.min + (x.max - x.min) * Rproc()
-          if buff('coe') then amt = amt * (1 + coePct / 100) end
-          local crit = Rcrit() * 100 < cfg.gear.critPct
-          if crit then amt = amt * cb.critMultiplier end
-          deal(key, amt, crit, false)
+        for ti = 1, NT do                                           -- sim v294: every enemy of the fight, each with its own rolls (before: the boss only)
+          if Rhit() * 100 >= stats.hitPct then r.misses = r.misses + 1
+          else
+            r.landed = r.landed + 1
+            local amt, coe = x.min + (x.max - x.min) * Rproc(), nil
+            if ti > 1 then coe = xDebLeft(ti, 'coe') > 0 else coe = buff('coe') end
+            if coe then amt = amt * (1 + coePct / 100) end
+            local crit = Rcrit() * 100 < cfg.gear.critPct
+            if crit then amt = amt * cb.critMultiplier end
+            deal(key, amt, crit, false, ti > 1 and ti or nil)
+          end
         end
         if xg ~= 0 then                                             -- no GCD: the decision goes on at the same moment
           scheduleDecide(S.gcdReady)
@@ -1901,7 +1946,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local e = tbl[key]
     if e.nf ~= nil then local x = buffs.shadowTrance; if x ~= nil and x > S.t + EPS then e = e.nf end end
     local c = e.cost
-    if EUREKA and eurekaAt(key, finishesAt(key)) then c = c * (1 - EUREKA.costRedPct / 100) end
+    if EUREKA and eurekaAt(key, finishesAt(key)) then local red = e.costRed or 0; c = c * ((1 - red - EUREKA.costRedPct / 100) / (1 - red)) end   -- sim v294: Eureka!'s and Cataclysm's cuts add (0.80 x the base cost)
     if TRX and c > 0 then c = max(0, c - TR.costRed()) end      -- Burst of Knowledge
     return c
   end
@@ -1910,7 +1955,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local cd, e = racialCd, tbl[key]
     if e.nf ~= nil then local x = buffs.shadowTrance; if x ~= nil and x > S.t + EPS then e = e.nf end end
     local c = e.cost
-    if cd and cd.costRedPct and (buff('eureka') or ready('racial')) then c = c * (1 - cd.costRedPct / 100) end
+    if cd and cd.costRedPct and (buff('eureka') or ready('racial')) then local red = e.costRed or 0; c = c * ((1 - red - cd.costRedPct / 100) / (1 - red)) end
+    if TRX and c > 0 then c = max(0, c - TR.costRed()) end      -- sim v294: as effectiveCost
     return c
   end
   local function minManaCheck() if S.mana < res.minMana then res.minMana = S.mana end end
@@ -1955,7 +2001,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
         r.misses = r.misses + 1
         if chRes then r.resisted = (r.resisted or 0) + 1 end
         if fromTL then TL.turn = true end
-        S.busyUntil = S.t; S.gcdReady = S.t + gcdT; scheduleDecide(S.gcdReady)
+        S.busyUntil = S.t; S.gcdReady = S.t + gcdT; r.castTime = r.castTime + gcdT; scheduleDecide(S.gcdReady)   -- sim v294: the miss costs its global cooldown
         return
       end
       r.landed = r.landed + 1
@@ -1965,6 +2011,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if not s.castOnSelf then
         if #IFX > 0 then TR.itemOnLand(0, 0, false, s.aoe) end   -- on cast (a channel prices as an instant; sim v237: Rain of Fire's on 1 s), not on its ticks
         if #IFX > 0 and s.aoe then for ati = 2, S.multiTargets do TR.itemOnLand(ati, 0, true, true) end end   -- sim v224: Rain of Fire's cast on each enemy in its area (Kindling Stave)
+        if TR.H and s.aoe then for ati = 2, S.multiTargets do TR.onAreaHits(key, ati) end end   -- sim v294: a damage proc that rolls on each enemy (Prism of Duality)
         if TR.A and s.aoe then for ati = 2, S.multiTargets do TR.onAreaCast(key) end end   -- sim v230: Draconic Infused Emblem once more per extra enemy
         touchOfTheGrave(0, key)
         jowProc(false)
@@ -2014,6 +2061,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if moving then res.movingTaps = (res.movingTaps or 0) + 1 end
     if P and tv('demonicEnergies') ~= 0 then
       petRegen(); P.mana = min(P.maxMana, P.mana + (S.mana - before) * tv('demonicEnergies', 'tapPct') / 100)
+      DM.petWake()
     end
     scheduleDecide(S.gcdReady)
   end
@@ -2106,7 +2154,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- true = your spell crit. melee: its own melee crit.
   local PCRIT = cfg.petCrit or { fromOwner = true, ownMeleePct = 0, ownSpellPct = 0 }
   local function petCritPct(melee)
-    if PCRIT.fromOwner then return stats.critPct end
+    -- Sim v294: your temporary crit reaches it too - not a debuff for your spells on the target (ti 2), nor crit of one kind of spell.
+    if PCRIT.fromOwner then return stats.critPct + (TRX and TR.crit(nil, 2) or 0) end
     return (melee and PCRIT.ownMeleePct or PCRIT.ownSpellPct) + (stats.gearCritPct or 0)
   end
   -- A demon's spell against the boss's resistance after Curse of the Elements (no Spell Pierce / Penetration of yours;
@@ -2134,7 +2183,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local db, school = cfg.demonicBrand, build.pet == 'imp' and 'fire' or 'shadow'
     local m = petMult(school)
     -- Sim v237: Blood Fury multiplies the Shadow-only part as well (before: warlockSpNow() + Shadow spell power unscaled)
-    local bsp = stats.sp + (stats.schoolSp.shadow or 0) + potSp() + (TRX and TR.sp(nil) or 0)
+    local bsp = stats.sp + (stats.schoolSp.shadow or 0) + potSp() + (TRX and TR.sp(SC_SHADOW) or 0)   -- sim v294: a trinket's Shadow-only spell power too
     if FURY and buff('bloodFury') then bsp = bsp * (1 + FURY / 100) end
     if DM.DRG and school == 'fire' then bsp = bsp + DM.drgStacks() * DM.FBK end   -- sim v250: Flame Buffet's stacks count as spell power of its school
     local amt = ((db.baseMin + db.baseMax) / 2 + db.shadowSpCoef * bsp) * m
@@ -2147,7 +2196,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if not key then key = 'pet:' .. sp.key; sp.rowKey = key end
     local r = bySpell[key] or row(key)
     r.casts = r.casts + 1
-    if Rpet() * 100 >= stats.hitPct and not CHH[key] then r.misses = r.misses + 1; return end
+    if Rpet() * 100 >= (TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return end
     local ppr = petRes(sp.school, sp.key)                       -- the boss's resistance, none of your Pierce
     if ppr.landP < 1 and not CHH[key] and Rpet() >= ppr.landP then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return end   -- Firebolt is binary
     r.landed = r.landed + 1
@@ -2163,6 +2212,20 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     deal(key, amt, crit, false)
     brandProc()
   end
+  -- Sim v294: a demon out of mana waits for its regeneration, and mana that comes meanwhile (your Life Tap with Demonic Energies,
+  -- Judgement of Wisdom) shortens the wait.
+  DM.petSleep = function(cost, wait)
+    res.petOomTime = res.petOomTime + min(wait, dur - S.t)
+    P.oomEv = { seq = 0, t = S.t + wait, o = 2, type = 'petAct', gen = P.gen }; P.oomCost = cost; push(P.oomEv)
+  end
+  DM.petWake = function()
+    local o = P.oomEv
+    if not o or o.gen ~= P.gen or not (o.t > S.t + EPS) then return end
+    local wait = P.mana + 1e-6 >= P.oomCost and 0 or P.regen > 0 and (P.oomCost - P.mana) / P.regen or dur
+    if not (S.t + wait < o.t - EPS) then return end
+    res.petOomTime = res.petOomTime - (min(o.t, dur) - min(S.t, dur))
+    o.gen = -1; DM.petSleep(P.oomCost, wait)                    -- gen -1: the old event does nothing
+  end
   petAct = function()
     if not P or not P.c.spell or S.t >= dur - EPS then return end
     petRegen()
@@ -2172,8 +2235,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if hasCd and P.lashReady > S.t + EPS then push({ seq = 0, t = P.lashReady, o = 2, type = 'petAct', gen = P.gen }); return end
     if P.mana + 1e-6 < sp.cost then
       local wait = P.regen > 0 and max(0.1, (sp.cost - P.mana) / P.regen) or dur   -- its own regen (with Pimgib's Collar)
-      res.petOomTime = res.petOomTime + min(wait, dur - S.t)
-      push({ seq = 0, t = S.t + wait, o = 2, type = 'petAct', gen = P.gen }); return
+      DM.petSleep(sp.cost, wait); return
     end
     P.mana = P.mana - sp.cost
     if hasCd then P.lashReady = S.t + sp.cd end
@@ -2189,7 +2251,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local function petMeleeAttack(rk, roll)       -- one swing; true if it landed
     local m, r, tb = P.c.melee, bySpell[rk] or row(rk), cb.petMelee
     r.casts = r.casts + 1
-    local hitBonus = WL.petMeleeHit(stats, cb)       -- her melee hit: 8/17 of your spell hit, all of it counts
+    local hitBonus = WL.petMeleeHit(stats, cb) + (TRX and TR.hitPct() * (tb.hitFromSpell ~= nil and tb.hitFromSpell or 1) or 0)   -- sim v294: + temporary hit; her melee hit: 8/17 of your spell hit, all of it counts
     local miss, dodge = max(0, tb.missPct - hitBonus), tb.dodgePct
     local critCh = max(0, (m.critPct or 0) + (m.inheritSpellCrit and petCritPct(true) or 0) - tb.critSuppressionPct)   -- the demon's crit (cfg.petCrit)
     if CHH[rk] then miss = 0; dodge = 0 end                   -- cheat mode: every swing lands (glancing blows stay)
@@ -2232,8 +2294,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       petRegen()
       if P.mana < FS.cost then                                    -- waits for the mana, as for a Firebolt
         local w = P.regen > 0 and max(0.1, (FS.cost - P.mana) / P.regen) or dur
-        res.petOomTime = res.petOomTime + min(w, dur - S.t)
-        push({ seq = 0, t = S.t + w, o = 2, type = 'petAct', gen = P.gen }); return true
+        DM.petSleep(FS.cost, w); return true
       end
       P.mana = P.mana - FS.cost; P.fsUntil = S.t + FS.duration
       res.fireShieldCasts = (res.fireShieldCasts or 0) + 1        -- casts in the fight (the one before the pull not counted)
@@ -2561,7 +2622,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     else
       amt = (s.base + s.coef * spNow(e)) * e.directMult * lmult(key, ti, false)
       if key == 'incinerate' and not noImmolate and dotLeft('immolate') > 0 then amt = amt * (1 + s.immolateBonusPct / 100) end
-      if (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and tv('decimation') ~= 0 then amt = amt * addOp0(key, tv('decimation', 'dmgPct')) end   -- at any health (sim v230)
+      amt = amt * op0Now(key, false)                       -- Decimation, at any health (sim v230)
     end
     return hitChance(key, ti) * amt * expVuln(s.school, ti, s.kind == 'channel', key) * expCrit(e.critPct, e.critMult)
   end
@@ -2800,7 +2861,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if TL and not c.tl and TL.i + TL.hold <= #TL.list and TL.list[TL.i + TL.hold].t <= S.t + EPS then   -- + hold: sim v289
       S.channel = nil; res.clipped = res.clipped + 1
       local r = row(ev.key); r.castTime = r.castTime - (c.finish - S.t)
-      S.busyUntil = S.t; scheduleDecide(S.t); return
+      S.busyUntil = S.t; scheduleDecide(max(S.t, S.gcdReady)); return   -- sim v294: not before the channel's own global cooldown is over
     end
     -- Clip the channel when something higher in the priority list is ready (and the GCD allows it).
     if c.clipAt ~= nil then return end                     -- the clip is already on its way (chanClip)

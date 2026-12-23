@@ -4,7 +4,7 @@ if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads 
 WL.EXPECTED = { fights = {
   { build = "demo_pact_succ_sb", race = "human", i = 0, total = 131909.08432892058 },
   { build = "demo_pact_succ_sb", race = "orc", i = 1, total = 129499.31294366455 },
-  { build = "demo_pact_fire", race = "gnome", i = 0, total = 133320.2132002117 },
+  { build = "demo_pact_fire", race = "gnome", i = 0, total = 133303.0619950879 },
   { build = "demo_pact_fire", race = "undead", i = 1, total = 130979.84624207678 },
   { build = "destro_incin_succ", race = "orc", i = 0, total = 124880.05942230216 },
   { build = "destro_incin_succ", race = "troll", i = 1, total = 124692.62617426134 },

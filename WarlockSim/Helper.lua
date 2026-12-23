@@ -101,12 +101,14 @@ function H.context()
   end
   local cfg = WL.characterConfig()
   cfg.fight.targets = 1; cfg.fight.multiDot = false            -- one boss
+  local useDist = WL.fightDistance(cfg)                         -- Raid setup's distance: only for on-use items with a range of their own (Cloak of Fire)
   cfg.fight.distance = 0                                        -- sim v249: the game does not tell how far you stand; every spell reaches (the game refuses one that does not)
   local race = WL.raceKey()
   local stats = WL.computeStats(build, race, cfg)
   local tbl = WL.buildSpellTable(build, stats, cfg)
   local C = { build = build, tpl = tpl, cfg = cfg, race = race, stats = stats, tbl = tbl, SPELLS = WL.spellsFor(cfg, build),   -- at the build's spell ranks
               title = tpl.short or tpl.key, haste = (1 + stats.hastePct / 100) * (stats.speedMult or 1), byId = {}, byName = {}, items = {} }
+  C.useDist = useDist
   C.rot = WL.effectiveRotation(build, cfg)
   C.acts = {}
   for i = 1, #C.rot do C.acts[i] = WL.actionOf(C.rot[i], build) end
@@ -597,7 +599,8 @@ function H.extras(C, P, S, key, idx)
     local x = C.trinkets[i]
     local u = x.fx.use
     local pol = ((C.cfg.options.trinketUse or {})[x.slot]) or 'cds'
-    if u and u.kind ~= 'mana' and pol ~= 'never' and not WL.itemSummonOff(C.cfg, u) and not ((P.cds['tr:' .. x.slot] or 0) > P.t + EPS) then   -- a summon: only with Count item summons on, as the sim
+    if u and u.kind ~= 'mana' and pol ~= 'never' and not WL.itemSummonOff(C.cfg, u) and WL.fxOn(C.cfg, u) and not (u.range and (C.useDist or 0) > 0 and u.range < C.useDist)
+      and not ((P.cds['tr:' .. x.slot] or 0) > P.t + EPS) then   -- as the sim: a summon only with Count item summons on, nothing out of its reach at Raid setup's distance
       local ok = pol == 'ready' or (pol == 'cds' and may(u.cd, u.duration)) or (pol == 'execute' and S.targetHpPct < C.cfg.fight.executePct)
       if ok then out[#out + 1] = { item = x.id, label = x.fx.name } end
     end
@@ -975,8 +978,9 @@ function H.readGame(C, F, now)
   end
   for i = 1, #C.trinkets do
     local x = C.trinkets[i]
-    local inv = (x.slot == 'trinket1' and 13) or (x.slot == 'offHand' and 17) or 14   -- an on-use off hand (Book of the Dead) as a trinket
-    local st, d = call(GetInventoryItemCooldown, 'player', inv)
+    local inv = WL.useSlotInv(x.slot)                           -- a trinket, or other worn gear with a use (Book of the Dead, Cloak of Fire)
+    local st, d
+    if inv then st, d = call(GetInventoryItemCooldown, 'player', inv) end
     if type(st) == 'number' and type(d) == 'number' then F.cds['tr:' .. x.slot] = (st > 0 and d > 1.5) and st + d - F.t0 or nil end
   end
   -- your spells' own cooldowns (Death Coil, Shadowburn, Conflagrate, Soul Fire, the racial), where the game shows them; the

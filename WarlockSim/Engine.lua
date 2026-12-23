@@ -587,7 +587,7 @@ function WL.buildSpellTable(build, stats, cfg)
       e.reach = WL.reachOf(e.range, e.radius)               -- sim v249: with fight.distance set, a spell that does not reach is not cast
 
       e.cost = s.cost or 0
-      if s.tree == 'destruction' and tv('cataclysm') ~= 0 then e.cost = e.cost * (1 - tv('cataclysm', 'costRedPct') / 100) end
+      if s.tree == 'destruction' and tv('cataclysm') ~= 0 then e.costRed = tv('cataclysm', 'costRedPct') / 100; e.cost = e.cost * (1 - e.costRed) end   -- costRed: Eureka!'s 10% adds to it (sim v294)
 
       e.sp = stats.sp + (stats.schoolSp[s.school] or 0)
       e.school = s.school                                     -- school-only trinket spell power (Frozen Heart)
@@ -1030,7 +1030,7 @@ function WL.procChancePct(p, s, castT)
   return p.ppm * max(p.minCast, castT or 0) / 60 * 100
 end
 -- The trinkets in the two trinket slots that have an effect: { { slot, id, fx } }. Sim v224: then the other worn items
--- with an on-use effect (WL.ITEM_FX use: Book of the Dead), slot = their slot ('offHand'; options.trinketUse.offHand).
+-- with an on-use effect (WL.ITEM_FX use: Book of the Dead, since v294 also a head, chest, back and main hand), slot = their slot (options.trinketUse[slot]).
 function WL.equippedTrinkets(cfg)
   local gb = cfg and cfg.gearBuilder
   if type(gb) ~= 'table' or not gb.on or type(gb.slots) ~= 'table' then return {} end

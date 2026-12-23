@@ -514,6 +514,27 @@ do
   n = n + 1
   if #WL.equippedTrinkets({ gearBuilder = { on = true, slots = { mainHand = { custom = { id = 2, slot = 'twoHand' } }, offHand = { id = 13353 } } } }) ~= 0 then bad[#bad + 1] = 'Book of the Dead under a two-hander' end
 end
+-- sim v294: on-use gear in other slots (Gigaflux Reactivator, Robes of Insight, Energy Cloak, Eluvi'tor): each in its slot, with an inventory slot
+-- for its cooldown, named once
+do
+  local gear = { head = { 1, 9492 }, chest = { 5, 940 }, back = { 15, 9397 }, mainHand = { 16, 284042 } }
+  for slot, g in pairs(gear) do
+    local worn = { mainHand = g[1] == 16 and g[2] or 1, items = { [16] = 1, [g[1]] = g[2] } }
+    local gb = WL.wornGearBuilder(worn)
+    local t, names = gb and WL.equippedTrinkets({ gearBuilder = gb }) or {}, WL.wornEffectNames(worn)
+    n = n + 3
+    if #t ~= 1 or t[1].slot ~= slot or t[1].id ~= g[2] then bad[#bad + 1] = 'on-use gear on ' .. slot .. ': ' .. #t end
+    if WL.useSlotInv(slot) ~= g[1] then bad[#bad + 1] = 'inventory slot of ' .. slot .. ': ' .. tostring(WL.useSlotInv(slot)) end
+    if #names ~= 1 or names[1] ~= WL.ITEM_FX[g[2]].name then bad[#bad + 1] = slot .. ' named: ' .. table.concat(names, ', ') end
+  end
+  for yards, want in pairs({ [0] = 'played', [10] = 'played', [20] = 'stats only' }) do   -- Cloak of Fire reaches 10 yd
+    local t = WL.fxCountedText(WL.ITEM_FX[14134], { fight = { distance = yards } })
+    n = n + 1; if not t:find(want, 1, true) then bad[#bad + 1] = 'Cloak of Fire at ' .. yards .. ' yd: ' .. t end
+  end
+  for id, fx in pairs(WL.ITEM_FX) do                           -- every on-use item the sim lists has a slot the addon can look at
+    n = n + 1; if fx.use and not WL.useSlotInv(fx.slot) then bad[#bad + 1] = 'no inventory slot for the use of ' .. fx.name .. ' (' .. tostring(fx.slot) .. ')' end
+  end
+end
 -- consumables on you: those of state.consumables are taken off and come back as the sim's own (Elixir of the Owl, of Sages, of the Mongoose
 -- with their one crit bonus, Arcane Intellect over the Owl's Intellect); any other stays in the numbers
 do

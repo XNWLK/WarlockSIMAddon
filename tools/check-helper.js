@@ -192,6 +192,28 @@ function racialPlan(build, race, spellId, opt) {
   if (idle.idle !== 'baneOfAgony' || idle.done !== 'baneOfAgony' || idle.just !== 'baneOfAgony' || / cut/.test(idle.wrack)) fail('free to recast early: ' + JSON.stringify(idle));
   if (bad === before) console.log('ok   waiting for Bane of Doom, per cooldown: ' + r.n + ' cases; free to recast early when nothing runs');
 }
+// sim v294: on-use gear in other slots: its cooldown is read from its own inventory slot; nothing out of its reach or without effect is shown
+{
+  const before = bad;
+  reset({ build: 'wrack_ds', race: 'orc', set: { auto: false, length: 180, raidDps: 3500 } });
+  step({ dt: 0.2 }); step({ dt: 0.1, pull: true }); step({ dt: 1 });
+  const r = JSON.parse(lua(`local W, H = WLX, WLX.helper; local F, C = assert(H.F), H.ctx; local fx, o = W.ITEM_FX, {}
+    C.trinkets = { { slot = 'trinket1', id = 1, fx = { use = {} } }, { slot = 'trinket2', id = 2, fx = { use = {} } }, { slot = 'back', id = 14134, fx = fx[14134] }, { slot = 'head', id = 9492, fx = fx[9492] },
+      { slot = 'chest', id = 940, fx = fx[940] }, { slot = 'mainHand', id = 284042, fx = fx[284042] }, { slot = 'offHand', id = 13353, fx = fx[13353] } }
+    local get = GetInventoryItemCooldown; GetInventoryItemCooldown = function(_, inv) return GetTime(), 100 + inv, 1 end
+    H.readGame(C, F, GetTime()); GetInventoryItemCooldown = get
+    for _, x in ipairs(C.trinkets) do o[x.slot] = math.floor(F.cds['tr:' .. x.slot] + F.t0 - GetTime() - 100 + 0.5) end
+    local function shown(yards)                             -- the way the game does it: Raid setup's distance, then the context is made
+      W.cfg.fight.distance = yards; local tr = C.trinkets; C = assert(H.context()); C.trinkets = tr; C.cfg.options.trinketUse = { back = 'ready', head = 'ready', chest = 'never', mainHand = 'never', offHand = 'never', trinket1 = 'never', trinket2 = 'never' }
+      F.cds = {}; F.mana = C.stats.maxMana; local S = H.newS(C, F); H.sync(S, F); local l = {}
+      for _, x in ipairs(H.extras(C, F, S, 'wrack', nil)) do if x.item then l[#l + 1] = x.item end end
+      return table.concat(l, ',') end
+    o.near, o.far, o.none = shown(5), shown(20), shown(0); W.cfg.fight.distance = 0; return W.jsonEncode(o)`));
+  const want = { trinket1: 13, trinket2: 14, back: 15, head: 1, chest: 5, mainHand: 16, offHand: 17 };
+  Object.keys(want).forEach(k => { if (r[k] !== want[k]) fail('cooldown of ' + k + ' read from slot ' + r[k]); });
+  if (!/14134/.test(r.near) || !/14134/.test(r.none) || !/9492/.test(r.near) || /14134/.test(r.far) || !/9492/.test(r.far)) fail('on-use gear shown: near ' + r.near + ', far ' + r.far);
+  if (bad === before) console.log('ok   on-use gear in every slot: its own cooldown, only within its reach');
+}
 // sim v237: Curse of the Elements is cast again with 3 s or less left (before: once it had fallen off); and with "When Bane of
 // Doom explodes", when the explosion falls in the global cooldown of a Life Tap or a curse (before the end of the fight),
 // the cooldowns are used right before that Life Tap / curse, not just after it. Eureka! still waits for a filler.

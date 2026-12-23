@@ -366,7 +366,10 @@ function WL.encodeBuild(b)
     o.aw = {}
     for k, w in pairs(b.actWhen) do o.aw[k] = condJson(w) end
   end
-  if type(b.gearOf) == 'string' and b.gearOf ~= '' then o.g = b.gearOf end   -- sim v232: whose Pre-BiS gear list (kept for the website)
+  if type(b.gearOf) == 'string' and b.gearOf ~= '' then o.g = b.gearOf   -- sim v232: whose Pre-BiS gear list (kept for the website)
+  elseif not b.custom and b.key then                          -- sim v294: a built-in build's own code names its own list
+    for i = 1, #WL.BUILDS do if WL.BUILDS[i].key == b.key then o.g = b.key; break end end
+  end
   local rk = WL.cleanRanks(b.ranks)                           -- sim v238: spell ranks
   if rk then o.rk = rk end
   return WL.BUILD_CODE_PREFIX .. WL.base64Encode(WL.jsonEncode(o))

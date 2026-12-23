@@ -3,6 +3,27 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.21.3
+
+The fixes from a full check of the website's sim. The builds' DPS changes by less than 1. A /reload is enough after updating.
+
+**New**
+- Eight more items do what their tooltip says: Spire of Hakkar, Farraki Kris, Searing Dagger, Electromagnetic Gigaflux
+  Reactivator, Cloak of Fire, Energy Cloak, Robes of Insight and Eluvi'tor. The helper bar shows the ones you can use, and
+  "Trinkets" in Raid setup decides when.
+- Four pieces of Champion's or Lieutenant Commander's Dreadgear or Threads make Immolate 0.2 seconds faster.
+
+**Fixed**
+- Gnome: Eureka! and Decimation add up instead of multiplying. Eureka!'s and Cataclysm's mana savings add up too.
+- Your demon gets your temporary hit and crit (Eye of the Beast, Weakness Analyzer).
+- Several enemies: bombs and area trinkets hit all of them, and Rain of Fire's cast can trigger Prism of Duality on each.
+- Hits from items use your temporary crit. Demonic Brand gets Shadow-only spell power from trinkets. Blessing of Kings raises
+  the Spirit from trinkets.
+- A demon out of mana attacks again as soon as Life Tap or Judgement of Wisdom has given it enough.
+- A build's fight timeline no longer cuts a channel inside its global cooldown.
+- The helper bar and the item panel know that Cloak of Fire and Everlook Pathcarver only reach a few yards: with a larger
+  "Distance to the boss" in Raid setup they are not used.
+
 ## v0.21.2
 
 New numbers from combat logs for Revelation, Insight and Prism of Duality. A /reload is enough after updating.

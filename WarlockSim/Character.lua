@@ -406,6 +406,15 @@ WL.FX_SLOTS = { [13] = 'trinket1', [14] = 'trinket2', [16] = 'mainHand', [17] = 
 -- the neck, Footwraps of the Fallen Watch on the feet, are found by that name).
 WL.INV_SLOT_KEYS = { [1] = 'head', [2] = 'neck', [3] = 'shoulder', [4] = 'shirt', [5] = 'chest', [6] = 'waist', [7] = 'legs', [8] = 'feet', [9] = 'wrist',
   [10] = 'hands', [11] = 'finger1', [12] = 'finger2', [15] = 'back', [18] = 'ranged', [19] = 'tabard' }
+-- The inventory slot of a worn on-use item the fight plays (its slot name), and the choice when to use them (options.trinketUse) for every
+-- slot that can hold one: the trinkets, an off hand (Book of the Dead), since sim v294 a head, chest, back and main hand.
+local USE_INV = { trinket1 = 13, trinket2 = 14, offHand = 17, mainHand = 16, head = 1, chest = 5, back = 15 }
+function WL.useSlotInv(slot) return USE_INV[slot] end
+function WL.setTrinketUse(cfg, v)
+  local t = {}
+  for k in pairs(USE_INV) do t[k] = v end
+  cfg.options.trinketUse = t
+end
 -- The pieces of a set are counted from gearBuilder.sets (slots like gearBuilder.slots) when it is there: an item sim plays
 -- the new item with its own effect and your sets as they were (ItemUI.lua, "Item" beside "Set bonus").
 local function setsFrom(cfg)
@@ -492,6 +501,9 @@ function WL.fxCountedText(fx, cfg)
         (d and ('; it would add about ' .. d .. ' DPS in a 3 minute fight') or '')
     end
     return 'what it does is played in the fight (its ' .. u.summon .. ': Count item summons is on, Raid setup)'
+  end
+  if u and u.range and not fx.proc and not fx.equip and cfg and not WL.inReach(cfg, u.range) then   -- Cloak of Fire, Everlook Pathcarver
+    return 'its stats only: its use reaches ' .. u.range .. ' yd, and you stand farther away (Distance to the boss, Raid setup)'
   end
   local t = 'what it does is played in the fight'
   if (p.onlyVs or p == fx.equip) and type(p.vs) == 'table' then   -- sim v251: an equip bonus with vs counts only against those too

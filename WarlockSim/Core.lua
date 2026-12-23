@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.21.2'
+WL.VERSION = '0.21.3'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -72,6 +72,14 @@ local function initDB()
   WL.db = db
   WL.cfg = WL.newConfig()
   if type(db.settings) == 'table' then pcall(WL.applySettings, WL.cfg, copy(db.settings)) end
+  -- One choice for every worn on-use item (sim v294: a head, chest, back and main hand too): settings saved before hold only the
+  -- trinkets (and the off hand). Moved over once; a website code opened afterwards stays as it is.
+  local tu = WL.cfg.options.trinketUse
+  if db.options.useSlots ~= 1 and type(tu) == 'table' and tu.trinket1 and tu.trinket1 == tu.trinket2 and (tu.offHand or tu.trinket1) == tu.trinket1 
+    and not (tu.head or tu.chest or tu.back or tu.mainHand) and tu.trinket1 ~= 'cds' then
+    WL.setTrinketUse(WL.cfg, tu.trinket1)
+  end
+  db.options.useSlots = 1
   -- Count item summons (sim v257) is off by default. A website code from before it opens with it on (it counted the summons
   -- then), but settings saved here before it had no say in it: they get the default. Saved again, they hold it.
   if type(db.settings) == 'table' and type(db.settings.itemSummons) ~= 'boolean' then WL.cfg.itemSummons = WL.DEFAULT_CONFIG.itemSummons end

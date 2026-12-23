@@ -220,6 +220,18 @@ for (const gm of ['p1Bis', 'preBis', 'maxBis']) {
   });
 }
 
+// sim v294: a built-in build's own code names its own gear list, on both sides; one of your own names none
+WL.BUILDS.filter(b => !b.custom && WL.BUILDS.some(x => x.key === b.key)).forEach(b => {
+  const own = !!(WL.gearListsFor && WL.gearListsFor('p1Bis') && WL.gearListsFor('p1Bis')[b.key]);
+  const inAddon = host.eval('return WLX.BUILD_BY_KEY[' + q(b.key) + '] ~= nil') === 'true' || host.eval('return WLX.BUILD_BY_KEY[' + q(b.key) + '] and 1 or 0') == 1;
+  if (!inAddon) return;
+  const page = WL.decodeBuild(WL.encodeBuild(b)).gearOf, addon = WL.decodeBuild(host.eval('return WLX.encodeBuild(WLX.BUILD_BY_KEY[' + q(b.key) + '])')).gearOf;
+  n += 2;
+  if (own && (page !== b.key || addon !== b.key)) throw new Error('gear list of ' + b.key + ': page ' + page + ', addon ' + addon);
+  const mine = WL.decodeBuild(host.eval('local b = WLX.copy(WLX.BUILD_BY_KEY[' + q(b.key) + ']); b.key, b.custom = "mine", true; return WLX.encodeBuild(b)')).gearOf;
+  if (mine) throw new Error('a build of your own names a gear list: ' + mine);
+});
+
 // sim v238: a build's spell ranks (build.ranks, "rk" in the code): page -> addon -> page, the same cleaning on both sides,
 // a code without them has none, and the addon's own code with ranks reads on the page
 {

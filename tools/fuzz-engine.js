@@ -135,7 +135,7 @@ function makeSettings() {                                   // [path, value] cha
     for (let i = int(0, 4); i > 0; i--) { const id = pick(ITEMS), s = WL.ITEM_FX[id].slot; slots[s === 'finger' ? pick(['finger1', 'finger2']) : s] = { id: +id }; }
     if (chance(0.5)) WL.SET_FX[pick(SETS)].pieces.slice(0, int(1, 8)).forEach((id, i) => { slots[SET_SLOTS[i]] = { id }; });
     if (chance(0.5)) enchants.mainHand = { id: +pick(ENCHANTS) };
-    ['trinket1', 'trinket2', 'offHand'].forEach(s => { if (chance(0.4)) use[s] = pick(['ready', 'execute', 'never', 'cds']); });
+    ['trinket1', 'trinket2', 'offHand', 'mainHand', 'head', 'chest', 'back'].forEach(s => { if (chance(0.4)) use[s] = pick(['ready', 'execute', 'never', 'cds']); });
     patch.push(['gearBuilder', { on: true, slots, enchants }], ['options.trinketUse', use]);
   }
   if (chance(0.15)) {
