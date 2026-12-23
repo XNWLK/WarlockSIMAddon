@@ -514,6 +514,22 @@ do
   n = n + 1
   if #WL.equippedTrinkets({ gearBuilder = { on = true, slots = { mainHand = { custom = { id = 2, slot = 'twoHand' } }, offHand = { id = 13353 } } } }) ~= 0 then bad[#bad + 1] = 'Book of the Dead under a two-hander' end
 end
+-- sim v296: several boss types and zones at once (the cases of the sim's test-round394.js)
+do
+  local function f(b, z) return { fight = { bossType = b, zone = z } } end
+  local function is(got, want, what) n = n + 1; if got ~= want then bad[#bad + 1] = 'v296 ' .. what .. ': ' .. tostring(got) .. ', not ' .. tostring(want) end end
+  local two, z = f('undead,satyr'), f(nil, 'haunted,wasteland')
+  for k, want in pairs({ undead = true, satyr = true, demon = true, dragonkin = false, [''] = false }) do is(WL.bossIs(two, k), want, 'bossIs ' .. k) end
+  is(WL.bossIs(f('demon'), 'satyr'), false, 'a Demon is no Satyr'); is(WL.bossIs(f(''), 'demon'), false, 'not set'); is(WL.bossIs({}, 'demon'), false, 'no fight')
+  is(WL.fxMult(two, { vs = { undead = 2, demon = 3 } }), 3, 'raised once, by the larger'); is(WL.fxMult(two, { vs = { dragonkin = 2 }, onlyVs = true }), 0, 'only against another kind')
+  is(WL.fxMult(z, { zones = { haunted = 2, wasteland = 2 } }), 2, 'doubled in both areas'); is(WL.fxMult(f(nil, 'forest,snowy'), { zones = { snowy = 0.5 } }), 0.5, 'halved in one')
+  is(WL.fxMult(f(nil, 'forest,snowy'), { zones = { snowy = 0.5, forest = 2 } }), 1, 'doubled in one, halved in the other')
+  is(WL.fxHolds(z, { zones = { wasteland = 1 } }), true, 'holds in one of them'); is(WL.fxHolds(z, { zones = { snowy = 1 } }), false, 'holds in none')
+  is(WL.fxHolds(two, { vs = { demon = 1 } }), true, 'holds against one of them'); is(WL.fxHolds(two, { vs = { beast = 1 } }), false, 'holds against none')
+  local v = WL.kindToggle(WL.BOSS_TYPES, WL.kindToggle(WL.BOSS_TYPES, '', 'undead'), 'demon')
+  is(v, 'demon,undead', 'ticked, in the order of the list'); is(WL.kindToggle(WL.BOSS_TYPES, v, 'demon'), 'undead', 'unticked'); is(WL.kindToggle(WL.BOSS_TYPES, v, ''), '', 'Not set')
+  is(table.concat(WL.kindNames(WL.ZONE_TYPES, 'snowy,forest'), ' + '), 'Forest / Grassland + Snowy', 'names')
+end
 -- sim v294: on-use gear in other slots (Gigaflux Reactivator, Robes of Insight, Energy Cloak, Eluvi'tor): each in its slot, with an inventory slot
 -- for its cooldown, named once
 do

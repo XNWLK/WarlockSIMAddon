@@ -1161,18 +1161,45 @@ function WL.equippedSetFx(cfg)
   end
   return out
 end
--- The fight's boss type and zone (cfg.fight.bossType / zone, '' = not set): only trinket effects depend on them.
--- A kind of enemy counts as its creature type too (WL.BOSS_TYPES[].is: a satyr is a demon).
+-- The fight's boss type and zone (cfg.fight.bossType / zone, '' = not set): only item effects depend on them. Sim v296: any number
+-- of keys, comma-separated ('demon,undead').
+local KIND_LISTS, NO_KINDS = {}, {}                        -- each text is taken apart once (the fights ask at every proc)
+function WL.kindList(v)
+  if type(v) ~= 'string' or v == '' then return NO_KINDS end
+  local l = KIND_LISTS[v]
+  if not l then l = {}; for k in v:gmatch('[^,]+') do l[#l + 1] = k end; KIND_LISTS[v] = l end
+  return l
+end
+-- One key of a list (WL.BOSS_TYPES / WL.ZONE_TYPES) ticked or unticked in v ('' = all off): the keys in the list's order, as the sim stores them.
+function WL.kindToggle(list, v, key)
+  if key == '' then return '' end
+  local on, out = {}, {}
+  for _, k in ipairs(WL.kindList(v)) do on[k] = true end
+  on[key] = not on[key]
+  for i = 1, #list do local k = list[i].key; if k ~= '' and on[k] then out[#out + 1] = k end end
+  return table.concat(out, ',')
+end
+function WL.kindNames(list, v)
+  local on, out = {}, {}
+  for _, k in ipairs(WL.kindList(v)) do on[k] = true end
+  for i = 1, #list do if list[i].key ~= '' and on[list[i].key] then out[#out + 1] = list[i].name end end
+  return out
+end
+-- Is the boss of this type? A kind of enemy counts as its creature type too (WL.BOSS_TYPES[].is: a satyr is a demon).
 local BOSS_IS
 function WL.bossIs(cfg, typ)
-  local k = cfg and cfg.fight and cfg.fight.bossType
-  if not k or k == '' then return false end
-  if k == typ then return true end
+  local l = WL.kindList(cfg and cfg.fight and cfg.fight.bossType)
   if not BOSS_IS then
     BOSS_IS = {}
     for _, b in ipairs(WL.BOSS_TYPES or {}) do if b.is then BOSS_IS[b.key] = b.is end end
   end
-  return BOSS_IS[k] == typ
+  for i = 1, #l do if l[i] == typ or (typ and BOSS_IS[l[i]] == typ) then return true end end
+  return false
+end
+function WL.inZone(cfg, zone)
+  local l = WL.kindList(cfg and cfg.fight and cfg.fight.zone)
+  for i = 1, #l do if l[i] == zone then return true end end
+  return false
 end
 -- Does a use / proc effect count in this fight (onlyVs, sim v207: only against one of its vs types; anything else always)?
 function WL.fxOn(cfg, o)
@@ -1183,20 +1210,24 @@ end
 -- The multiplier of an effect's vs / zones conditions in this fight (1 = none apply; 0 = an onlyVs effect that does not count).
 function WL.fxMult(cfg, o)
   if not WL.fxOn(cfg, o) then return 0 end
-  local m, z = 1, cfg and cfg.fight and cfg.fight.zone
+  local m, up, down = 1, 1, 1
   if o and o.vs then for k, v in pairs(o.vs) do if WL.bossIs(cfg, k) then m = math.max(m, v) end end end
-  if o and o.zones and z and z ~= '' and o.zones[z] ~= nil then m = m * o.zones[z] end
-  return m
+  -- several areas (sim v296): doubled in two of them is doubled once, and halved in a third is halved too
+  if o and o.zones then for k, v in pairs(o.zones) do if WL.inZone(cfg, k) then up, down = math.max(up, v), math.min(down, v) end end end
+  return m * up * down
 end
 -- Does an equip effect's condition hold (no condition = always)?
 function WL.fxHolds(cfg, o)
-  local z = cfg and cfg.fight and cfg.fight.zone
   if o.vs then
     local any = false
     for k in pairs(o.vs) do if WL.bossIs(cfg, k) then any = true end end
     if not any then return false end
   end
-  if o.zones and not (z and z ~= '' and o.zones[z] and o.zones[z] ~= 0) then return false end
+  if o.zones then
+    local any = false
+    for k, v in pairs(o.zones) do if v and v ~= 0 and WL.inZone(cfg, k) then any = true end end
+    if not any then return false end
+  end
   if o.night and not WL.isNight(cfg) then return false end
   if o.still and not (WL.stillShare(cfg, o.still) > 0) then return false end
   return true

@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.21.4'
+WL.VERSION = '0.21.5'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -1576,6 +1576,11 @@ do
   local function word(v)
     if v == true then return 'on' elseif v == false then return 'off' elseif type(v) == 'number' then return string.format('%g', v) end
     if v == '' then return 'none' end
+    if type(v) == 'string' and v:find(',', 1, true) then     -- several boss types or zones
+      local all = true
+      for w in v:gmatch('[^,]+') do if not WORDS[w] then all = false end end
+      if all then return v end
+    end
     return (WORDS[v] or WL.SPELLS[v] or WL.ACTIONS[v]) and v or free(v)
   end
   local ELSEWHERE = { gear = true, buffs = true, debuffs = true, cons = true, gm = true, v = true }   -- in lines of their own, or not a setting

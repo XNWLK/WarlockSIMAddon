@@ -3,6 +3,15 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.21.5
+
+No DPS changes. A /reload is enough after updating.
+
+**New**
+- "Boss type" and "Zone" in Raid setup are lists you can tick several entries in, for example Demon and Undead: every item that
+  works against one of them counts. An effect that two of them raise is raised once.
+- Settings codes from the website with several boss types or zones work.
+
 ## v0.21.4
 
 Four damage corrections, measured in raid combat logs by the website's sim. Wrack DS gains about 2 DPS in a 3 minute fight (up to

@@ -132,8 +132,9 @@ local function showMenu(anchor, items, onPick)
   menu:ClearAllPoints(); menu:SetPoint('TOPLEFT', anchor, 'BOTTOMLEFT', 0, 0)
   menuCatcher:Show(); menu:Show()
 end
--- items() -> { { value, label, short = for the closed box }, ... }; get() -> value; set(value)
-local function Dropdown(parent, width, items, get, set, tooltip)
+-- items() -> { { value, label, short = for the closed box }, ... }; get() -> value; set(value). many() -> the text of the closed box:
+-- a list to tick several in, it stays open until you click beside it
+local function Dropdown(parent, width, items, get, set, tooltip, many)
   local d = CreateFrame('Button', nil, parent, BackdropTemplateMixin and 'BackdropTemplate' or nil)
   d:SetSize(width, 20)
   if d.SetBackdrop then
@@ -145,9 +146,13 @@ local function Dropdown(parent, width, items, get, set, tooltip)
   local arrow = Text(d, 'GameFontHighlightSmall', 'v'); arrow:SetPoint('RIGHT', -5, 0)
   d:SetScript('OnClick', function(self)
     if menu and menu:IsShown() then hideMenu(); return end
-    showMenu(self, items(), function(v) set(v); if WL.refresh then WL.refresh() end end)
+    local function open()
+      showMenu(self, items(), function(v) set(v); if WL.refresh then WL.refresh() end; if many then open() end end)
+    end
+    open()
   end)
   d.sync = function()
+    if many then d.text:SetText(many()); return end
     local list, v, label = items(), get(), nil
     for i = 1, #list do if list[i].value == v then label = list[i].short or list[i].label end end
     d.text:SetText(label or (list[1] and list[1].label) or '')
@@ -2009,13 +2014,29 @@ local function buildRaidPage(p)
   end, function(v) WL.setTrinketUse(WL.cfg, v) end,
     'When the trinkets you wear are used, if the sim knows what they do (Talisman of Ephemeral Power, Zandalarian Hero Charm, The Black Book and more), and other gear with a use effect (Book of the Dead, Robes of Insight). "With cooldowns": together with your racial and Power Infusion ("Pop cooldowns"). "When ready": from the pull on, again whenever ready. "Execute phase": only once the boss is low. "Never": not at all.\n\nA build with "Activate trinket" in its priority (most ready builds) uses them at that step instead, whenever they are ready and its condition holds; "Never" still keeps them unused.\n\nA mana trinket is used when its mana is missing. A trinket\'s plain stats always count, and so does what your main-hand enchant does (Revelation, Grand Sorcerer, Grand Arcanist, Insight).')), 100)
   local function typeList(list) return function() local items = {}; for i = 1, #list do items[i] = { value = list[i].key, label = list[i].name } end; return items end end
+  -- a list to tick several in (sim v296): fight.bossType, fight.zone
+  local function TickList(width, list, field, tooltip)
+    local function names() return WL.kindNames(list, f()[field]) end
+    return Dropdown(r, width, function()
+      local on, items = {}, {}
+      for _, k in ipairs(WL.kindList(f()[field])) do on[k] = true end
+      for i = 1, #list do
+        local k = list[i].key
+        items[i] = { value = k, label = k == '' and list[i].name or '|TInterface\\Buttons\\UI-CheckBox-' .. (on[k] and 'Check' or 'Up') .. ':16:16|t ' .. list[i].name }
+      end
+      return items
+    end, nil, function(v) f()[field] = WL.kindToggle(list, f()[field], v) end, tooltip, function()
+      local l = names()
+      return #l == 0 and list[1].name or #l <= 2 and table.concat(l, ', ') or l[1] .. ' +' .. (#l - 1)
+    end)
+  end
   r = row(24, 'fight')
   label(r, 'Boss type', 8)
-  place(r, keep(Dropdown(r, 120, typeList(WL.BOSS_TYPES), function() return f().bossType or '' end, function(v) f().bossType = v end,
-    'What the boss is. Two consumables care: Blessed Wizard Oil (Undead) and the Potion of Elemental Purging (Elemental). Some trinkets: Mark of the Champion (Demons and Undead), Rune of the Dawn, Royal Seal of Eldre\'Thalas, Draconic Infused Emblem (Dragonkin), Old Gloomlurker Eye (Elementals), Prism of Duality (Elves), Cannonball Runner and more. Other gear: Eventide Blade, Soulrip Staff, Footwraps of the Fallen Watch and Gharalis\' Nightmare (Undead). Set bonuses: Demonheart Raiment (Demons), Scale of the Gods (Dragonkin). A kind of enemy counts as its creature type too: a Satyr is a Demon, a Murloc, a Troll or an Elf a Humanoid, a Dinosaur a Beast.\n\n"Not set": none of those bonuses count.')), 100)
+  place(r, keep(TickList(120, WL.BOSS_TYPES, 'bossType',
+    'What the boss is. Tick as many as fit; an item that works against one of them counts. Two consumables care: Blessed Wizard Oil (Undead) and the Potion of Elemental Purging (Elemental). Some trinkets: Mark of the Champion (Demons and Undead), Rune of the Dawn, Royal Seal of Eldre\'Thalas, Draconic Infused Emblem (Dragonkin), Old Gloomlurker Eye (Elementals), Prism of Duality (Elves), Cannonball Runner and more. Other gear: Eventide Blade, Soulrip Staff, Footwraps of the Fallen Watch and Gharalis\' Nightmare (Undead). Set bonuses: Demonheart Raiment (Demons), Scale of the Gods (Dragonkin). A kind of enemy counts as its creature type too: a Satyr is a Demon, a Murloc, a Troll or an Elf a Humanoid, a Dinosaur a Beast.\n\n"Not set": none of those bonuses count.')), 100)
   label(r, 'Zone', 232)
-  place(r, keep(Dropdown(r, 130, typeList(WL.ZONE_TYPES), function() return f().zone or '' end, function(v) f().zone = v end,
-    'Where the fight is. Only some trinkets and set bonuses care ("This effect is doubled in ... areas"): Briarwood Reed (Marsh / Swamp), Golden Banana, Rune of Perfection, Enriched Seal (Forest / Grassland), Second Wind (Mountainous), Rotmender\'s Raiment (Haunted / Wasteland), Violet Sorcerer\'s Vestments (Stronghold / City) and more. Other gear: Fang of the Forlorn (Snowy) and Black Horn Necklace (Stronghold / City).\n\n"Not set": none of those bonuses count.')), 268)
+  place(r, keep(TickList(130, WL.ZONE_TYPES, 'zone',
+    'Where the fight is. Tick as many as fit. Only some trinkets and set bonuses care ("This effect is doubled in ... areas"): Briarwood Reed (Marsh / Swamp), Golden Banana, Rune of Perfection, Enriched Seal (Forest / Grassland), Second Wind (Mountainous), Rotmender\'s Raiment (Haunted / Wasteland), Violet Sorcerer\'s Vestments (Stronghold / City) and more. Other gear: Fang of the Forlorn (Snowy) and Black Horn Necklace (Stronghold / City).\n\n"Not set": none of those bonuses count.')), 268)
   r = row(24, 'fight')
   label(r, 'Time of day', 8)
   place(r, keep(Dropdown(r, 120, typeList(WL.TIMES_OF_DAY), function() return WL.isNight(WL.cfg) and 'night' or 'day' end, function(v) f().timeOfDay = v end,

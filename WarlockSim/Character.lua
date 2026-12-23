@@ -510,14 +510,14 @@ function WL.fxCountedText(fx, cfg)
     local names = {}
     for _, bt in ipairs(WL.BOSS_TYPES or {}) do if bt.key ~= '' and p.vs[bt.key] then names[#names + 1] = bt.name end end
     t = t .. ', only against ' .. table.concat(names, ' or ') .. ' (Boss type in Raid setup)'
-    if cfg and not WL.fxHolds(cfg, p) then t = t .. ': the boss type set now is not that, so it adds nothing' end
+    if cfg and not WL.fxHolds(cfg, p) then t = t .. ': none of the boss types set now is that, so it adds nothing' end
   elseif p == fx.equip then                                      -- sim v283: where, when or while what it holds
     if p.critPct and p.belowPct then t = string.format('+%s%% crit with your spells while the boss is below %s%% health', p.critPct, p.belowPct) end
     if type(p.zones) == 'table' then
       local names = {}
       for _, z in ipairs(WL.ZONE_TYPES or {}) do if z.key ~= '' and p.zones[z.key] then names[#names + 1] = z.name end end
       t = t .. ', its bonus only in ' .. table.concat(names, ' or ') .. ' areas (Zone in Raid setup)'
-      if cfg and not WL.fxHolds(cfg, p) then t = t .. ': the zone set now is not that, so it adds nothing' end
+      if cfg and not WL.fxHolds(cfg, p) then t = t .. ': none of the zones set now is that, so it adds nothing' end
     end
     if p.night then t = t .. ', its bonus only at night (Time of day in Raid setup)' .. ((cfg and not WL.isNight(cfg)) and ': it is set to Day, so it adds nothing' or '') end
     if p.still then t = t .. ', its bonus while you have not moved for ' .. p.still .. ' s (always, unless you set movement in Raid setup)' end

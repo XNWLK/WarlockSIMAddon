@@ -1139,7 +1139,7 @@ step("sim v238: Lord Sakrasis' Scepter (off hand), Scented Runewood Brooch and a
   assert(t:find("Counted on Lord Sakrasis' Scepter: what it does is played in the fight", 1, true) and not t:find('Not counted on Lord', 1, true), 'the Scepter: ' .. t)
   assert(W.db.lastItem and t:find('Instead of', 1, true), 'simmed against the off hand: ' .. t)
   t = sim(269741)
-  assert(t:find('Counted on Scented Runewood Brooch: what it does is played in the fight, only against Furbolg (Boss type in Raid setup): the boss type set now is not that, so it adds nothing', 1, true) and not t:find('Not counted on Scented', 1, true), 'the Brooch: ' .. t)
+  assert(t:find('Counted on Scented Runewood Brooch: what it does is played in the fight, only against Furbolg (Boss type in Raid setup): none of the boss types set now is that, so it adds nothing', 1, true) and not t:find('Not counted on Scented', 1, true), 'the Brooch: ' .. t)
   t = sim(hp5id)
   assert(not t:find('Not counted on Healthy Band', 1, true), 'health per 5 sec.: ' .. t)
   MOCK.items[1099] = { name = 'Unlisted Band', loc = 'INVTYPE_FINGER', class = 4, sub = 0, api = {}, lines = { 'Unlisted Band', 'Equip: Restores 10 health per 5 sec.' } }
@@ -2596,6 +2596,17 @@ step('worn items are kept with the character: link, stats and enchant of each; r
     local own = W.wornInfo; W.wornInfo = function() error('made up') end; assert(W.doReadCharacter() and W.char.wornInfo == nil); W.wornInfo = own
   end)
   MOCK.equipped, C_TooltipInfo.GetHyperlink, C_Item.IsItemDataCachedByID, C_Item.GetItemInfo = eq, tip, cached, info; W.char = nil; W.doReadCharacter(); assert(ok, err)`);
+step('sim v296: tick several boss types and zones; the list stays open', `UT.open('setup'); local W, f = WLX, WLX.cfg.fight; f.bossType, f.zone = '', ''; W.refresh()
+  local d = UT.drop('What the boss is. Tick as many'); assert(d.text.text == 'Not set', d.text.text)
+  UT.pick(d, 'Undead'); assert(f.bossType == 'undead' and WarlockSimMenu:IsShown(), 'ticked, still open'); assert(d.text.text == 'Undead', d.text.text)
+  local function b(label) for _, x in ipairs(MOCK.frames) do if x.__kind == 'Button' and x.parent == WarlockSimMenu and x.shown and x.text.text:find(label .. '$') then return x end end error(label) end
+  assert(b('Undead').text.text:find('Check:', 1, true) and b('Demon').text.text:find('Up:', 1, true), 'the ticks are drawn')
+  b('Demon').scripts.OnClick(b('Demon')); assert(f.bossType == 'demon,undead' and d.text.text == 'Demon, Undead', f.bossType .. ' ' .. d.text.text)
+  b('Beast').scripts.OnClick(b('Beast')); assert(f.bossType == 'beast,demon,undead' and d.text.text == 'Beast +2', d.text.text)
+  b('Undead').scripts.OnClick(b('Undead')); assert(f.bossType == 'beast,demon', f.bossType)
+  b('Not set').scripts.OnClick(b('Not set')); assert(f.bossType == '' and d.text.text == 'Not set', 'all off'); d.scripts.OnClick(d); assert(not WarlockSimMenu:IsShown(), 'closed')
+  local z = UT.drop('Where the fight is. Tick as many'); UT.pick(z, 'Snowy'); b('Marsh / Swamp').scripts.OnClick(b('Marsh / Swamp')); assert(f.zone == 'marsh,snowy' and z.text.text == 'Marsh / Swamp, Snowy', f.zone); z.scripts.OnClick(z)
+  f.bossType = 'demon,undead'; local r = W.reportText(); assert(r:find('demon,undead', 1, true) and r:find('marsh,snowy', 1, true), 'in the bug report'); f.bossType, f.zone = '', ''; W.refresh()`);
 done();
 function done() {
   console.log('\n' + host.limits());

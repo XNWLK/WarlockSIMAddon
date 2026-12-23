@@ -220,6 +220,14 @@ for (const gm of ['p1Bis', 'preBis', 'maxBis']) {
   });
 }
 
+// sim v296: several boss types and zones in a settings code: page -> addon -> page
+[['demon,undead,troll', 'forest,marsh,mountain,snowy,volcanic,desert,wasteland,haunted,city'], ['demon', ''], ['', 'snowy,city']].forEach(([boss, zone]) => {
+  const c = WL.pageDefaultConfig(); c.fight.bossType = boss; c.fight.zone = zone;
+  const back = host.eval('local o = assert(WLX.decodeSettings(' + q(WL.encodeSettings(c)) + ')); local c = WLX.copy(WLX.DEFAULT_CONFIG); WLX.applySettings(c, o); return WLX.encodeSettings(c)');
+  const o = WL.decodeSettings(back); n += 2;
+  if (o.fight.bossType !== boss || o.fight.zone !== zone) throw new Error('boss types / zones through the addon: ' + o.fight.bossType + ' | ' + o.fight.zone);
+});
+
 // sim v294: a built-in build's own code names its own gear list, on both sides; one of your own names none
 WL.BUILDS.filter(b => !b.custom && WL.BUILDS.some(x => x.key === b.key)).forEach(b => {
   const own = !!(WL.gearListsFor && WL.gearListsFor('p1Bis') && WL.gearListsFor('p1Bis')[b.key]);
