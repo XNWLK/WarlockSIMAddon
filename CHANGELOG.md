@@ -5,7 +5,15 @@ What changed in each version, newest first. Download a version from the
 
 ## v0.21.4
 
-A /reload is enough after updating. No DPS changes.
+Four damage corrections, measured in raid combat logs by the website's sim. Wrack DS gains about 2 DPS in a 3 minute fight (up to
+10 in short ones), both Incinerate builds about 1.5. A /reload is enough after updating.
+
+**Changed**
+- Improved Corruption and Improved Bane of Agony multiply with Shadow Mastery instead of adding to it.
+- Bane of Agony: only the base damage grows from tick to tick, the part from spell power is the same in every tick. A full Bane
+  deals the same as before, one that ends early deals more. The helper bar counts it the same way near the end of a fight.
+- Aftermath multiplies with Agonizing Flames on Immolate's first hit.
+- Gnome: Eureka!'s 10% damage multiplies with your talents instead of adding to them.
 
 **New**
 - The addon keeps the details of everything you wear with your character: every enchant, the stats of each item and which

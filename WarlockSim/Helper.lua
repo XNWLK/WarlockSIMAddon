@@ -346,7 +346,7 @@ function H.dotWorth(C, P, S, key)
     if at > s.duration + 1e-6 or castT + at > rem + EPS then break end
     n = n + 1
     local ri = math.min(e.ticks, math.max(1, math.ceil(at / s.tickEvery - 1e-6)))   -- the ramp by time since the cast
-    ticks = ticks + (s.ramp and s.ramp[ri] or 1)
+    ticks = ticks + (s.ramp and (s.tickBase * s.ramp[ri] + s.tickCoef * e.sp) / (s.tickBase + s.tickCoef * e.sp) or 1)   -- base damage only (sim v295)
   end
   local value = hitChance(C, P, key) * critMult(C, P, e) * (ticks * e.tickDmg * H.resistMult(C, P, key, true)
                 + (s.kind == 'hybrid' and (e.directDmg or 0) * H.resistMult(C, P, key, false) or 0))

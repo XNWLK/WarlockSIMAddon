@@ -214,6 +214,25 @@ function racialPlan(build, race, spellId, opt) {
   if (!/14134/.test(r.near) || !/14134/.test(r.none) || !/9492/.test(r.near) || /14134/.test(r.far) || !/9492/.test(r.far)) fail('on-use gear shown: near ' + r.near + ', far ' + r.far);
   if (bad === before) console.log('ok   on-use gear in every slot: its own cooldown, only within its reach');
 }
+// sim v295: Bane of Agony's ramp is on its base damage only. With next to no base damage the shortest time that is worth a cast is the one
+// of a Bane without a ramp; with nothing but base damage it is a later one
+{
+  const before = bad;
+  reset({ build: 'demo_pact_succ_sb', race: 'orc', set: { auto: false, length: 180, raidDps: 3500 } });
+  step({ dt: 0.2 }); step({ dt: 0.1, pull: true }); step({ dt: 1 });
+  const r = JSON.parse(lua(`local W, H = WLX, WLX.helper; local F, C = assert(H.F), H.ctx; local s, e = C.SPELLS.baneOfAgony, C.tbl.baneOfAgony
+    local base, coef, ramp, dmg = s.tickBase, s.tickCoef, s.ramp, e.tickDmg
+    local function first(b, c, r)                              -- the same average tick each time, only its make-up differs
+      s.tickBase, s.tickCoef, s.ramp = b, c, r
+      local S = H.newS(C, F); H.sync(S, F); S.actionIndex = 0
+      for rem = 2, 26, 0.5 do S.remaining = rem; if H.dotWorth(C, F, S, 'baneOfAgony') then return rem end end
+      return 99 end
+    local o = { flat = first(base, coef, nil), power = first(0, coef, ramp), base = first(base, 0, ramp), real = first(base, coef, ramp) }
+    s.tickBase, s.tickCoef, s.ramp = base, coef, ramp; return W.jsonEncode(o)`));
+  if (r.power !== r.flat || !(r.base > r.flat) || !(r.real >= r.flat && r.real <= r.base)) fail('Bane of Agony near the end: ' + JSON.stringify(r));
+  if (bad === before) console.log('ok   Bane of Agony near the end: the ramp counts for its base damage only ' + JSON.stringify(r));
+}
+
 // sim v237: Curse of the Elements is cast again with 3 s or less left (before: once it had fallen off); and with "When Bane of
 // Doom explodes", when the explosion falls in the global cooldown of a Life Tap or a curse (before the end of the fight),
 // the cooldowns are used right before that Life Tap / curse, not just after it. Eureka! still waits for a filler.

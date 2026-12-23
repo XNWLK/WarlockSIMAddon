@@ -321,7 +321,13 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
   S('v292 Insight: middle ranks and a channel at a low rank', [['gearBuilder', { on: true, slots: { mainHand: { id: 1 } }, enchants: { mainHand: { id: 8216 } } }], ['gear.spi', 200], ['fight.duration', 300]], { builds: ['demo_pact_succ_sb', 'destro_incin_imp', 'sm_ruin_classic'], races: ['human', 'undead'], has: ['unlike'], unlike: b => { delete b.ranks; return b; }, mod: b => { b.ranks = { shadowBolt: 5, nightfall: 6, corruption: 5, baneOfAgony: 4, immolate: 4, incinerate: 1, drainSoul: 1 }; } }),
   S('v292 Insight: a low rank on extra targets', [['gearBuilder', { on: true, slots: { mainHand: { id: 1 } }, enchants: { mainHand: { id: 8216 } } }], ['gear.spi', 200], ['fight.targets', 3], ['fight.multiDot', true]], { builds: ['wrack_ds', 'sm_ruin_classic'], races: ['troll'], has: ['unlike'], unlike: b => { delete b.ranks; return b; }, mod: b => { b.ranks = { corruption: 5, baneOfAgony: 4, immolate: 4, shadowBolt: 5 }; } }),
   // sim v294 (a full check of the sim)
-  S('v294 Eureka! and Decimation add, Eureka! and Cataclysm add', [['fight.duration', 240]], { builds: ['demo_pact_succ_sb', 'demo_pact_fire', 'destro_incin_succ', 'destro_incin_ds', 'wrack_ds'], races: ['gnome'], fights: 8 }),
+  S('v294 / v295 Eureka! multiplies with Decimation and the talents, its mana saving adds to Cataclysm\'s', [['fight.duration', 240]], { builds: ['demo_pact_succ_sb', 'demo_pact_fire', 'destro_incin_succ', 'destro_incin_ds', 'wrack_ds'], races: ['gnome'], fights: 8 }),
+  // sim v295 (rounds 391, 392): Improved Corruption / Bane of Agony and Aftermath multiply, Bane of Agony's ramp only on the base damage, Eureka! x 1.10
+  S('v295 Improved Corruption and Bane of Agony multiply', [['fight.duration', 90]], { builds: ['wrack_ds', 'demo_pact_succ_sb'], races: ['human', 'orc'], fights: 6, mod: b => { b.talents.improvedCorruption = 5; b.talents.improvedBaneOfAgony = 2; }, unlike: b => { b.talents.improvedCorruption = 0; b.talents.improvedBaneOfAgony = 0; return b; }, has: ['unlike', 'row:baneOfAgony'] }),
+  S('v295 Aftermath multiplies on Immolate\'s hit', [['fight.duration', 90]], { builds: ['destro_incin_ds', 'destro_incin_succ', 'demo_pact_fire'], races: ['human', 'gnome'], fights: 6, mod: b => { b.talents.aftermath = 5; }, unlike: b => { b.talents.aftermath = 0; return b; }, has: ['unlike', 'row:immolate'] }),
+  ...[17, 23, 29, 35, 41].map(d => S('v295 Bane of Agony cut off by the end, ' + d + ' s', [['fight.duration', d]], { builds: ['wrack_ds', 'demo_pact_succ_sb'], races: ['human', 'troll'], fights: 10, has: ['row:baneOfAgony'] })),
+  S('v295 Bane of Agony on 3 enemies, little and much spell power', [['fight.targets', 3], ['fight.multiDot', true], ['gear.sp', 100], ['fight.duration', 45]], { builds: ['wrack_ds', 'demo_pact_succ_sb'], fights: 6, has: ['row:baneOfAgony'] }),
+  S('v295 Eureka! on channel ticks: Drain Life, Wrack', [['fight.duration', 60]], { builds: ['wrack_ds'], races: ['gnome'], fights: 20, mod: b => { b.talents.improvedDrains = 3; }, rotation: r => r.slice(0, -1).concat(['drainLife']), has: ['row:drainLife'] }),
   S('v294 Eureka! with Burst of Knowledge and Robes of Insight', [['gearBuilder', { on: true, slots: { trinket1: { id: 11832 }, chest: { id: 940 } } }], ['options.trinketUse', { trinket1: 'ready', chest: 'ready' }], ['fight.duration', 200], ['debuffs.judgementOfWisdom.on', false]],
     { builds: ['demo_pact_fire', 'destro_incin_ds', 'wrack_ds'], races: ['gnome', 'orc'], fights: 8, vs: [['gearBuilder', { on: false }]], has: ['vsDiff'] }),
   S('v294 temporary crit reaches the demon and item hits', [['gearBuilder', { on: true, slots: { trinket1: { id: 272438 }, trinket2: { id: 278304 }, mainHand: { id: 17780 } } }], ['options.trinketUse', { trinket1: 'ready' }], ['fight.duration', 90]],
@@ -1025,7 +1031,7 @@ function tableDiffs(who, stats, table, o) {
   let n = 0;
   const note = s => { n++; if (!firstBad) firstBad = s; };
   STAT_KEYS.forEach(k => { if (!near(stats[k], o.stats[k])) note('stats ' + who + ' ' + k + ': sim ' + stats[k] + ' addon ' + o.stats[k]); });
-  Object.keys(table).forEach(k => ['cast', 'cd', 'range', 'reach', 'cost', 'sp', 'critPct', 'critMult', 'directMult', 'periodicMult', 'ticks', 'costRed'].forEach(f => {
+  Object.keys(table).forEach(k => ['cast', 'cd', 'range', 'reach', 'cost', 'sp', 'critPct', 'critMult', 'directMult', 'periodicMult', 'ticks', 'costRed', 'op0', 'op22', 'ownDot', 'ownHit'].forEach(f => {
     const a = table[k][f], bb = o.table[k] && o.table[k][f];
     if (a !== undefined && !near(a, bb)) note('spell table ' + who + ' ' + k + '.' + f + ': sim ' + a + ' addon ' + bb);
   }));

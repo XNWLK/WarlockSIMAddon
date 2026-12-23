@@ -2,14 +2,14 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 WL.EXPECTED = { fights = {
-  { build = "demo_pact_succ_sb", race = "human", i = 0, total = 131909.08432892058 },
-  { build = "demo_pact_succ_sb", race = "orc", i = 1, total = 129499.31294366455 },
-  { build = "demo_pact_fire", race = "gnome", i = 0, total = 133303.0619950879 },
-  { build = "demo_pact_fire", race = "undead", i = 1, total = 130979.84624207678 },
-  { build = "destro_incin_succ", race = "orc", i = 0, total = 124880.05942230216 },
-  { build = "destro_incin_succ", race = "troll", i = 1, total = 124692.62617426134 },
-  { build = "destro_incin_ds", race = "undead", i = 0, total = 118470.7231860499 },
-  { build = "destro_incin_ds", race = "human", i = 1, total = 123426.90986999989 },
-  { build = "wrack_ds", race = "troll", i = 0, total = 122944.46445324592 },
-  { build = "wrack_ds", race = "gnome", i = 1, total = 124477.57306180714 },
+  { build = "demo_pact_succ_sb", race = "human", i = 0, total = 131953.3847852746 },
+  { build = "demo_pact_succ_sb", race = "orc", i = 1, total = 129551.36597988052 },
+  { build = "demo_pact_fire", race = "gnome", i = 0, total = 133444.59628094433 },
+  { build = "demo_pact_fire", race = "undead", i = 1, total = 131077.55342021675 },
+  { build = "destro_incin_succ", race = "orc", i = 0, total = 124841.17037430212 },
+  { build = "destro_incin_succ", race = "troll", i = 1, total = 124975.95757426134 },
+  { build = "destro_incin_ds", race = "undead", i = 0, total = 118697.19998604992 },
+  { build = "destro_incin_ds", race = "human", i = 1, total = 123599.93071799989 },
+  { build = "wrack_ds", race = "troll", i = 0, total = 123042.85679080574 },
+  { build = "wrack_ds", race = "gnome", i = 1, total = 124965.59983139778 },
 } }

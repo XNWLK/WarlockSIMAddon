@@ -605,14 +605,15 @@ function WL.buildSpellTable(build, stats, cfg)
       local aura = (stats.mult[s.school] or 1) * stats.mult.all
       local sm = s.school == 'shadow' and tv('shadowMastery', 'shadowPct') or 0
       local agf = (s.tree == 'destruction' and not s.noAgonizingFlames) and tv('agonizingFlames', 'dmgPct') or 0
-      local op0 = sm + agf + (key == 'immolate' and tv('aftermath', 'immoInitPct') or 0)
+      local op0 = sm + agf
       local op22 = sm + agf
-        + (key == 'corruption' and tv('improvedCorruption', 'dmgPct') or 0)
-        + (key == 'baneOfAgony' and tv('improvedBaneOfAgony', 'dmgPct') or 0)
         + ((s.drain and not s.noImprovedDrains) and tv('improvedDrains', 'dmgPct') or 0)   -- not Wrack (2026-11-03 patch)
       e.op0 = op0 / 100; e.op22 = op22 / 100
-      e.directMult = aura * (1 + e.op0)
-      e.periodicMult = aura * (1 + e.op22)
+      -- sim v295 (combat logs): Improved Corruption, Improved Bane of Agony and Aftermath (Immolate's hit) multiply with that group
+      e.ownDot = (key == 'corruption' and tv('improvedCorruption', 'dmgPct') or key == 'baneOfAgony' and tv('improvedBaneOfAgony', 'dmgPct') or 0) / 100
+      e.ownHit = (key == 'immolate' and tv('aftermath', 'immoInitPct') or 0) / 100
+      e.directMult = aura * (1 + e.op0) * (1 + e.ownHit)
+      e.periodicMult = aura * (1 + e.op22) * (1 + e.ownDot)
 
       if s.base ~= nil then e.directDmg = (s.base + s.coef * e.sp) * e.directMult end
       if s.tickBase ~= nil then

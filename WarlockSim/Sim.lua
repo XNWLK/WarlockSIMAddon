@@ -382,7 +382,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Eureka! (Gnome): an 8 s buff (buffs.eureka = when it ends). +10% damage and -10% mana cost for every damaging spell
   -- that FINISHES while it is up: a cast-time spell when its cast completes (pushback can push it out), an instant when
   -- it is cast (a projectile keeps it after travel). A channel: its cost when it starts inside the buff, each tick that
-  -- comes while the buff is up. DoTs never. The +10% adds to the spell's own modifier group.
+  -- comes while the buff is up. DoTs never. The +10% multiplies with everything (sim v295, combat logs).
   local EUREKA = (racialCd and racialCd.dmgPct) and racialCd or nil   -- nil for every race but the Gnome
   local function eurekaAt(key, t)
     if not EUREKA or not buffs.eureka then return false end
@@ -391,26 +391,22 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local e = buffs.eureka
     return e ~= nil and e > t + EPS
   end
-  local function eurekaMult(key, periodic)
-    local e = tbl[key]
-    local g = e and (periodic and e.op22 or e.op0) or 0
-    return (1 + g + EUREKA.dmgPct / 100) / (1 + g)
-  end
   local function eurekaTick(key, periodic)
-    if periodic and SPELLS[key].kind == 'channel' and eurekaAt(key, S.t) then return eurekaMult(key, true) end
+    if periodic and SPELLS[key].kind == 'channel' and eurekaAt(key, S.t) then return 1 + EUREKA.dmgPct / 100 end
     return 1
   end
   -- When a cast of `key` started now would finish: a channel counts from its start (its cost is paid then).
   local function finishesAt(key) return S.t + (SPELLS[key].kind == 'channel' and 0 or castTime(key)) end
-  -- Decimation (Shadow Bolt, Searing Pain) and Eureka! on a direct hit, in ONE factor (sim v294): both add to the spell's own
-  -- modifier group, so to each other too (before: two factors, one after the other). HL.decPct: Decimation's %, nil without it.
+  -- Decimation (Shadow Bolt, Searing Pain) and Eureka! on a direct hit: Decimation adds to the spell's talent group (op0), Eureka!
+  -- multiplies (sim v295). HL.decPct: Decimation's %, nil without it.
   HL.decPct = tv('decimation') ~= 0 and tv('decimation', 'dmgPct') or nil
   local function op0Now(key, eureka)
-    local p = HL.decPct and (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') and HL.decPct or 0
-    if eureka then p = p + EUREKA.dmgPct end
-    if p == 0 then return 1 end
-    local g = (tbl[key] and tbl[key].op0) or 0
-    return (1 + g + p / 100) / (1 + g)
+    local m = eureka and 1 + EUREKA.dmgPct / 100 or 1
+    if HL.decPct and (key == 'shadowBolt' or key == 'shadowBoltMax' or key == 'searingPain') then
+      local g = (tbl[key] and tbl[key].op0) or 0
+      m = (1 + g + HL.decPct / 100) / (1 + g) * m
+    end
+    return m
   end
   local PI
   local manaBuffs = {}
@@ -1596,8 +1592,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   local function periodicTickX(ti, key, snap, i)
     local s, e, rk = SPELLS[key], tbl[key], xkey(ti, key)
-    local amt = (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * liveMultX(key, ti, true) * (snap.castMult or 1)
-    if s.ramp then amt = amt * s.ramp[i + 1] end
+    local amt = ((s.ramp and s.tickBase * s.ramp[i + 1] or s.tickBase) + s.tickCoef * spNow(e)) * e.periodicMult * liveMultX(key, ti, true) * (snap.castMult or 1)   -- the ramp: base damage only (sim v295)
     amt = amt * vulnMult(s.school, ti, true, key)
     local cx = Rcrit() * 100
     local crit = CHC[key] or cx < e.critPct + (TRX and TR.crit(key, ti) or 0) + (HL.lowCrit and HL.lowCrit() or 0)
@@ -1649,9 +1644,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
 
   local function periodicTick(key, snap, i, isChannel)
     local s, e = SPELLS[key], tbl[key]
-    local amt = (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * liveMult(key, true) * (snap.castMult or 1)
+    local amt = ((s.ramp and s.tickBase * s.ramp[i + 1] or s.tickBase) + s.tickCoef * spNow(e)) * e.periodicMult * liveMult(key, true) * (snap.castMult or 1)   -- the ramp: base damage only (sim v295)
     if DM.DRG and s.school == 'fire' then amt = amt + DM.fbAdd(s.tickCoef) end   -- sim v250: Flame Buffet's stacks, read at each tick
-    if s.ramp then amt = amt * s.ramp[i + 1] end
     amt = amt * vulnMult(s.school, nil, true, key)
     local rvc = (isChannel and TR.revTick) and TR.revTick() or 0   -- a channel tick takes Revelation (crits) and spends it (sim v214)
     local cx = Rcrit() * 100
@@ -2618,7 +2612,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
     if s.kind == 'channel' then
       amt = 0                                              -- Health Funnel (a rule of the build's own) has no damage ticks: 0
-      for i = 1, e.ticks or 0 do amt = amt + (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * lmult(key, ti, true) * (s.ramp and s.ramp[i] or 1) end
+      for i = 1, e.ticks or 0 do amt = amt + (s.tickBase + s.tickCoef * spNow(e)) * e.periodicMult * lmult(key, ti, true) end
     else
       amt = (s.base + s.coef * spNow(e)) * e.directMult * lmult(key, ti, false)
       if key == 'incinerate' and not noImmolate and dotLeft('immolate') > 0 then amt = amt * (1 + s.immolateBonusPct / 100) end
@@ -2650,7 +2644,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local cost = (occupies(key) + LAT) * fRate
     local finish, g, value = min(dur, tL + s.duration), gcd(), 0
     local castMult = (key == 'baneOfAgony' and tv('amplifyCurse') ~= 0 and (S.ampUp or (ready('amplifyCurse') and slotGate('amplifyCurse') ~= 0))) and 1 + tv('amplifyCurse', 'boaPct') / 100 or 1
-    local tickAmt = (s.tickBase + s.tickCoef * spNow(e)) * castMult * e.periodicMult * lmult(key, ti, true) * expVuln(s.school, ti, true, key) * expCrit(e.critPct, e.critMult)
+    local tickSp = s.tickCoef * spNow(e)
+    local tickAmt = (s.tickBase + tickSp) * castMult * e.periodicMult * lmult(key, ti, true) * expVuln(s.school, ti, true, key) * expCrit(e.critPct, e.critMult)
     -- Wrack as the filler (patch of 2026-11-10): this DoT ticks faster. Its tick times: the normal pace until Wrack can start
     -- after this cast, then faster by Wrack's share of the fight so far (80% until 20 s have passed).
     local times = nil
@@ -2683,7 +2678,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if tt > dur + EPS then break end
       nTicks = nTicks + 1
       local ri = min(e.ticks - 1, max(0, math.ceil((tt - tL) / s.tickEvery - 1e-6) - 1))   -- the ramp by time since the cast
-      ticks = ticks + tickAmt * (s.ramp and s.ramp[ri + 1] or 1) * (tt > tConf + EPS and keep or 1)
+      ticks = ticks + tickAmt * (s.ramp and (s.tickBase * s.ramp[ri + 1] + tickSp) / (s.tickBase + tickSp) or 1) * (tt > tConf + EPS and keep or 1)
     end
     value = value + hit * ticks
     if s.kind == 'hybrid' then value = value + expCast(key, ti) end
