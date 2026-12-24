@@ -129,7 +129,8 @@ you can see what was counted.
   change your gear or a setting meanwhile, the rest is not simmed: press *Sim again*. Each number is for that one item:
   two of them together can give a little more or less than their sum.
 
-Enchants are left out on both sides. When the item starts or ends a set bonus, the panel shows the item alone, the set
+Enchants are left out on both sides, so two items are compared as they are. When the new item or the one it replaces has an
+enchant, a second number follows with the enchants as they are now. When the item starts or ends a set bonus, the panel shows the item alone, the set
 bonus and the total. An effect the sim knows goes with its item, whatever slot it is in: the new item's is played in the
 fight, and that of the item it replaces is taken out. Any other "Use:", "Equip:" or "Chance on hit:" effect is not simulated,
 and the panel names it.

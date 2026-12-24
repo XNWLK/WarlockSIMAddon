@@ -253,7 +253,7 @@ step('item link window: unique rings (sim v237: Don Julio\'s and Don Rodrigo\'s 
 step('item link window: two-hand weapon, off-hand, worn item, not wearable, switched off',`MOCK.refItem = 1004; ${frames}; MOCK.click("Sim this item"); ${pump}; ${frames}
   assert(WarlockSimItemPanel.text.text:find("Instead of Short Blade and Orb", 1, true), WarlockSimItemPanel.text.text)
   assert(WarlockSimItemPanel.text.text:find("+15 spell power, +1% crit", 1, true), WarlockSimItemPanel.text.text)
-  assert(WarlockSimItemPanel.text.text:find("Enchant ignored: +8 Intellect on Orb.", 1, true) and WarlockSimItemPanel.text.text:find("as you are (without the enchant)", 1, true), "the Orb's enchant: " .. WarlockSimItemPanel.text.text)
+  assert(WarlockSimItemPanel.text.text:find("Enchant ignored: +8 Intellect on Orb.", 1, true) and WarlockSimItemPanel.text.text:find("DPS as you are, [%d%.]+ without the enchant%. "), "the Orb's enchant: " .. WarlockSimItemPanel.text.text)
   MOCK.equipped[16] = 1004; MOCK.equipped[17] = nil; MOCK.refItem = 1006; ${frames}; MOCK.click("Sim this item"); assert(not WLX.jobRunning()); assert(WarlockSimItemPanel.text.text:find("two-hand weapon", 1, true))
   MOCK.refItem = 1004; ${frames}; MOCK.click("Sim this item"); assert(WLX.jobRunning(), "a worn item is simmed against an empty slot"); ${pump}; ${frames}
   assert(WarlockSimItemPanel.text.text:find("You are wearing this. It is worth", 1, true) and WarlockSimItemPanel.text.text:find("It gives: 60 spell power, 1% crit", 1, true), WarlockSimItemPanel.text.text)
@@ -1120,7 +1120,7 @@ step('a worn trinket and main-hand enchant with an effect count in the fight, an
   MOCK.refItem = 1010; ${frames}; MOCK.click('Sim this item'); ${pump}; ${frames}
   local t2 = WarlockSimItemPanel.text.text
   assert(t2:find('Enchant ignored: Revelation on Short Blade.', 1, true), 'Revelation named: ' .. t2)
-  local noEnch = tonumber((t2:gsub('|c%x%x%x%x%x%x%x%x', ''):match('([%d%.]+) DPS as you are %(without the enchant%)')))
+  local noEnch = tonumber((t2:gsub('|c%x%x%x%x%x%x%x%x', ''):match('DPS as you are, ([%d%.]+) without the enchant%.')))
   assert(plainBase and noEnch and noEnch < plainBase, 'without Revelation the run as you are is lower: ' .. tostring(plainBase) .. ' / ' .. tostring(noEnch))
   assert(t2:find('about the same', 1, true), 'the same stats, the enchant on neither side: ' .. t2)
   ItemRefTooltip.shown = false; MOCK.refItem = nil; ${frames}; MOCK.equipped[13] = nil; MOCK.items[1005].ench = nil; WLX.doReadCharacter(); ${pump}
@@ -2146,7 +2146,7 @@ step('Sim my bags: what you can wear, each kind once, best first, the same answe
   -- the last 10 are as they were; a click shows the answer without a sim; the item simmed on its own says the same
   assert(#WLX.itemHistory() == before and (before == 0 or WLX.itemHistory()[1].link == first), 'the last 10')
   rows[1].scripts.OnClick(rows[1]); assert(WarlockSimItemPanel:IsShown() and not WLX.jobRunning() and IT.plain():find('Instead of Old Hood', 1, true), IT.plain()); local t = IT.plain(); MOCK.click('Sim this item'); assert(WLX.jobRunning()); IT.finish(); assert(IT.plain() == t, IT.plain() .. ' / ' .. t); WarlockSimItemPanel:Hide()
-  local ring = BG.has('Humming Ring').ans.sum; local r2 = IT.sim(1312); local a, b = r2:match('([%+%-]%d+%.%d) DPS.-([%+%-]%d+%.%d) DPS'); assert(string.format('%+.1f', ring.diff) == string.format('%+.1f', math.max(tonumber(a), tonumber(b))), 'the better of both slots: ' .. ring.diff .. ' / ' .. r2); IT.close(); WarlockSimItemPanel:Hide()
+  local ring = BG.has('Humming Ring').ans.sum; local r2 = IT.sim(1312); local a, b = r2:gsub('With the enchants as they are now:%c[^%c]*', ''):match('([%+%-]%d+%.%d) DPS.-([%+%-]%d+%.%d) DPS'); assert(string.format('%+.1f', ring.diff) == string.format('%+.1f', math.max(tonumber(a), tonumber(b))), 'the better of both slots: ' .. ring.diff .. ' / ' .. r2); IT.close(); WarlockSimItemPanel:Hide()
   -- again: nothing is played
   runs = 0; WLX.simulate = function(...) runs = runs + 1; return sims(...) end; MOCK.click('Sim again'); assert(not WLX.bagSims().run and runs == 0 and #BG.rows() == #rows, 'again'); WLX.simulate = sims
   return n .. ' items'`);
@@ -2607,6 +2607,56 @@ step('sim v296: tick several boss types and zones; the list stays open', `UT.ope
   b('Not set').scripts.OnClick(b('Not set')); assert(f.bossType == '' and d.text.text == 'Not set', 'all off'); d.scripts.OnClick(d); assert(not WarlockSimMenu:IsShown(), 'closed')
   local z = UT.drop('Where the fight is. Tick as many'); UT.pick(z, 'Snowy'); b('Marsh / Swamp').scripts.OnClick(b('Marsh / Swamp')); assert(f.zone == 'marsh,snowy' and z.text.text == 'Marsh / Swamp, Snowy', f.zone); z.scripts.OnClick(z)
   f.bossType = 'demon,undead'; local r = W.reportText(); assert(r:find('demon,undead', 1, true) and r:find('marsh,snowy', 1, true), 'in the bug report'); f.bossType, f.zone = '', ''; W.refresh()`);
+step('an item sim with enchants on either side: a second number with the enchants as they are now', `local W, eq, n = WLX, WLX.copy(MOCK.equipped), 60
+  local keepItems, keepFights, sims = W.copy(MOCK.items), W.db.options.itemFights, W.simulate
+  local ok, err = pcall(function()
+    W.db.options.itemFights = n; W.db.options.stopEarly = false
+    MOCK.equipped = { [11] = 1002, [12] = 1003, [16] = 1005, [17] = 1006 }
+    MOCK.items[1401] = { name = 'Harvest Staff', loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, ench = 8211, api = { ITEM_MOD_SPELL_POWER_SHORT = 40 }, lines = { 'Harvest Staff', 'Enchanted: +55 Spell Power' } }
+    MOCK.items[1402] = { name = 'Arcanist Staff', loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, ench = 7941, api = { ITEM_MOD_SPELL_POWER_SHORT = 40 }, lines = { 'Arcanist Staff', 'Enchanted: Grand Arcanist' } }
+    MOCK.items[1403] = { name = 'Bare Staff', loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, api = { ITEM_MOD_SPELL_POWER_SHORT = 40 }, lines = { 'Bare Staff' } }
+    MOCK.items[1404] = { name = 'Odd Staff', loc = 'INVTYPE_2HWEAPON', class = 2, sub = 10, ench = 9999, api = { ITEM_MOD_SPELL_POWER_SHORT = 40 }, lines = { 'Odd Staff', 'Enchanted: Glows a little' } }
+    assert(W.doReadCharacter())
+    local runs = 0
+    local function look(id, worn)
+      runs = 0; W.simulate = function(...) runs = runs + 1; return sims(...) end
+      assert(W.simItem(MOCK.link(id), worn)); ${pump}; W.simulate = sims
+      return (W.bagAnswer(MOCK.link(id) .. (worn and '|worn' or '')):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''))
+    end
+    -- the same worked out here from the sheet's numbers: everything of the old weapons off (8 Intellect: the Orb's enchant), the staff on
+    local build, race = W.characterBuildNow(), W.raceKey()
+    local function dps(sp, int, ench)
+      local c = W.copy(W.characterConfig()); c.gear.sp = c.gear.sp + sp; c.gear.int = c.gear.int + int; c.gear.critPct = c.gear.critPct + int * c.combat.critPerInt
+      if ench then local w = W.copy(W.char.worn); w.mainHand, w.offHand, w.items[16], w.items[17], w.mainEnchant = 1402, nil, 1402, nil, ench; c.gearBuilder = W.wornGearBuilder(w) end
+      return sims(build, race, c, { iterations = n }).dps
+    end
+    local now, bare = dps(0, 0), dps(0, -8)
+    local function two(t) local a, b = t:match(':%c([%+%-][%d%.]+) DPS.-With the enchants as they are now:%c([%+%-][%d%.]+) DPS'); assert(a, t); return tonumber(a), tonumber(b) end
+    local function near(got, want, what) assert(math.abs(got - want) < 0.06, what .. ': ' .. got .. ', expected ' .. want) end
+    local t = look(1401); local a, b = two(t)
+    near(a, dps(-5, -8) - bare, 'without enchants'); near(b, dps(50, -8) - now, 'with enchants'); assert(b > a + 5, t)
+    assert(t:find('Enchants ignored: +8 Intellect on Orb, +55 Spell Power on Harvest Staff. Both sides are simmed without them.', 1, true), t)
+    assert(t:find(string.format('%.1f DPS as you are, %.1f without the enchant. ', now, bare), 1, true) and not t:find('not counted', 1, true), t)
+    assert(runs == 4, 'you with and without, the staff with and without: ' .. runs)
+    -- an enchant with an effect in the fight
+    t = look(1402); a, b = two(t); near(b, dps(-5, -8, 7941) - now, 'Grand Arcanist'); assert(runs == 2 and not t:find('Could not be read', 1, true), runs .. t)
+    -- no enchant on the new one: its fights are played once
+    t = look(1403); a, b = two(t); near(a, dps(-5, -8) - bare, 'bare: without'); near(b, dps(-5, -8) - now, 'bare: with'); assert(runs == 1, 'runs: ' .. runs)
+    -- one that cannot be read is named and changes nothing
+    t = look(1404); a, b = two(t); near(b, dps(-5, -8) - now, 'odd'); assert(runs == 1 and t:find('Could not be read, so not counted: Glows a little', 1, true), runs .. t)
+    -- what you wear: its worth without and with its enchant; none on either side: no second number
+    t = look(1006, true); local x, y = t:match('worth:%c([%d%.]+) DPS.-With its enchant: ([%d%.]+) DPS'); near(tonumber(x), bare - dps(-15, -8), 'worth'); near(tonumber(y), now - dps(-15, -8), 'worth with'); assert(runs == 1, 'worth, runs: ' .. runs)
+    t = look(1005, true); assert(not t:find('With ', 1, true) and t:find('Enchants are not counted.', 1, true), t)
+    -- stopping early: not before the second number is exact enough too (the same blade without Revelation: the first is at once)
+    MOCK.items[1005].ench = 8217; MOCK.items[1405] = { name = 'Twin Blade', loc = 'INVTYPE_WEAPONMAINHAND', class = 2, sub = 7, api = { ITEM_MOD_SPELL_POWER_SHORT = 30 }, lines = { 'Twin Blade' } }
+    W.db.options.stopEarly, W.db.options.itemFights = nil, 400; W.doReadCharacter(); t = look(1405)
+    local d, e = t:match('With the enchants as they are now:%c([%+%-][%d%.]+) DPS.-%+%-([%d%.]+)'); local f = tonumber(t:match('after (%d+) of 400 fights') or 400)
+    assert(t:find('+0.0 DPS: about the same', 1, true) and tonumber(d) < -3 and f > 40 and (f == 400 or tonumber(e) <= math.max(0.5, 0.1 * math.abs(tonumber(d))) + 0.1), t)
+    MOCK.items[1005].ench = nil; W.db.options.stopEarly, W.db.options.itemFights = false, n
+    -- only the new one has an enchant
+    MOCK.equipped[17] = nil; W.doReadCharacter(); t = look(1401); a, b = two(t); near(b - a, dps(65, 0) - dps(10, 0), 'only the staff'); assert(t:find('Enchant ignored: +55 Spell Power on Harvest Staff. Both sides are simmed without it.', 1, true) and t:find('DPS as you are. ', 1, true), t)
+  end)
+  W.simulate = sims; MOCK.equipped, MOCK.items = eq, keepItems; W.db.options.itemFights, W.db.options.stopEarly = keepFights, nil; W.doReadCharacter(); assert(ok, err)`);
 done();
 function done() {
   console.log('\n' + host.limits());

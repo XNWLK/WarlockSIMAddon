@@ -3,6 +3,17 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.21.6
+
+No DPS changes. A /reload is enough after updating.
+
+**New**
+- Item sims show a second number when the new item or the one it replaces has an enchant: "With the enchants as they are now". The
+  first number still leaves enchants out on both sides. An enchant on the new item is now named as well. So an enchanted staff that
+  is worse than your weapons without its enchant, but better with it, shows both.
+- The same for an item you wear: what it is worth without and with its enchant.
+- "DPS as you are" under an item sim is then the number with your enchants, as on the character sheet.
+
 ## v0.21.5
 
 No DPS changes. A /reload is enough after updating.

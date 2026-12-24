@@ -368,6 +368,13 @@ local function enchantsOn(items, mainHand)
   if #e.names == 0 then return nil end
   return e
 end
+-- Does such an enchant change anything the sim counts?
+local function enchantCounts(e)
+  if not e then return false end
+  if e.fx then return true end
+  for i = 1, #e.stats do for _, v in pairs(e.stats[i]) do if v ~= 0 then return true end end end
+  return false
+end
 
 -- The item and what you wear in the slots it could go into: all loaded by the game?
 local function allLoaded(link)
@@ -429,7 +436,7 @@ local function itemPlan(link, worn, given)
     if not cx then return nil, why end
   end
   local build, cfg, race, n, made, ch = cx.build, cx.cfg, cx.race, cx.n, cx.made, cx.ch
-  local B, plan, planned = cx.bases, {}, {}                -- plan: the runs as you are still to play
+  local B, plan, planned, more = cx.bases, {}, {}, 0       -- plan: the runs as you are still to play; more: the runs with a new item's own enchant
   for i = 1, #alts do
     local a = alts[i]
     -- the enchant on what comes off is left out on both sides: as you are without it, and with the new item without it
@@ -446,8 +453,9 @@ local function itemPlan(link, worn, given)
       plan[#plan + 1] = { sub = a.sub, gear = start, gb = w and WL.wornGearBuilder(w) or nil }
     end
     a.gear, a.delta = WL.gearWithSwap(start, a.worth and {} or item.stats, a.olds, cfg)
+    local after
     if ch and a.slot then
-      local after = WL.wornSwap(w, a.slot, (not a.worth) and itemID(item.link) or nil)
+      after = WL.wornSwap(w, a.slot, (not a.worth) and itemID(item.link) or nil)
       if item.equipLoc == 'INVTYPE_2HWEAPON' and not a.worth then after = WL.wornSwap(after, 17, nil) end   -- the off hand comes off too
       -- its buff from before the pull is in your numbers already (somebody else's was on you): it counts once
       local twice = WL.prepullTwice(ch, after)
@@ -461,6 +469,25 @@ local function itemPlan(link, worn, given)
         a.setGb = WL.wornGearBuilder(after)
       else a.gb = WL.wornGearBuilder(after) end
     end
+    -- a second number when either side has an enchant (Xn, 2026-12-24): you as you are against the new item, every item with
+    -- the enchant it has now. The side with the new item is only played again when that one's own enchant changes something:
+    -- without one it is the side above (what comes off took its enchant with it).
+    a.newEnch = (not a.worth) and enchantsOn({ item }) or nil
+    local main = a.newEnch and a.slot == 16 and after and tonumber(item.link:match('item:%d+:(%d+)')) or nil
+    if main and WL.ENCHANT_FX[main] then a.newEnch.fx = true end
+    if enchantCounts(a.ench) or enchantCounts(a.newEnch) then
+      a.with = {}
+      if enchantCounts(a.newEnch) then
+        a.with.gear = WL.gearWithSwap(a.setGear or a.gear, a.newEnch.stats[1], {}, cfg)
+        if a.newEnch.fx then after = copy(after); after.mainEnchant = main end
+        a.with.gb = after and WL.wornGearBuilder(after) or nil
+        more = more + 1
+      end
+      if not B[''] and not planned[''] then
+        planned[''] = true
+        plan[#plan + 1] = { sub = '' }
+      end
+    end
   end
   -- kept for /wsim dump: what the game returned for the items of the last comparison
   if not given then WL.db.lastItem = { link = link, name = item.name, equipLoc = item.equipLoc, stats = item.stats, unknown = item.unknown, raw = item.raw, worn = worn or nil, against = {} } end
@@ -469,10 +496,11 @@ local function itemPlan(link, worn, given)
       WL.db.lastItem.against[#WL.db.lastItem.against + 1] = { link = old.link, name = old.name, stats = old.stats, unknown = old.unknown, raw = old.raw }
     end
     if alts[i].ench then WL.db.lastItem.ignored = alts[i].ench.names end
+    if alts[i].newEnch then WL.db.lastItem.ignoredNew = alts[i].newEnch.names end
   end
   local sets = 0
   for i = 1, #alts do if alts[i].set then sets = sets + 1 end end
-  return { item = item, alts = alts, total = n * (#alts + #plan + sets), play = function(j, res)
+  return { item = item, alts = alts, total = n * (#alts + #plan + sets + more), play = function(j, res)
     local function onFight() j.done = j.done + 1 end
     for i = 1, #plan do
       local p, c = plan[i], cfg
@@ -481,12 +509,18 @@ local function itemPlan(link, worn, given)
     end
     for i = 1, #alts do
       local c, base = copy(cfg), B[alts[i].sub]
+      -- when the second number (with the enchants) is taken from the same fights, they go on until both are exact enough
+      local function stopBoth()
+        local one, two = WL.pairedStop(base.dpsList), nil
+        if one and alts[i].with and not alts[i].with.gear then two = WL.pairedStop(B[''].dpsList) end
+        return two and function(f, dps) local x, y = one(f, dps), two(f, dps); return x and y end or one   -- both add up every fight
+      end
       c.gear = alts[i].gear
       if alts[i].fxSwap then c.gearBuilder = alts[i].gb end
       local before = j.done
       -- same fights on both sides, so the difference is taken fight by fight: its margin is far smaller than that of
       -- either DPS, and this side can stop as soon as it is exact enough (the run as you are always plays all of them)
-      local r = WL.simulate(build, race, c, { iterations = n, onFight = onFight, stop = WL.pairedStop(base.dpsList) })
+      local r = WL.simulate(build, race, c, { iterations = n, onFight = onFight, stop = alts[i].set and WL.pairedStop(base.dpsList) or stopBoth() })
       j.done = before + n
       alts[i].dps, alts[i].base = r.dps, base
       alts[i].diff, alts[i].err, alts[i].n = WL.pairedDiff(base.dpsList, r.dpsList)
@@ -494,7 +528,7 @@ local function itemPlan(link, worn, given)
         local c2 = copy(cfg)
         c2.gear, c2.gearBuilder = alts[i].setGear, alts[i].setGb
         before = j.done
-        local r2 = WL.simulate(build, race, c2, { iterations = n, onFight = onFight, stop = WL.pairedStop(base.dpsList) })
+        local r2 = WL.simulate(build, race, c2, { iterations = n, onFight = onFight, stop = stopBoth() })
         j.done = before + n
         -- all three over the same fights, so item + set bonus = total
         local m = math.min(#r.dpsList, #r2.dpsList)
@@ -504,6 +538,20 @@ local function itemPlan(link, worn, given)
         alts[i].setDiff, alts[i].setErr = WL.pairedDiff(B1, C1)
         alts[i].diff, alts[i].err, alts[i].n = WL.pairedDiff(A, C1)
         alts[i].dps = r2.dps
+        r = r2
+      end
+      local with = alts[i].with
+      if with then                                             -- the same with every enchant as it is now
+        if with.gear then
+          local c3 = copy(cfg)
+          c3.gear = with.gear
+          if alts[i].fxSwap then c3.gearBuilder = with.gb end
+          before = j.done
+          r = WL.simulate(build, race, c3, { iterations = n, onFight = onFight, stop = WL.pairedStop(B[''].dpsList) })
+          j.done = before + n
+        end
+        with.diff, with.err, with.n = WL.pairedDiff(B[''].dpsList, r.dpsList)
+        res.now = B['']
       end
     end
     res.kind, res.link, res.worn, res.item, res.alts, res.n = 'item', link, worn, item, alts, n
@@ -573,9 +621,23 @@ local function resultText(res)
       lines[#lines + 1] = '|cffaaaaaaChange: ' .. statWords(a.delta, true, effect) .. '|r'
     end
     if a.note then lines[#lines + 1] = '|cffaaaaaa' .. a.note .. '|r' end
-    if a.ench then
-      lines[#lines + 1] = '|cffffb060Enchant ignored: ' .. table.concat(a.ench.names, ', ') .. '. Both sides are simmed without it.|r'
-      if #a.ench.unread > 0 then lines[#lines + 1] = '|cffffb060Could not be read, so still counted: ' .. table.concat(a.ench.unread, ', ') .. '|r' end
+    local names = {}
+    for _, e in ipairs({ a.ench or false, a.newEnch or false }) do
+      for k = 1, e and #e.names or 0 do names[#names + 1] = e.names[k] end
+    end
+    if #names > 0 then
+      lines[#lines + 1] = '|cffffb060Enchant' .. (#names > 1 and 's' or '') .. ' ignored: ' .. table.concat(names, ', ') .. '. Both sides are simmed without ' .. (#names > 1 and 'them' or 'it') .. '.|r'
+      if a.ench and #a.ench.unread > 0 then lines[#lines + 1] = '|cffffb060Could not be read, so still counted: ' .. table.concat(a.ench.unread, ', ') .. '|r' end
+      if a.newEnch and #a.newEnch.unread > 0 and not a.newEnch.fx then lines[#lines + 1] = '|cffffb060Could not be read, so not counted: ' .. table.concat(a.newEnch.unread, ', ') .. '|r' end
+    end
+    if a.with then
+      local w, now = a.with, res.now.dps
+      local wpct = now > 0 and 100 * w.diff / now or 0
+      if a.worth then lines[#lines + 1] = string.format('With its enchant: |cff40ff40%.1f DPS|r (%.1f%%)  |cff999999+-%.1f|r', -w.diff, -wpct, w.err)
+      else
+        lines[#lines + 1] = string.format('With the enchants as they are now:\n|cff%s%+.1f DPS%s|r%s  |cff999999+-%.1f|r', math.abs(w.diff) <= w.err and 'cccccc' or (w.diff > 0 and '40ff40' or 'ff5050'),
+          w.diff, math.abs(w.diff) <= w.err and ': about the same' or '', math.abs(w.diff) <= w.err and '' or string.format(' (%+.1f%%)', wpct), w.err)
+      end
     end
   end
   -- effects the sim does not know (use effects, procs, odd equip lines): on the new item and on what it would replace
@@ -600,10 +662,16 @@ local function resultText(res)
     end
   end
   local fewest = res.n
-  for i = 1, #res.alts do if res.alts[i].n and res.alts[i].n < fewest then fewest = res.alts[i].n end end
-  lines[#lines + 1] = string.format('|cff777777%.1f DPS as you are%s. %s Enchants are not counted.%s|r', res.base.dps,
-    res.plain == false and ' (without the enchant)' or '',
+  for i = 1, #res.alts do
+    local a = res.alts[i]
+    if a.n and a.n < fewest then fewest = a.n end
+    if a.with and a.with.n < fewest then fewest = a.with.n end
+  end
+  -- as you are: with your enchants when they were played as well (the number on the character sheet)
+  lines[#lines + 1] = string.format('|cff777777%.1f DPS as you are%s. %s%s%s|r', (res.now or res.base).dps,
+    res.plain == false and (res.now and string.format(', %.1f without the enchant', res.base.dps) or ' (without the enchant)') or '',
     fewest < res.n and string.format('Exact enough after %d of %d fights.', fewest, res.n) or string.format('%d fights.', res.n),
+    res.now and '' or ' Enchants are not counted.',
     (WL.char and (WL.char.level or 60) < 60) and ' Played at level 60.' or '')
   return table.concat(lines, '\n')
 end

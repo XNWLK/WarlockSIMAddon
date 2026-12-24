@@ -800,7 +800,7 @@ local function buildBagView(page, home)
   v.again = Button(v, 'Sim again', 86, start, 'Looks into your bags again and sims what is new. What was simmed with the gear and settings you have now is taken as it is.')
   v.again:SetPoint('TOPRIGHT', 0, 3)
   page.simBags = Button(home, 'Sim my bags', 104, function() local b = WL.bagSims(); if b and b.run then show(true) else start() end end,
-    'Sims every item in your bags that you can wear now against what you wear in its slot, one after the other, and lists them best first. Enchants are left out on both sides, as in every item sim.\n\nNot in combat. A sim you start yourself goes first; the bags go on after it.')
+    'Sims every item in your bags that you can wear now against what you wear in its slot, one after the other, and lists them best first. Enchants are left out on both sides; hover an item for the number with the enchants as they are now.\n\nNot in combat. A sim you start yourself goes first; the bags go on after it.')
   page.simBags:SetPoint('TOPRIGHT', 0, 4)
   v.status = Line(v, 'GameFontHighlightSmall', 0, -25, 0)
   if v.status.SetWordWrap then v.status:SetWordWrap(false) end
