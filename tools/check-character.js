@@ -792,7 +792,7 @@ do
   local und = { mainHand = 278221, items = { [2] = 278504, [8] = 278254, [16] = 278221 } }
   local gb = WL.wornGearBuilder(und)
   check(gb and gb.slots.neck and gb.slots.neck.id == 278504 and gb.slots.feet and gb.slots.feet.id == 278254, 'neck and feet under their own names')
-  check(spVs(und, 'undead') == 23 + 19 + 12 and spVs(und, '') == 0 and spVs(und, 'demon') == 0, 'Undead gear: ' .. spVs(und, 'undead') .. ' / ' .. spVs(und, ''))
+  check(spVs(und, 'undead') == 30 + 19 + 26 and spVs(und, '') == 0 and spVs(und, 'demon') == 0, 'Undead gear: ' .. spVs(und, 'undead') .. ' / ' .. spVs(und, ''))
   check(WL.wornGearBuilder({ items = { [2] = 278504 } }) ~= nil, "Gharalis' Nightmare alone has an effect")
   local names = table.concat(WL.wornEffectNames(und), ', ')
   check(names:find("Gharalis' Nightmare", 1, true) and names:find('Footwraps of the Fallen Watch', 1, true) and names:find('Eventide Blade', 1, true), 'named: ' .. names)

@@ -3,6 +3,18 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.21.7
+
+Six raid items do more against their kind of enemy. Nothing changes for anyone else. A /reload is enough after updating.
+
+**Changed**
+- The spell power of these items against their kind of enemy, by the newest item data (it counts with that "Boss type" in Raid setup):
+  Eventide Blade 26 against Undead (was 12), Band of the Bound Wyrm 28 against Demons (was 12), Astralthorn Dagger 28 against
+  Elementals (was 14), Gharalis' Nightmare 30 against Undead (was 23), Vest of Unshackled Beasts 21 against Humanoids (was 11).
+
+**New**
+- Webwoven Sash: its 28 spell power against Beasts counts.
+
 ## v0.21.6
 
 No DPS changes. A /reload is enough after updating.

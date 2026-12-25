@@ -895,7 +895,7 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     mod: b => { b.talents.moltenSkin = 5; }, unlike: b => { delete b.talents.moltenSkin; return b; }, has: ['unlike', 'row:hellfire'] })],
   // trinkets and other worn gear, each where its condition holds; vs: the same fights without it
   [744, 219345, 270276, 271905, 272059, 272061].map(id => GEAR_SCENE(id, 'trinket1', WL.TRINKET_FX[id])),
-  [2169, 4771, 6695, 18346, 23084, 278454, 278541, 278976, 279833, 279835, 286552, 287035].map(id => GEAR_SCENE(id, WL.ITEM_FX[id].slot, WL.ITEM_FX[id])),
+  [2169, 4771, 6695, 18346, 23084, 278454, 278541, 278659, 278976, 279833, 279835, 286552, 287035].map(id => GEAR_SCENE(id, WL.ITEM_FX[id].slot, WL.ITEM_FX[id])),
   // the older Lieutenant Commander's Threads 4 (blue) and Field Marshal's Threads 3; vs: one piece less
   [[346, 4], [1746, 3]].map(x => S('set ' + x[0] + ' at ' + x[1] + ' pieces', [['gearBuilder', V285_SET(x[0], x[1])]], { builds: ['demo_pact_fire'], races: ['orc'], stats: true,
     mod: b => { b.talents.bane = 0; }, vs: [['gearBuilder', V285_SET(x[0], x[1] - 1)]], has: ['vsDiff', 'row:immolate'] })),
