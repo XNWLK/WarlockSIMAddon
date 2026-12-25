@@ -3,6 +3,18 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.22.0
+
+A /reload is enough after updating.
+
+**New**
+- *Sim my bags* also tries set pieces together. A single piece of a set often looks worse than what you wear, because the bonus
+  only comes with several of them. Now the pieces in your bags that reach a set bonus together get a line of their own at the top
+  of the list, for example "Demonheart Raiment, 4 pieces: +12.3 DPS". Pieces you already wear count towards the bonus. Hover the line
+  to see which pieces to put on, what comes off, and how much of it is the set bonus.
+- An item in the list that is better together with others says so when you hover it.
+- Item sims say which kind of enemy a set bonus works against, and whether your "Boss type" in Raid setup is one of them.
+
 ## v0.21.7
 
 Six raid items do more against their kind of enemy. Nothing changes for anyone else. A /reload is enough after updating.

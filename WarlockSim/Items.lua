@@ -245,7 +245,8 @@ end
 
 -- Item sets (WL.ITEM_SETS, WL.SET_FX): what changes when what you wear goes from `before` to `after` ({ [slot] = item id },
 -- each item counted once). nil when no set bonus changes; else { gain = stats, lose = stats (plain stat bonuses, item stat
--- names), delta = gain - lose, fx = true when a bonus of the fight changes, names = { "Magister's Regalia 2 -> 3 of 8" } }.
+-- names), delta = gain - lose, fx = true when a bonus of the fight changes, names = { "Magister's Regalia 2 -> 3 of 8" },
+-- equips = the new bonuses that count against a kind of enemy only (WL.SET_FX equipAt entries) }.
 local SET_OF
 local function setCounts(items)
   if not SET_OF then
@@ -264,7 +265,7 @@ function WL.setChange(before, after)
   for sid in pairs(a) do if not seen[sid] then seen[sid] = true; list[#list + 1] = sid end end
   for sid in pairs(b) do if not seen[sid] then seen[sid] = true; list[#list + 1] = sid end end
   table.sort(list)
-  local gain, lose, names, fx = {}, {}, {}, false
+  local gain, lose, names, equips, fx = {}, {}, {}, {}, false
   for _, sid in ipairs(list) do
     local s, n0, n1, changed = WL.ITEM_SETS[sid], a[sid] or 0, b[sid] or 0, false
     for _, bo in ipairs(s.bonuses or {}) do
@@ -279,13 +280,86 @@ function WL.setChange(before, after)
       for _, t in ipairs({ sf.at, sf.equipAt or {}, sf.tapAt or {}, sf.castAt or {} }) do   -- sim v251: equipAt (against a kind of enemy), tapAt (Life Tap's mana); v285: castAt (Immolate's cast time)
         for k in pairs(t) do local need = tonumber(k); if (n0 >= need) ~= (n1 >= need) then changed, fx = true, true end end
       end
+      for k, e in pairs(sf.equipAt or {}) do if n0 < tonumber(k) and n1 >= tonumber(k) then equips[#equips + 1] = e end end
     end
     if changed then names[#names + 1] = string.format('%s %d -> %d of %d', s.name, n0, n1, s.size) end
   end
   if #names == 0 then return nil end
   local delta = {}
   for i = 1, #WL.ITEM_STAT_ORDER do local k = WL.ITEM_STAT_ORDER[i]; delta[k] = (gain[k] or 0) - (lose[k] or 0) end
-  return { gain = gain, lose = lose, delta = delta, fx = fx, names = names }
+  return { gain = gain, lose = lose, delta = delta, fx = fx, names = names, equips = equips }
+end
+
+-- The set an item belongs to, and the numbers of pieces at which a set gives something the sim counts, smallest first.
+function WL.setOf(id) setCounts(nil); return SET_OF[id] end
+function WL.setNeeds(sid)
+  local s, sf, has, out = WL.ITEM_SETS[sid], WL.SET_FX and WL.SET_FX[sid], {}, {}
+  for _, bo in ipairs(s and s.bonuses or {}) do has[bo.n] = true end
+  if sf then for _, t in ipairs({ sf.at, sf.equipAt or {}, sf.tapAt or {}, sf.castAt or {} }) do for k in pairs(t) do has[tonumber(k)] = true end end end
+  for n in pairs(has) do out[#out + 1] = n end
+  table.sort(out)
+  return out
+end
+-- Set pieces put on together: an item on its own never shows what a bonus of several pieces brings. worn: { [slot] = item
+-- id }; cands: { { id = , uniq = , by = { [slot] = the DPS it changes alone there, set bonuses left out }, lost = { [slot] =
+-- what breaking a set you wear costs then } }, ... }. For every bonus that takes at least two of them more than you wear:
+-- the pieces that reach it at the smallest loss, one a slot, beside the pieces you wear. An estimate from the single items,
+-- for the choice only: a bonus several of them break counts once. The choice is then simmed. Returns { { sid =, need =, worn = pieces you wear, puts = { { slot =, cand = }, ... } }, ... }, by set and bonus.
+-- (The website's best-combination search does this since sim v300, WL.gearSetMoves.)
+local PAIRED = { [11] = 12, [13] = 14 }                       -- two rings, two trinkets: both can be of one set
+function WL.setPicks(worn, cands)
+  local counts, on, bySet, sids, out = setCounts(worn), {}, {}, {}, {}
+  for _, id in pairs(worn or {}) do on[id] = true end
+  for i = 1, #cands do
+    local c = cands[i]
+    local sid = SET_OF[c.id]
+    if sid and not on[c.id] then
+      if not bySet[sid] then bySet[sid] = {}; sids[#sids + 1] = sid end
+      for slot, d in pairs(c.by) do
+        if SET_OF[worn[slot] or 0] ~= sid then                -- in the place of another piece it adds none
+          local l = bySet[sid][slot] or {}
+          bySet[sid][slot] = l
+          if PAIRED[slot] or PAIRED[slot - 1] or not l[1] then l[#l + 1] = { slot = slot, cand = c, d = d }
+          elseif d > l[1].d then l[1] = { slot = slot, cand = c, d = d } end   -- one slot: only its best piece
+        end
+      end
+    end
+  end
+  table.sort(sids)
+  for _, sid in ipairs(sids) do
+    local slots, n0 = {}, counts[sid] or 0
+    for slot in pairs(bySet[sid]) do slots[#slots + 1] = slot end
+    table.sort(slots)
+    for _, need in ipairs(WL.setNeeds(sid)) do
+      local best, bestSum, picked = nil, nil, {}
+      local function try(k, left, sum)
+        if left == 0 then
+          local broken = {}
+          for i = 1, #picked do
+            local p = picked[i]
+            local s, v = SET_OF[worn[p.slot] or 0], p.cand.lost and p.cand.lost[p.slot] or 0
+            if s and v < (broken[s] or 0) then broken[s] = v end
+          end
+          for _, v in pairs(broken) do sum = sum + v end
+          if not best or sum > bestSum then best, bestSum = {}, sum; for i = 1, #picked do best[i] = picked[i] end end
+          return
+        end
+        if #slots - k + 1 < left then return end
+        for _, p in ipairs(bySet[sid][slots[k]]) do
+          local ok = true
+          for i = 1, #picked do
+            local q = picked[i]
+            if q.cand.id == p.cand.id or (PAIRED[q.slot] == p.slot and WL.uniqueClash(q.cand.id, q.cand.uniq, p.cand.id, p.cand.uniq)) then ok = false end
+          end
+          if ok then picked[#picked + 1] = p; try(k + 1, left - 1, sum + p.d); picked[#picked] = nil end
+        end
+        try(k + 1, left, sum)
+      end
+      if need - n0 >= 2 then try(1, need - n0, 0) end
+      if best then out[#out + 1] = { sid = sid, need = need, worn = n0, puts = best } end
+    end
+  end
+  return out
 end
 
 -- Unique items (sim v237: the website's gear builder never puts on two items of one unique-equipped category).

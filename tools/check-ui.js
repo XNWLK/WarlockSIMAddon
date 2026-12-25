@@ -2657,6 +2657,53 @@ step('an item sim with enchants on either side: a second number with the enchant
     MOCK.equipped[17] = nil; W.doReadCharacter(); t = look(1401); a, b = two(t); near(b - a, dps(65, 0) - dps(10, 0), 'only the staff'); assert(t:find('Enchant ignored: +55 Spell Power on Harvest Staff. Both sides are simmed without it.', 1, true) and t:find('DPS as you are. ', 1, true), t)
   end)
   W.simulate = sims; MOCK.equipped, MOCK.items = eq, keepItems; W.db.options.itemFights, W.db.options.stopEarly = keepFights, nil; W.doReadCharacter(); assert(ok, err)`);
+step('Sim my bags: set pieces that give a bonus only together, on a line of their own at the top', `local W, n = WLX, 60
+  local items, sims, early, boss = W.copy(MOCK.items), W.simulate, W.db.options.stopEarly, W.cfg.fight.bossType
+  local function I(id, name, loc, sp, ench, line) MOCK.items[id] = { name = name, loc = loc, class = 4, sub = 1, ench = ench, api = { ITEM_MOD_SPELL_POWER_SHORT = sp }, lines = { name, line } } end
+  local function plain(t) return BG.plain(t) end
+  BG.on({ 16686, 16688, 16687, 1301 })
+  local ok, err = pcall(function()
+    I(16686, "Magister's Crown", 'INVTYPE_HEAD', 38); I(16688, "Magister's Robes", 'INVTYPE_ROBE', 37); I(16687, "Magister's Leggings", 'INVTYPE_LEGS', 39); I(16684, "Magister's Gloves", 'INVTYPE_HAND', 10)
+    I(1701, 'Hood', 'INVTYPE_HEAD', 40); I(1702, 'Vest', 'INVTYPE_CHEST', 40, 2500, 'Enchanted: +7 Spell Power'); I(1703, 'Pants', 'INVTYPE_LEGS', 40); I(1704, 'Mitts', 'INVTYPE_HAND', 40)
+    MOCK.equipped = { [1] = 1701, [5] = 1702, [7] = 1703, [10] = 1704 }; W.db.options.itemFights, W.db.options.stopEarly = n, false
+    local runs = 0; W.simulate = function(...) runs = runs + 1; return sims(...) end
+    UT.open('items'); W.doReadCharacter(); W.refresh(); MOCK.click('Sim my bags'); assert(W.bagSims().sets == nil and W.bagSims().run); BG.done()
+    local bag = W.bagSims(); assert(#bag.sets == 1, 'lines: ' .. #bag.sets); local e = bag.sets[1]; assert(e.name == "Magister's Regalia, 3 pieces" and #e.puts == 3 and e.need == 3, e.name)
+    -- the same worked out here: 6 less spell power on the items, 18 from the set; the vest's enchant (7) off on both sides, or lost
+    local build, race = W.characterBuildNow(), W.raceKey()
+    local function dps(sp) local c = W.copy(W.characterConfig()); c.gear.sp = c.gear.sp + sp; return sims(build, race, c, { iterations = n }).dps end
+    local want = dps(-7 - 6 + 18) - dps(-7); assert(math.abs(e.ans.sum.diff - want) < 1e-6, 'together: ' .. e.ans.sum.diff .. ', expected ' .. want)
+    local t = plain(W.bagAnswer(e.link)); local its, set = t:match('Items: ([%+%-][%d%.]+) DPS.-Set bonus: ([%+%-][%d%.]+) DPS'); assert(math.abs(its - (dps(-13) - dps(-7))) < 0.06 and math.abs(set - (dps(5) - dps(-13))) < 0.06, t)
+    local now = t:match('With the enchants as they are now:%c([%+%-][%d%.]+) DPS'); assert(math.abs(now - (dps(5) - dps(0))) < 0.06, t)
+    assert(t:find('Instead of Hood, Vest, Pants:', 1, true) and t:find("Set: Magister's Regalia 0 -> 3 of 8 (+18 spell power)", 1, true) and t:find('Enchant ignored: +7 Spell Power on Vest', 1, true), t)
+    -- each piece alone is worse; the line stands first, is lit up and says what to put on
+    for _, x in ipairs({ 'Crown', 'Robes', 'Leggings' }) do assert(BG.has("Magister's " .. x).ans.sum.diff < 0, x) end
+    local rows = BG.rows(); assert(rows[1].name.text == e.name and rows[1].back.shown and plain(rows[1].dps.text):find('^%+%d') and rows[1].bagRow == e, rows[1].name.text); assert(rows[1].sub.text:find('^INVTYPE_HEAD, INVTYPE_%a+, INVTYPE_LEGS$') or not rows[1].sub.text:find('instead', 1, true), rows[1].sub.text)
+    assert(UT.see('^Set pieces put on together %(1%)$') and UT.see('1 item and 1 set are better than what you wear'), 'the lines over it')
+    local function tip(f) local tips = {}; GameTooltip.AddLine = function(_, x) tips[#tips + 1] = x end; f.scripts.OnEnter(f); rawset(GameTooltip, 'AddLine', nil); return plain(table.concat(tips, ' ')) end
+    t = tip(rows[1]); assert(t:find("Put on together: ", 1, true) and t:find("[Magister's Robes]", 1, true) and t:find('Items: ', 1, true), t)
+    rows[1].scripts.OnClick(rows[1]); assert(not WarlockSimItemPanel:IsShown() and not W.jobRunning(), 'no item: no panel')
+    local fold = UT.see('^Worse %(3%)$'); assert(fold, 'three alone are worse'); fold.parent.scripts.OnClick(fold.parent); rows = BG.rows(); t = tip(rows[#rows]); assert(t:find("Better together with others: see Magister's Regalia, 3 pieces", 1, true), t); fold.parent.scripts.OnClick(fold.parent)
+    -- again: nothing is played, the line is there
+    local first = e.ans.sum.diff; runs = 0; MOCK.click('Sim again'); assert(runs == 0 and not W.bagSims().run and #W.bagSims().sets == 1 and W.bagSims().sets[1].ans.sum.diff == first, 'again: ' .. runs)
+    -- stopped before the sets, and on again: the same number; a sim of yours in between as well
+    W.db.options.itemFights = n + 1; assert(W.simBags()); BG.till('the items', function() return W.bagSims().sets ~= nil end); assert(W.bagSims().run and not W.bagSims().sets[1].ans); MOCK.click('Stop'); for i = 1, 30 do MOCK.frame() end; assert(not W.bagSims().run and W.bagSims().stopped == 'you')
+    if not W.bagSims().sets[1].ans then assert(UT.see('Stopped: 4 of 5 done'), 'how far') end
+    assert(W.simBags()); BG.done(); local other = W.bagSims().sets[1].ans.sum.diff
+    W.db.options.itemFights = n; assert(W.simBags()); BG.done(); assert(W.bagSims().sets[1].ans.sum.diff == first)
+    W.db.options.itemFights = n + 1; W.db.options.itemFights = n + 2; assert(W.simBags()); BG.till('the items', function() return W.bagSims().sets ~= nil end); W.startJob('Mine', 1, function(j) j.result.kind = 'roll'; coroutine.yield() end); BG.done(); assert(W.bagSims().sets[1].ans.sum, 'after yours')
+    W.db.options.itemFights = n + 1; assert(W.simBags()); BG.done(); assert(W.bagSims().sets[1].ans.sum.diff == other, 'other after a stop')
+    -- one worn already: two more are needed, and it says so; two worn: the third alone does it, no line
+    W.db.options.itemFights = n; MOCK.equipped[1] = 16686; assert(W.simBags()); BG.done(); e = W.bagSims().sets[1]; assert(#W.bagSims().sets == 1 and #e.puts == 2 and e.where:find('(you wear 1)', 1, true), e.where)
+    MOCK.equipped[5] = 16688; assert(W.simBags()); BG.done(); assert(#W.bagSims().sets == 0, 'the third alone'); assert(BG.has("Magister's Leggings").ans.sum.diff > 0)
+    -- the bonus against a kind of enemy: named, and whether you fight it
+    I(280887, 'Demonheart Hood', 'INVTYPE_HEAD', 38); I(280883, 'Demonheart Robes', 'INVTYPE_ROBE', 38); I(280886, 'Demonheart Leggings', 'INVTYPE_LEGS', 38); I(280888, 'Demonheart Gloves', 'INVTYPE_HAND', 38)
+    MOCK.equipped = { [1] = 1701, [5] = 1702, [7] = 1703, [10] = 1704 }; BG.on({ 280887, 280883, 280886, 280888 }); local four = {}
+    for _, b in ipairs({ '', 'demon' }) do W.cfg.fight.bossType = b; W.refresh(); assert(W.simBags()); BG.done(); for _, x in ipairs(W.bagSims().sets) do if x.need == 4 then four[b] = { x.ans.sum.diff, plain(W.bagAnswer(x.link)) } end end end
+    assert(four[''] and four.demon and four.demon[1] > four[''][1] + 1, 'against Demons')
+    assert(four[''][2]:find('only against Demon', 1, true) and four[''][2]:find('none of the boss types set now is that, so it adds nothing', 1, true) and not four.demon[2]:find('adds nothing', 1, true), four[''][2])
+  end)
+  W.simulate = sims; BG.off(); MOCK.items = items; W.db.options.stopEarly, W.cfg.fight.bossType = early, boss; W.doReadCharacter(); W.refresh(); UT.open('dps'); assert(ok, err)`);
 done();
 function done() {
   console.log('\n' + host.limits());

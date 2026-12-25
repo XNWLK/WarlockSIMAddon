@@ -425,6 +425,7 @@ end
 -- An item's comparison made ready to be played: { item, alts, total = its fights, play = function(j, res) }, or nil and a
 -- plain sentence. given: the context of the sims that start by themselves or for many items (your bags, loot rolls); they
 -- leave out what you cannot wear ('cannot' instead of a sentence).
+local comparison
 local function itemPlan(link, worn, given)
   local item = readItem(link)
   if given and not wearable(item) then return nil, 'cannot' end
@@ -435,6 +436,36 @@ local function itemPlan(link, worn, given)
     cx, why = contextNow()
     if not cx then return nil, why end
   end
+  return comparison(item, alts, cx, link, worn, given)
+end
+-- The stats of several items or enchants as one.
+local function sumStats(list)
+  local t = {}
+  for i = 1, #list do for k, v in pairs(list[i]) do t[k] = (t[k] or 0) + v end end
+  return t
+end
+-- The same for several set pieces put on together (e: a line of setRows, further down): one comparison, all of them against
+-- all that comes off. res.item is then { name, stats = their sum, parts = the items }.
+local function setPlan(e, cx)
+  local item = { name = e.name, stats = {}, parts = {}, unknown = {} }
+  local a = { puts = {}, olds = {}, items = {}, label = {} }
+  for i = 1, #e.puts do
+    local p = e.puts[i]
+    local new, old = readItem(p.link), equipped(p.slot)
+    if not wearable(new) then return nil, 'You cannot wear all of them.' end
+    item.parts[i], item.stats[i] = new, new.stats
+    a.puts[i] = { slot = p.slot, item = new }
+    if p.slot == 16 then a.mainHand = true end
+    if old then
+      a.olds[#a.olds + 1], a.items[#a.items + 1], a.label[#a.label + 1] = old.stats, old, old.name
+    end
+  end
+  item.stats = sumStats(item.stats)
+  a.label = #a.label > 0 and table.concat(a.label, ', ') or 'empty slots'
+  return comparison(item, { a }, cx, e.link, nil, true)
+end
+-- Both of them. item: what is put on; alts: what it is put on instead of, each played on its own.
+function comparison(item, alts, cx, link, worn, given)
   local build, cfg, race, n, made, ch = cx.build, cx.cfg, cx.race, cx.n, cx.made, cx.ch
   local B, plan, planned, more = cx.bases, {}, {}, 0       -- plan: the runs as you are still to play; more: the runs with a new item's own enchant
   for i = 1, #alts do
@@ -454,8 +485,15 @@ local function itemPlan(link, worn, given)
     end
     a.gear, a.delta = WL.gearWithSwap(start, a.worth and {} or item.stats, a.olds, cfg)
     local after
-    if ch and a.slot then
-      after = WL.wornSwap(w, a.slot, (not a.worth) and itemID(item.link) or nil)
+    local hand = a.slot == 16 and item or nil                  -- what goes into the main hand
+    if ch and (a.slot or a.puts) then
+      if a.puts then
+        after = w
+        for k = 1, #a.puts do
+          after = WL.wornSwap(after, a.puts[k].slot, itemID(a.puts[k].item.link))
+          if a.puts[k].slot == 16 then hand = a.puts[k].item end
+        end
+      else after = WL.wornSwap(w, a.slot, (not a.worth) and itemID(item.link) or nil) end
       if item.equipLoc == 'INVTYPE_2HWEAPON' and not a.worth then after = WL.wornSwap(after, 17, nil) end   -- the off hand comes off too
       -- its buff from before the pull is in your numbers already (somebody else's was on you): it counts once
       local twice = WL.prepullTwice(ch, after)
@@ -472,13 +510,13 @@ local function itemPlan(link, worn, given)
     -- a second number when either side has an enchant (Xn, 2026-12-24): you as you are against the new item, every item with
     -- the enchant it has now. The side with the new item is only played again when that one's own enchant changes something:
     -- without one it is the side above (what comes off took its enchant with it).
-    a.newEnch = (not a.worth) and enchantsOn({ item }) or nil
-    local main = a.newEnch and a.slot == 16 and after and tonumber(item.link:match('item:%d+:(%d+)')) or nil
+    a.newEnch = (not a.worth) and enchantsOn(item.parts or { item }) or nil
+    local main = a.newEnch and hand and after and tonumber(hand.link:match('item:%d+:(%d+)')) or nil
     if main and WL.ENCHANT_FX[main] then a.newEnch.fx = true end
     if enchantCounts(a.ench) or enchantCounts(a.newEnch) then
       a.with = {}
       if enchantCounts(a.newEnch) then
-        a.with.gear = WL.gearWithSwap(a.setGear or a.gear, a.newEnch.stats[1], {}, cfg)
+        a.with.gear = WL.gearWithSwap(a.setGear or a.gear, sumStats(a.newEnch.stats), {}, cfg)
         if a.newEnch.fx then after = copy(after); after.mainEnchant = main end
         a.with.gb = after and WL.wornGearBuilder(after) or nil
         more = more + 1
@@ -583,17 +621,23 @@ local function signed(v, err)
   return string.format('|cff%s%+.1f DPS|r |cff999999+-%.1f|r', col, v, err)
 end
 local function setLines(lines, a, sign)
-  lines[#lines + 1] = 'Item: ' .. signed(sign * a.itemDiff, a.itemErr) .. '   Set bonus: ' .. signed(sign * a.setDiff, a.setErr)
+  lines[#lines + 1] = (a.puts and 'Items: ' or 'Item: ') .. signed(sign * a.itemDiff, a.itemErr) .. '   Set bonus: ' .. signed(sign * a.setDiff, a.setErr)
   local d = sign > 0 and a.set.delta or {}
   if sign < 0 then for k, v in pairs(a.set.delta) do d[k] = -v end end
   local what = WL.describeStats(d, true)
   local any = false
   for _, v in pairs(d) do if v ~= 0 then any = true end end
   lines[#lines + 1] = '|cffaaaaaaSet: ' .. table.concat(a.set.names, ', ') .. ' (' .. (any and what or '') .. (a.set.fx and ((any and ', ' or '') .. 'its effect in the fight') or '') .. ')|r'
+  for _, e in ipairs(sign > 0 and a.set.equips or {}) do     -- a bonus against a kind of enemy: which, and whether you fight it
+    lines[#lines + 1] = '|cffaaaaaaSet bonus: ' .. WL.fxCountedText({ equip = e }, WL.cfg) .. '|r'
+  end
 end
 -- stats in words; no stat, but an effect that is played in the fight (named below): said so, not "nothing"
 local NOTHING = WL.describeStats({}, false)
-local function hasEffect(it) return it ~= nil and (it.fx ~= nil or it.hp5 ~= nil) end
+local function hasEffect(it)
+  for _, p in ipairs(it and it.parts or {}) do if p.fx ~= nil or p.hp5 ~= nil then return true end end
+  return it ~= nil and (it.fx ~= nil or it.hp5 ~= nil)
+end
 local function statWords(d, signed, effect)
   local t = WL.describeStats(d, signed)
   return (effect and t == NOTHING) and 'no plain stats, only its effect (below)' or t
@@ -628,7 +672,7 @@ local function resultText(res)
     if #names > 0 then
       lines[#lines + 1] = '|cffffb060Enchant' .. (#names > 1 and 's' or '') .. ' ignored: ' .. table.concat(names, ', ') .. '. Both sides are simmed without ' .. (#names > 1 and 'them' or 'it') .. '.|r'
       if a.ench and #a.ench.unread > 0 then lines[#lines + 1] = '|cffffb060Could not be read, so still counted: ' .. table.concat(a.ench.unread, ', ') .. '|r' end
-      if a.newEnch and #a.newEnch.unread > 0 and not a.newEnch.fx then lines[#lines + 1] = '|cffffb060Could not be read, so not counted: ' .. table.concat(a.newEnch.unread, ', ') .. '|r' end
+      if a.newEnch and #a.newEnch.unread > 0 then lines[#lines + 1] = '|cffffb060Could not be read, so not counted: ' .. table.concat(a.newEnch.unread, ', ') .. '|r' end
     end
     if a.with then
       local w, now = a.with, res.now.dps
@@ -653,8 +697,7 @@ local function resultText(res)
     local t = WL.fxCountedText(it.fx, WL.cfg) or (it.hp5 and ('its ' .. it.hp5 .. ' health per 5 sec., played in the fight')) or nil
     if t then lines[#lines + 1] = '|cffaaaaaaCounted on ' .. name .. ': ' .. t .. '|r' end
   end
-  counted(res.item.name, res.item)
-  notCounted(res.item.name, res.item.unknown)
+  for _, it in ipairs(res.item.parts or { res.item }) do counted(it.name, it); notCounted(it.name, it.unknown) end
   local seen = {}
   for i = 1, #res.alts do
     for _, old in pairs(res.alts[i].items or {}) do
@@ -685,14 +728,23 @@ local BAGS, ROLL = 'Your bags', 'Loot roll'
 local ROLL_MS = 8                                         -- a roll's sim starts by itself: never more of a frame than "Stay smooth"
 local function inCombat() return InCombatLockdown ~= nil and InCombatLockdown() and true or false end
 -- The short form of an answer: the better one of two slots; what the sim did not play on either side of it; nil for what
--- an item you wear is worth.
+-- an item you wear is worth. by, lost: the difference in each slot without a change of
+-- set bonuses, and what a broken one costs (for the choice of set pieces, WL.setPicks).
 local function summary(res)
-  local best = res.alts[1]
+  local best, by, lost = res.alts[1], {}, {}
   if res.worn or best.worth then return nil end
-  for i = 2, #res.alts do if res.alts[i].diff > best.diff then best = res.alts[i] end end
-  local unplayed = #(res.item.unknown or {}) > 0
+  for i = 1, #res.alts do
+    local a = res.alts[i]
+    if a.diff > best.diff then best = a end
+    if a.slot then by[a.slot] = a.set and a.itemDiff or a.diff; lost[a.slot] = a.set and math.min(0, a.setDiff) or nil end
+  end
+  local unplayed, wear = false, true
+  for _, it in ipairs(res.item.parts or { res.item }) do
+    if #(it.unknown or {}) > 0 then unplayed = true end
+    wear = wear and wearable(it)
+  end
   for _, old in pairs(best.items or {}) do if #(old.unknown or {}) > 0 then unplayed = true end end
-  return { diff = best.diff, err = best.err, label = best.label, unplayed = unplayed, wear = wearable(res.item) }
+  return { diff = best.diff, err = best.err, label = best.label, unplayed = unplayed, wear = wear, by = by, lost = lost }
 end
 -- f in a coroutine of its own: its pauses are passed on, its error is caught (a pcall could not be paused in).
 local function guarded(f, ...)
@@ -707,8 +759,10 @@ end
 -- Inside a job: one item simmed as WL.simItem does. planned: its share of the job's fights so far. Returns { sum = its
 -- short answer } (the whole one is in results) or { why = a plain sentence }; none = true: you cannot wear it, nothing to
 -- say. sure: it stays so until your gear or settings change (none: until you learn to wear it, looked at again each time).
-local function simOne(j, link, cx, planned)
-  local p, why = itemPlan(link, false, cx)
+-- set: set pieces together (a line of setRows) in place of the item; link is then the name their answer is kept under.
+local function simOne(j, link, cx, planned, set)
+  local p, why
+  if set then p, why = setPlan(set, cx) else p, why = itemPlan(link, false, cx) end
   if p and p.alts[1].worth then p, why = nil, 'You wear one of these.' end
   j.total = j.total + (p and p.total or 0) - planned
   if not p then return { none = why == 'cannot' or nil, why = why, sure = true } end
@@ -720,18 +774,19 @@ local function simOne(j, link, cx, planned)
   results[link] = r
   return { sum = r.sum }
 end
-local function simOneSafe(j, link, cx, planned)
+local function simOneSafe(j, link, cx, planned, set)
   local before = j.done
-  local ok, ans = guarded(simOne, j, link, cx, planned)
+  local ok, ans = guarded(simOne, j, link, cx, planned, set)
   if ok then return ans end
   WL.lastError = 'item sim: ' .. tostring(ans)
   j.done = before
-  return { why = 'This item could not be simmed.' }
+  return { why = set and 'These items could not be simmed.' or 'This item could not be simmed.' }
 end
 
 -- Your bags. bag.rows: every kind of item in them once, the ones of the highest item level first; row.ans is its answer.
 -- bag.run: rows are still to be done. bag.stopped: 'you' (Stop), 'gear' or 'settings' (changed on the way: the rest would be
--- against something else than the ones before).
+-- against something else than the ones before). bag.sets: set pieces out of the bags put on together (setRows), made when every
+-- item has its answer; simmed after them.
 local bag
 local bagWatch, bagSince = CreateFrame('Frame'), 0        -- shown only while bag.run
 bagWatch:Hide()
@@ -762,26 +817,69 @@ local function bagRows()
   table.sort(rows, function(x, y) if x.ilvl ~= y.ilvl then return x.ilvl > y.ilvl end; return x.at < y.at end)
   return rows
 end
+-- The set pieces in the bags that reach a bonus only together, chosen by what each of them does alone (WL.setPicks): one
+-- line for each set and bonus. Lines like the items' (link = the name their answer is kept under).
+local function setRows(this)
+  local ch, cands, out = this.cx.ch, {}, {}
+  local worn = ch and ch.worn and ch.worn.items
+  if type(worn) ~= 'table' then return out end
+  for i = 1, #this.rows do
+    local row = this.rows[i]
+    local s, id = row.ans and row.ans.sum, itemID(row.link)
+    if s and s.by and WL.setOf(id) and row.slot ~= 17 and row.equipLoc ~= 'INVTYPE_2HWEAPON' then
+      cands[#cands + 1] = { id = id, by = s.by, lost = s.lost, uniq = readItem(row.link).uniq, row = row }
+    end
+  end
+  for i, p in ipairs(#cands > 1 and WL.setPicks(worn, cands) or {}) do
+    local e = { sid = p.sid, need = p.need, puts = {}, at = i, name = WL.ITEM_SETS[p.sid].name .. ', ' .. p.need .. ' pieces' }
+    local key, where = { 'set', p.sid, p.need }, {}
+    for k = 1, #p.puts do
+      local row, slot = p.puts[k].cand.row, p.puts[k].slot
+      e.puts[k] = { slot = slot, link = row.link }
+      key[#key + 1], where[k] = slot .. '=' .. row.link, row.where
+    end
+    e.icon = p.puts[1].cand.row.icon
+    e.where = table.concat(where, ', ') .. (p.worn > 0 and ' (you wear ' .. p.worn .. ')' or '')
+    e.link = table.concat(key, '|')
+    local r = results[e.link]
+    if r and r.made == this.cx.made and r.sum and r.sum.wear then e.ans = { sum = r.sum } end
+    out[i] = e
+  end
+  return out
+end
+-- The items of a line, loaded by the game?
+local function rowLoaded(row)
+  for i = 1, row.puts and #row.puts or 0 do if not allLoaded(row.puts[i].link) then return false end end
+  return row.puts ~= nil or allLoaded(row.link)
+end
 local LATE = 5                                            -- seconds an item may take to load
 local function playBags(j, this, todo, fights)
   local cx, since = this.cx, nil
   j.result.kind = 'bags'
-  while #todo > 0 and this == bag do
+  while this == bag and (#todo > 0 or not this.sets) do
     WL.bagSims()                                          -- ends the run when your gear or settings have changed
     if not this.run then break end
+    if #todo == 0 then                                    -- every item has its answer: now the set pieces together
+      this.sets = setRows(this)
+      for i = 1, #this.sets do
+        local e = this.sets[i]
+        if not e.ans then todo[#todo + 1] = e; j.total = j.total + fights(e) end
+      end
+      if #todo == 0 then break end
+    end
     local at
-    for i = 1, #todo do if allLoaded(todo[i].link) then at = i; break end end
+    for i = 1, #todo do if rowLoaded(todo[i]) then at = i; break end end
     if at then
       since = nil
       local row = table.remove(todo, at)
-      row.ans = simOneSafe(j, row.link, cx, fights(row))
+      row.ans = simOneSafe(j, row.link, cx, fights(row), row.puts and row or nil)
       bagsChanged()
     else                                                  -- only items the game has not loaded yet are left
       local t = GetTime()
       since = since or t
       if t - since > LATE then
-        for i = 1, #todo do todo[i].ans = { why = 'The game has not loaded this item.' } end
-        todo = {}
+        for i = 1, #todo do todo[i].ans = { why = todo[i].puts and 'The game has not loaded these items.' or 'The game has not loaded this item.' } end
+        todo, since = {}, nil
       else coroutine.yield() end
     end
   end
@@ -794,9 +892,11 @@ local function feedBags(anew)
   if not bag or not bag.run or inCombat() or WL.jobRunning() or (low and not (anew and low == BAGS)) or WL.itemWaits() then return end
   local this, todo, total = bag, {}, 0
   local function fights(row) return this.cx.n * (row.both and 2 or 1) end
-  for i = 1, #this.rows do
-    local row = this.rows[i]
-    if not row.ans then todo[#todo + 1] = row; total = total + fights(row) end
+  for _, list in ipairs({ this.rows, this.sets or {} }) do
+    for i = 1, #list do
+      local row = list[i]
+      if not row.ans then todo[#todo + 1] = row; total = total + fights(row) end
+    end
   end
   WL.startJob(BAGS, total, function(j)
     local ok, err = guarded(playBags, j, this, todo, fights)
@@ -833,11 +933,15 @@ function WL.simBags()
     if r and r.made == cx.made and r.sum and r.sum.wear then bag.rows[i].ans = { sum = r.sum }
     else bag.rows[i].ans = without[bag.rows[i].link]; bag.run = bag.run or not bag.rows[i].ans end
   end
+  if not bag.run then                                     -- every item has its answer already
+    bag.sets = setRows(bag)
+    for i = 1, #bag.sets do bag.run = bag.run or not bag.sets[i].ans end
+  end
   if bag.run then bagSince = 0; bagWatch:Show(); feedBags(true) else bagWatch:Hide() end
   bagsChanged()
   return true
 end
--- For the window: nil before the first time, else { rows, run, stopped, old = other gear or settings now than then }.
+-- For the window: nil before the first time, else { rows, sets (nil until the items are done), run, stopped, old = other gear or settings now than then }.
 -- old is only worked out again when something it depends on changed. Other gear or settings while the bags run end the run.
 -- Your character read again meanwhile (a sim you started does that) with other buffs does not: the list goes on with your
 -- numbers of its start, so that all of it is against the same, and is old.

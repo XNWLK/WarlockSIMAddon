@@ -58,6 +58,66 @@ do
   n = n + 1; if WL.setChange(m2, { [1] = 16686, [5] = 16688, [7] = 12345 }) ~= nil then bad[#bad + 1] = 'an item of no set changed a set' end
   n = n + 1; if WL.setChange(m2, { [1] = 16686, [5] = 16688, [11] = 16688 }) ~= nil then bad[#bad + 1] = 'a second copy of a piece counted' end
 end
+-- set pieces put on together (WL.setPicks): the same choice as trying every combination, for random gear and bags
+do
+  local seed = 7
+  local function rnd(k) seed = (seed * 16807) % 2147483647; return seed % k + 1 end
+  local LOC = { [16686] = { 1 }, [16689] = { 3 }, [16688] = { 5 }, [16685] = { 6 }, [16687] = { 7 }, [16682] = { 8 }, [16683] = { 9 }, [16684] = { 10 },   -- Magister's Regalia
+    [17064] = { 13, 14 }, [278476] = { 13, 14 }, [280887] = { 1 }, [273942] = { 3 }, [280882] = { 3 }, [280883] = { 5 }, [280888] = { 10 }, [273940] = { 7 }, [280886] = { 7 }, [280889] = { 8 } }
+  local ids = {}; for id in pairs(LOC) do ids[#ids + 1] = id end; table.sort(ids)
+  local lines = 0
+  for round = 1, 300 do
+    local worn, cands, costs = {}, {}, {}                   -- costs: what breaking the set of the piece worn there costs, whatever goes on
+    for _, id in ipairs(ids) do if rnd(5) == 1 then worn[LOC[id][rnd(#LOC[id])]] = id end end
+    for _, id in ipairs(ids) do if rnd(3) > 1 then
+      local c = { id = id, by = {}, lost = {} }
+      for _, s in ipairs(LOC[id]) do c.by[s] = rnd(4000) / 100 - 30; if worn[s] and WL.setOf(worn[s]) ~= WL.setOf(id) then costs[s] = costs[s] or -rnd(2000) / 100; c.lost[s] = costs[s] end end
+      cands[#cands + 1] = c
+    end end
+    local got = {}
+    for _, p in ipairs(WL.setPicks(worn, cands)) do
+      local sum, w = 0, WL.copy(worn)
+      local lost = {}
+      for _, q in ipairs(p.puts) do
+        sum = sum + q.cand.by[q.slot]; w[q.slot] = q.cand.id
+        local v = q.cand.lost[q.slot]; if v then local o = WL.setOf(worn[q.slot]); lost[o] = math.min(lost[o] or 0, v) end
+      end
+      for _, v in pairs(lost) do sum = sum + v end
+      local have, seen = 0, {}; for _, id in pairs(w) do if WL.setOf(id) == p.sid and not seen[id] then seen[id] = true; have = have + 1 end end
+      n = n + 1; if have ~= p.need then bad[#bad + 1] = 'setPicks: ' .. have .. ' pieces, not ' .. p.need end
+      got[p.sid .. '/' .. p.need] = sum; lines = lines + 1
+    end
+    -- every way to put pieces of one set on
+    local want = {}
+    for _, sid in ipairs({ 181, 241, 2100 }) do
+      local mine, n0, on = {}, 0, {}
+      for _, id in pairs(worn) do on[id] = true; if WL.setOf(id) == sid then n0 = n0 + 1 end end
+      for _, c in ipairs(cands) do if WL.setOf(c.id) == sid and not on[c.id] then mine[#mine + 1] = c end end
+      local best = {}
+      local function all(k, taken, m, sum)
+        if k > #mine then
+          for _, o in ipairs({ 181, 241, 2100 }) do     -- every other set broken: its largest loss once
+            local most = 0; for s, c in pairs(taken) do if c.lost[s] and WL.setOf(worn[s]) == o then most = math.min(most, c.lost[s]) end end; sum = sum + most
+          end
+          if m >= 2 and (not best[m] or sum > best[m]) then best[m] = sum end; return end
+        all(k + 1, taken, m, sum)
+        for s, d in pairs(mine[k].by) do if not taken[s] and WL.setOf(worn[s] or 0) ~= sid then taken[s] = mine[k]; all(k + 1, taken, m + 1, sum + d); taken[s] = nil end end
+      end
+      all(1, {}, 0, 0)
+      for _, need in ipairs(WL.setNeeds(sid)) do if best[need - n0] then want[sid .. '/' .. need] = best[need - n0] end end
+    end
+    n = n + 1
+    for k, v in pairs(want) do if not got[k] or math.abs(got[k] - v) > 1e-9 then bad[#bad + 1] = 'setPicks ' .. k .. ': ' .. tostring(got[k]) .. ', best ' .. v end end
+    for k in pairs(got) do if not want[k] then bad[#bad + 1] = 'setPicks ' .. k .. ': not possible' end end
+  end
+  n = n + 1; if lines < 200 then bad[#bad + 1] = 'setPicks: only ' .. lines .. ' lines tried' end
+  -- two pieces that break the same set you wear lose its bonus once: better than one of them and a third
+  local r = WL.setPicks({ [1] = 280887, [5] = 280883 }, { { id = 16686, by = { [1] = -2 }, lost = { [1] = -25 } }, { id = 16688, by = { [5] = -2 }, lost = { [5] = -25 } }, { id = 16687, by = { [7] = -20 } }, { id = 16684, by = { [10] = -26 } } })
+  n = n + 1; if not (r[1] and r[1].need == 3 and r[1].puts[1].slot == 1 and r[1].puts[2].slot == 5 and r[1].puts[3].slot == 7) then bad[#bad + 1] = 'setPicks: a set broken by two pieces' end
+  -- two trinkets of which only one can be worn
+  local u = { cat = 'Scale', max = 1 }
+  n = n + 1; if #WL.setPicks({}, { { id = 17064, uniq = u, by = { [13] = 1, [14] = 1 } }, { id = 278476, uniq = u, by = { [13] = 1, [14] = 1 } } }) ~= 0 then bad[#bad + 1] = 'setPicks: two unique trinkets' end
+end
 -- the set bonus lines under an item (Ironweave Boots in Forever, none of the set worn): not the item's own stats, gray
 -- "(n) Set:" or active "Set:"; and Forever's "1.0%" hit is read (it was not understood)
 do

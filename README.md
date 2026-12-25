@@ -128,6 +128,9 @@ you can see what was counted.
   for its details, click it for the item panel. A sim you start yourself goes first; the bags go on after it. When you
   change your gear or a setting meanwhile, the rest is not simmed: press *Sim again*. Each number is for that one item:
   two of them together can give a little more or less than their sum.
+- **Set pieces in your bags:** pieces that give a set bonus only together are simmed together too, after the items. They
+  stand at the top of the list ("Demonheart Raiment, 4 pieces"), one line for each bonus your bags can reach with two or
+  more of them; hover it for the pieces, what comes off, and how much of it is the set bonus.
 
 Enchants are left out on both sides, so two items are compared as they are. When the new item or the one it replaces has an
 enchant, a second number follows with the enchants as they are now. When the item starts or ends a set bonus, the panel shows the item alone, the set

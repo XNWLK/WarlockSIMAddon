@@ -785,7 +785,7 @@ local function buildBagView(page, home)
   local v = CreateFrame('Frame', nil, page)
   v:SetAllPoints(); v:Hide()
   page.bags = v
-  local open = { better = true }                          -- the groups that are unfolded; only the better items at first
+  local open = { sets = true, better = true }             -- the groups that are unfolded; at first only the sets and the better items
   local function show(on) home:SetShown(not on); v:SetShown(on); page.sync() end
   v.back = Button(v, '< Items', 76, function() show(false) end)
   v.back:SetPoint('TOPLEFT', 0, 3)
@@ -800,7 +800,7 @@ local function buildBagView(page, home)
   v.again = Button(v, 'Sim again', 86, start, 'Looks into your bags again and sims what is new. What was simmed with the gear and settings you have now is taken as it is.')
   v.again:SetPoint('TOPRIGHT', 0, 3)
   page.simBags = Button(home, 'Sim my bags', 104, function() local b = WL.bagSims(); if b and b.run then show(true) else start() end end,
-    'Sims every item in your bags that you can wear now against what you wear in its slot, one after the other, and lists them best first. Enchants are left out on both sides; hover an item for the number with the enchants as they are now.\n\nNot in combat. A sim you start yourself goes first; the bags go on after it.')
+    'Sims every item in your bags that you can wear now against what you wear in its slot, one after the other, and lists them best first. Enchants are left out on both sides; hover an item for the number with the enchants as they are now.\n\nPieces of a set that give a bonus only together are simmed together as well, after the items.\n\nNot in combat. A sim you start yourself goes first; the bags go on after it.')
   page.simBags:SetPoint('TOPRIGHT', 0, 4)
   v.status = Line(v, 'GameFontHighlightSmall', 0, -25, 0)
   if v.status.SetWordWrap then v.status:SetWordWrap(false) end
@@ -823,16 +823,21 @@ local function buildBagView(page, home)
     end
     b.name, b.dps = line('GameFontHighlight', true, -2, 'LEFT'), line('GameFontHighlight', false, -2, 'RIGHT')
     b.sub, b.mark = line('GameFontDisableSmall', true, -16, 'LEFT'), line('GameFontDisableSmall', false, -16, 'RIGHT')
-    b:SetScript('OnClick', function(self) if self.bagRow then WL.showBagItem(self.bagRow.link) end end)
+    b:SetScript('OnClick', function(self) if self.bagRow and not self.bagRow.puts then WL.showBagItem(self.bagRow.link) end end)
     b:SetScript('OnEnter', function(self)
       local d = self.bagRow
       if not (GameTooltip and d) then return end
       GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
-      if not pcall(GameTooltip.SetHyperlink, GameTooltip, d.link) then GameTooltip:SetText(d.link) end
+      if d.puts then
+        GameTooltip:SetText(d.name)
+        GameTooltip:AddLine('Put on together:', 0.7, 0.7, 0.7)
+        for i = 1, #d.puts do GameTooltip:AddLine(d.puts[i].link) end
+      elseif not pcall(GameTooltip.SetHyperlink, GameTooltip, d.link) then GameTooltip:SetText(d.link) end
       GameTooltip:AddLine(' ')
       if d.ans.sum then                                    -- the whole answer, as on the item panel
         for s in (WL.bagAnswer(d.link) or ''):gmatch('[^\n]+') do GameTooltip:AddLine(s, 1, 1, 1, true) end
         if self.second then GameTooltip:AddLine('Another item above is better for this slot.', 1, 0.82, 0, true) end
+        if self.inSet then GameTooltip:AddLine('Better together with others: see ' .. self.inSet .. ' at the top of the list.', 1, 0.82, 0, true) end
       else GameTooltip:AddLine(d.ans.why, 1, 0.82, 0, true) end
       GameTooltip:Show()
     end)
@@ -840,11 +845,15 @@ local function buildBagView(page, home)
     return b
   end
   -- the list: the better ones open, the others folded under their count
-  local GROUPS = { { 'better', 'Better than what you wear' }, { 'same', 'About the same' }, { 'worse', 'Worse' }, { 'none', 'Without a number' } }
+  local GROUPS = { { 'sets', 'Set pieces put on together' }, { 'better', 'Better than what you wear' }, { 'same', 'About the same' }, { 'worse', 'Worse' }, { 'none', 'Without a number' } }
   local function draw(by, old)
     local w = math.max(200, (page.pw or 466) - 26)
     child:SetWidth(w)
-    local y, n, taken = 0, 0, {}
+    local y, n, taken, inSet = 0, 0, {}, {}
+    for _, e in ipairs(by.sets) do                         -- the items of a set that is better: said on their own lines as well
+      local s = e.ans.sum
+      for i = 1, s and s.diff > s.err and #e.puts or 0 do inSet[e.puts[i].link] = inSet[e.puts[i].link] or e end   -- the best line first
+    end
     for g = 1, #GROUPS do
       local key, list = GROUPS[g][1], by[GROUPS[g][1]]
       local h = v.heads[g]
@@ -866,11 +875,14 @@ local function buildBagView(page, home)
         v.rows[n], b.bagRow = b, d
         b.second = key == 'better' and not d.both and taken[d.slot] or false   -- one slot: only its best item is lit up
         if key == 'better' then taken[d.slot] = true end
-        b.back:SetShown(key == 'better' and not b.second)
+        local e = not d.puts and s and inSet[d.link]
+        b.inSet = e and e.ans.sum.diff > s.diff and e.name or nil   -- not when it does more alone
+        local kind = key ~= 'sets' and key or not s and 'none' or math.abs(s.diff) <= s.err and 'same' or s.diff > 0 and 'better' or 'worse'
+        b.back:SetShown(kind == 'better' and not b.second)
         b.icon:SetTexture(d.icon or 'Interface\\Icons\\INV_Misc_QuestionMark')
-        b.name:SetText(d.link)
-        b.sub:SetText(s and string.format('%s, instead of %s', d.where, s.label) or (d.where .. ': ' .. d.ans.why))
-        b.dps:SetText(s and string.format('|cff%s%+.1f DPS|r |cff999999+-%.1f|r', key == 'same' and 'cccccc' or key == 'better' and '40ff40' or 'ff5050', s.diff, s.err) or '')
+        b.name:SetText(d.name or d.link)
+        b.sub:SetText(s and (d.puts and d.where or string.format('%s, instead of %s', d.where, s.label)) or (d.where .. ': ' .. d.ans.why))
+        b.dps:SetText(s and string.format('|cff%s%+.1f DPS|r |cff999999+-%.1f|r', kind == 'same' and 'cccccc' or kind == 'better' and '40ff40' or 'ff5050', s.diff, s.err) or '')
         b.mark:SetText(s and s.unplayed and '|cffffb060effect not counted|r' or '')
         b:SetAlpha(old and 0.45 or 1)
         b:ClearAllPoints(); b:SetPoint('TOPLEFT', 0, -y); b:SetWidth(w); b:Show()
@@ -882,9 +894,12 @@ local function buildBagView(page, home)
     child:SetHeight(math.max(10, y))
   end
   -- one line over the list: how far it is, and the answer
-  local function statusText(bag, done, all, better)
+  local function statusText(bag, done, all, items, sets)
     if all == 0 then return 'There is nothing in your bags that you can wear.' end
-    local found = better == 1 and '1 item is better' or better .. ' items are better'
+    local better, found = items + sets, {}
+    if items > 0 then found[1] = items == 1 and '1 item' or items .. ' items' end
+    if sets > 0 then found[#found + 1] = sets == 1 and '1 set' or sets .. ' sets' end
+    found = table.concat(found, ' and ') .. (better == 1 and ' is better' or ' are better')
     if bag.run then
       if bag.old then found = 'Your buffs or talents have changed since' end   -- it goes on with your numbers of its start
       local where = WL.jobGivesWay() == nil and WL.jobRunning() and 'After your sim' or InCombatLockdown and InCombatLockdown() and 'After the fight' or 'Simming'
@@ -900,7 +915,15 @@ local function buildBagView(page, home)
     if not v:IsVisible() then return end
     local bag = WL.bagSims()
     if not bag then show(false); return end
-    local by, done, all = { better = {}, same = {}, worse = {}, none = {} }, 0, 0
+    local seen, by, done, all, sets = {}, { sets = {}, better = {}, same = {}, worse = {}, none = {} }, 0, 0, 0
+    for _, e in ipairs(bag.sets or {}) do                  -- counted in once the items are done
+      all = all + 1
+      if e.ans then
+        done = done + 1
+        if e.ans.sum and e.ans.sum.diff > e.ans.sum.err and not seen[e.sid] then seen[e.sid] = true; sets = sets + 1 end   -- a set once, whatever its lines
+        by.sets[#by.sets + 1] = e
+      end
+    end
     for i = 1, #bag.rows do
       local a = bag.rows[i].ans
       if not (a and a.none) then all = all + 1 end        -- none: you cannot wear it after all (level, class)
@@ -918,7 +941,7 @@ local function buildBagView(page, home)
         return a.at < b.at
       end)
     end
-    v.status:SetText(statusText(bag, done, all, #by.better))
+    v.status:SetText(statusText(bag, done, all, #by.better, sets))
     draw(by, bag.old and not bag.run)
   end
   WL.onBags = v.sync                                      -- an item is done, or the sims ended
