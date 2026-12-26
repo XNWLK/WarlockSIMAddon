@@ -206,14 +206,15 @@ local function onKeys(o, order)
   return a
 end
 function WL.settingsSnapshot(c)
-  local options = copy(c.options)
+  local options, gear = copy(c.options), c.gear
+  if gear and gear.spellHastePct then gear = copy(gear); gear.spellHastePct = nil end   -- the addon's own (WL.gearFromSheet); the website has no such number
   if options.alwaysShowBestTrees then WL.jsonArray(options.alwaysShowBestTrees) end
   if options.weightStats then WL.jsonArray(options.weightStats) end
   local counts                                                -- Innervate / Power Infusion from more than one Druid / Priest
   for k, b in pairs(c.buffs or {}) do if b.on and b.count and b.count > 1 then counts = counts or {}; counts[k] = b.count end end
   return {
     counts = counts,
-    v = 1, fight = c.fight, gear = c.gear, options = options,
+    v = 1, fight = c.fight, gear = gear, options = options,
     buffs = onKeys(c.buffs, WL.BUFF_ORDER), debuffs = onKeys(c.debuffs, WL.DEBUFF_ORDER), cons = onKeys(c.consumables, WL.CONSUMABLE_ORDER),
     prof = c.professions or {}, petSpPct = c.petSpPct,
     succ = { apPerSp = c.pets.succubus.melee.apPerSp, baseDps = c.pets.succubus.melee.baseDps },

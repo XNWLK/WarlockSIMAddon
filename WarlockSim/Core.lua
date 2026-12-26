@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.22.1'
+WL.VERSION = '0.22.2'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -1465,7 +1465,7 @@ do
       WL.talentSplit(ch.talents), petName(ch.pet), petName(ch.sacrifice), when(ch.readAt), ch.restored and ', kept over the reload' or '', fighting() and ', in combat now' or '')
   end
   function parts.sheet()
-    return WL.char and 'Character sheet: ' .. numbers(WL.char.sheet, { { 'sp', 'SP' }, { 'spShadow', 'Shadow' }, { 'spFire', 'Fire' }, { 'hit', 'hit' }, { 'crit', 'crit' }, { 'haste', 'haste' }, { 'int', 'Int' }, { 'spi', 'Spi' },
+    return WL.char and 'Character sheet: ' .. numbers(WL.char.sheet, { { 'sp', 'SP' }, { 'spShadow', 'Shadow' }, { 'spFire', 'Fire' }, { 'hit', 'hit' }, { 'crit', 'crit' }, { 'haste', 'haste' }, { 'spellHaste', 'of it a Spellstone', true }, { 'int', 'Int' }, { 'spi', 'Spi' },
       { 'sta', 'Sta' }, { 'mp5', 'mp5' }, { 'pierce', 'pierce' }, { 'spellPen', 'spell pen', true }, { 'maxHealth', 'health' }, { 'maxMana', 'mana' } })
   end
   function parts.gear()

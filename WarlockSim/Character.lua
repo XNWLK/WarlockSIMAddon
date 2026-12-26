@@ -46,7 +46,7 @@ function WL.worldBuffStats(list)
 end
 
 -- sheet: { int, spi, sta, sp, spShadow, spFire, hit, crit, haste, mp5, pierce, spellPen } - totals read off the character
--- (spellPen: added up from the items worn).
+-- (spellPen: added up from the items worn; spellHaste: the share of haste that is spell haste only, the Spellstone's).
 -- state: { situSp (sim v283: spell power of worn items' bonuses that hold only in one kind of area, at night or while standing
 -- still and that were on you while reading: the fight adds them itself where they hold), situPierce, situMp5 (the same of the zone
 -- trinkets), world = { key, ... } (the world buffs that were on you: WL.WORLD_BUFFS, taken off and not added by the sim),
@@ -93,6 +93,9 @@ function WL.gearFromSheet(sheet, state, worn)
   -- the sheet's haste is taken as your haste times it: (1 + haste) / speed - 1.
   local sm = WL.computeStats(build, race, cfg).speedMult or 1
   solve('hastePct', function(s) return s.hastePct end, sm ~= 1 and ((1 + (sheet.haste or 0) / 100) / sm - 1) * 100 or (sheet.haste or 0))
+  -- Sim v302: the Spellstone's 2% speeds up your spells and your demon's, not its swings: WL.computeStats leaves it out of those.
+  local stoneHaste = math.min(tonumber(sheet.spellHaste) or 0, g.hastePct)
+  if stoneHaste > 0 then g.spellHastePct = round4(stoneHaste) end
   -- Blessing of Wisdom and Mana Spring give their mana as ticks (the sim's mp5Tick): the game's sheet MP5 (GetManaRegen)
   -- does not count them, so they are not taken off it (a player's sheet: MP5 10 with Blessing of Wisdom's 40 on, 2026-12-18).
   solve('mp5', function(s) return s.mp5 - (s.mp5Tick or 0) end, (sheet.mp5 or 0) - (tonumber(state.situMp5) or 0))

@@ -856,9 +856,15 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['destro_incin_succ', 'wrack_ds', 'demo_pact_fire'] }),
   S('v268 binary pierce hit: 3 targets multi-DoT, Eye of Moam', [['fight.targets', 3], ['fight.multiDot', true], ['gear.pierce', 25], ['gear.hitPct', 3],
     ['gearBuilder', { on: true, slots: { trinket1: { id: 21473 } } }]], { builds: ['wrack_ds', 'destro_incin_succ'] }),
-  // sim v268: your demon's Firebolt cast and swings follow your Berserking (Troll) and the world buff, not your gear's haste
+  // sim v268: your demon's Firebolt cast and swings follow your Berserking (Troll) and the world buff; v302: your haste as well
   S('v268 demon speed: Berserking', [['gear.hastePct', 5]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_succubus', 'sm_ruin_classic'], races: ['troll', 'human'],
     has: ['use:Berserking', 'row:pet:firebolt', 'row:pet:melee'] }),
+  // sim v302: your haste reaches your demon: Firebolt takes all of it, swings what is attack speed (not the Spellstone's 2%)
+  S('v302 demon haste: 20% and a Spellstone', [['gear.hastePct', 20], ['consumables.majorSpellstone.on', true]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_succubus', 'demo_pact_fire'], races: ['troll', 'human'],
+    stats: true, has: ['row:pet:firebolt', 'row:pet:melee'] }),
+  S('v302 demon haste: only a Spellstone', [['gear.hastePct', 0], ['consumables.majorSpellstone.on', true]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb'], races: ['orc', 'troll'], stats: true, has: ['row:pet:firebolt', 'row:pet:melee'] }),
+  S('v302 demon haste: flask, world buff, a swap in the fight', [['gear.hastePct', 3], ['consumables.flaskNaturalSwiftness.on', true], ['consumables.worldBuff.on', true]],
+    { builds: ['demo_pact_fire', 'demo_pact_succ_sb'], races: ['troll', 'human'], stats: true, rotation: r => ['swapToSuccubus'].concat(r), has: ['row:pet:melee'] }),
   // sim v268: the world buff (Warchief's Blessing / Might of Stormwind): 15% cast speed of its own (GCD too), +300 health, 10 mp5
   S('v268 world buff', [['consumables.worldBuff.on', true]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_ds', 'sm_ruin_classic', 'destro_incin_succ'],
     races: ['troll', 'orc'], stats: true, has: ['row:pet:firebolt', 'row:pet:melee'] }),
@@ -1031,7 +1037,7 @@ function noteV248(seen, r) {
 }
 const LOG_KEYS = /^(early|use|tlSkip|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(havocTap|brandFury|coeRefresh|coeRefreshX|rank|tranceRank|curseHit|curseHitX|havocHit)$/;
 // How many values of a character's stats and spell table differ (sim / addon).
-const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'speedMult', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
+const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'attackHastePct', 'speedMult', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
 function tableDiffs(who, stats, table, o) {
   let n = 0;
   const note = s => { n++; if (!firstBad) firstBad = s; };

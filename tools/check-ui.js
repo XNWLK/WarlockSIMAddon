@@ -2704,6 +2704,21 @@ step('Sim my bags: set pieces that give a bonus only together, on a line of thei
     assert(four[''][2]:find('only against Demon', 1, true) and four[''][2]:find('none of the boss types set now is that, so it adds nothing', 1, true) and not four.demon[2]:find('adds nothing', 1, true), four[''][2])
   end)
   W.simulate = sims; BG.off(); MOCK.items = items; W.db.options.stopEarly, W.cfg.fight.bossType = early, boss; W.doReadCharacter(); W.refresh(); UT.open('dps'); assert(ok, err)`);
+step('sim v302: a Spellstone on your weapon is in your haste, but not in the haste of your demon\'s swings', `local W = WLX; local H, E, T, id = UnitSpellHaste, C_Item.GetWeaponEnchantInfo, C_TooltipInfo.GetInventoryItem, C_Item.GetItemNameByID
+  local stone = W.db.options.stone; W.db.options.stone = 'sheet'; local line, on = nil, true
+  UnitSpellHaste = function() return 5 end; C_Item.GetWeaponEnchantInfo = function() return on, 1000, 0, on and 9999 or nil end
+  C_TooltipInfo.GetInventoryItem = function(u, slot) assert(u == 'player' and slot == 16, 'which slot'); return { lines = { { leftText = 'Spellstone Blade' }, { leftText = line } } } end
+  local function att() W.char = nil; assert(W.doReadCharacter()); local s = W.computeStats(W.characterBuildNow(), W.raceKey(), W.characterConfig()); return s.attackHastePct, s.hastePct end
+  local function want(a, what) local got, all = att(); assert(math.abs(got - a) < 1e-6 and math.abs(all - 5) < 1e-6, what .. ': ' .. got .. ' of ' .. all) end
+  local ok, err = pcall(function()
+    line = 'Major Spellstone (55 min)'; want(3, 'the stone'); assert(W.reportText():find('of it a Spellstone', 1, true), 'in the report')
+    assert(not W.jsonEncode(W.settingsSnapshot(W.characterConfig())):find('spellHastePct', 1, true), 'not in a code for the website')
+    line = 'Major Firestone (55 min)'; want(5, 'another stone'); line = nil; want(5, 'only the name of the weapon'); line = MOCK.secret(); want(5, 'a hidden line')
+    line = 'Grosser Zauberstein (55 min)'; C_Item.GetItemNameByID = function(i) return i == 13603 and 'Grosser Zauberstein' or id(i) end; want(3, 'in the language of the game'); C_Item.GetItemNameByID = id
+    line = 'Major Spellstone (55 min)'; on = false; want(5, 'nothing on the weapon for a time'); on = true
+    C_TooltipInfo.GetInventoryItem = function() error('no') end; want(5, 'an error'); C_TooltipInfo.GetInventoryItem = nil; want(5, 'no such function')
+  end)
+  UnitSpellHaste, C_Item.GetWeaponEnchantInfo, C_TooltipInfo.GetInventoryItem, C_Item.GetItemNameByID = H, E, T, id; W.db.options.stone = stone; W.char = nil; W.doReadCharacter(); assert(ok, err)`);
 done();
 function done() {
   console.log('\n' + host.limits());

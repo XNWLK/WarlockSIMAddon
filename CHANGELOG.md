@@ -3,6 +3,16 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.22.2
+
+Your haste speeds up your demon. A /reload is enough after updating.
+
+**Changed**
+- Haste on your gear, enchants and flask makes your Imp cast and your demon's melee swings faster by the same amount, as combat logs
+  show. Haste is worth a little more while a demon is out. Without haste, or without a demon, nothing changes.
+- A Spellstone's 2% is spell haste: it speeds up the Imp's Firebolt, but not melee swings. If one is on your weapon when your
+  character is read, the addon takes that into account.
+
 ## v0.22.1
 
 A /reload is enough after updating. No DPS number changes.

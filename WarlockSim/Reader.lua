@@ -164,6 +164,23 @@ end
 -- The consumables of the Raid setup that can be in your character sheet's numbers: potions, runes and explosives are used
 -- in the fight; the stone has its own choice; one that works against some bosses only (`vs`) is never on the sheet.
 local function onSheet(c) return not (c.manaRestore or c.spPotion or c.explosive or c.group == 'stone' or c.vs) end
+-- Is a Spellstone on your weapon? By the weapon's own tooltip, which names what is on it for a time ("Major Spellstone (55 min)"):
+-- the stone's enchant id is not known yet. The first line is the weapon's name. (Not seen in Forever yet: the words of that line.)
+local function spellstoneOn()
+  local data = C_TooltipInfo and try(C_TooltipInfo.GetInventoryItem, 'player', 16)
+  if type(data) ~= 'table' or type(data.lines) ~= 'table' then return false end
+  local own = C_Item and try(C_Item.GetItemNameByID, WL.DEFAULT_CONFIG.consumables.majorSpellstone.id)   -- its name in the game's language
+  own = type(own) == 'string' and own ~= '' and own:lower() or nil
+  for i = 2, #data.lines do
+    local l = data.lines[i]
+    local text = type(l) == 'table' and l.leftText
+    if type(text) == 'string' and not isSecret(text) then
+      text = text:lower()
+      if text:find('spellstone', 1, true) or (own and text:find(own, 1, true)) then return true end
+    end
+  end
+  return false
+end
 local OIL_BY_ENCHANT = { [2627] = 'wizardOil', [2628] = 'brilliantWizardOil', [2685] = 'blessedWizardOil' }
 -- The buff of an item the game does not say the spell of (GetItemSpell is empty until the game has loaded the item).
 -- Elixir of the Mongoose: the classic spell id of its buff (not seen in Forever yet; its buff carries the item's name too).
@@ -457,6 +474,7 @@ function WL.readCharacter()
     local hasMain, _, _, enchant = try(C_Item.GetWeaponEnchantInfo)
     c.weaponEffect = hasMain and true or false
     c.weaponEnchant = hasMain and num(enchant) or nil                -- which stone or oil: its enchant id (kept in the saved file)
+    if hasMain and spellstoneOn() then sheet.spellHaste = WL.OILS.spellstone.hastePct end   -- in the haste read above; not in your demon's swings
   end
 
   -- the items whose effects the fight knows: the two trinkets, the main hand with its enchant, the off hand (Character.lua)
@@ -473,8 +491,8 @@ function WL.readCharacter()
   -- (Elixir of the Owl, Elixir of Sages, Elixir of the Mongoose: their 2% crit; the Mongoose's Agility is not in the spell
   -- crit read above, and the sim has no Agility). Since sim v238 Cerebral Cortex Compound adds up with everything, as the other
   -- Blasted Lands items and the Rumsey Rums do: it stays in your numbers like a flask.
-  -- The world buff (sim v268) is taken off too: its 15% is a speed of its own in the sim (your demon gets it as well, your
-  -- gear's haste it does not), so the haste read above is divided by it (WL.gearFromSheet), and its health and mana per 5 s
+  -- The world buff (sim v268) is taken off too: its 15% is a speed of its own in the sim (your haste and your demon's
+  -- are multiplied by it), so the haste read above is divided by it (WL.gearFromSheet), and its health and mana per 5 s
   -- come off; it counts again only when it is ticked in Raid setup (WL.consumablesRead). Its tooltip says it does nothing in
   -- a raid instance: there (without its hidden aura on you), or when the haste read is below its 15%, it is not working on
   -- you, so it is not counted as on you (nothing of it is in your numbers then).

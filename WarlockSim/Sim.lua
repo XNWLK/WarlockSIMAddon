@@ -292,10 +292,11 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- (DM.SH), the Imp's Fire Shield (DM.FS), curses / stuns / dazes (DM.CC_*), demon health and abilities (DM.ph, DM.P*).
   local DM = {}
   -- Sim v268 (a public combat-log study, Forever 2026-12-15): your demon casts and swings at your speed from your Berserking
-  -- (10%) and the world buff (15%); your gear / consumable haste (hastePct, the Spellstone) is NOT given to it. A cast or the
+  -- (10%) and the world buff (15%); since sim v302 your haste too: its cast takes all of it (your own
+  -- haste factor), its swings the part that is attack speed (stats.attackHastePct: not the Spellstone's). A cast or the
   -- next swing is timed by the factor at the moment it is scheduled. In DM (the fight function's local limit).
-  DM.PF0 = stats.speedMult or 1; DM.PF1 = DM.PF0 * (BERSERK and 1 + BERSERK / 100 or 1)
-  function DM.petSpeed() if buff('berserking') then return DM.PF1 end return DM.PF0 end
+  DM.PF0 = (1 + stats.attackHastePct / 100) * (stats.speedMult or 1); DM.PF1 = DM.PF0 * (BERSERK and 1 + BERSERK / 100 or 1)
+  function DM.petSwingSpeed() if buff('berserking') then return DM.PF1 end return DM.PF0 end
   -- ---------- your distance to the boss (sim v249) ----------
   -- fight.distance (yards; every enemy of the fight stands there, your demon goes to the boss). A spell is cast only when its
   -- reach (spell table e.reach: range with Grim Reach / Destructive Reach, Hellfire's radius, Rain of Fire's range + radius) is
@@ -2233,8 +2234,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     end
     P.mana = P.mana - sp.cost
     if hasCd then P.lashReady = S.t + sp.cd end
-    if sp.cast and sp.cast ~= 0 then                   -- sim v268: / your Berserking / world buff speed
-      local pct = sp.cast / DM.petSpeed()
+    if sp.cast and sp.cast ~= 0 then                   -- sim v268, v302: / your haste factor (haste, Berserking, world buff)
+      local pct = sp.cast / S.hasteFactor()
       push({ seq = 0, t = S.t + pct + (sp.projectile and TRAVEL or 0), o = 1, type = 'petLand', gen = P.gen })
       push({ seq = 0, t = S.t + pct, o = 2, type = 'petAct', gen = P.gen })
     else
@@ -2269,7 +2270,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   petSwing = function()
     if S.t >= dur - EPS then return end
     petMeleeAttack('pet:melee', Rpet() * 100)
-    push({ seq = 0, t = S.t + P.c.melee.swing / DM.petSpeed(), o = 0, type = 'petSwing', gen = P.gen })   -- sim v268: / your Berserking / world buff speed
+    push({ seq = 0, t = S.t + P.c.melee.swing / DM.petSwingSpeed(), o = 0, type = 'petSwing', gen = P.gen })   -- sim v268, v302: / your attack haste, Berserking and world buff
   end
   -- ---------- the Imp's Fire Shield on the tank (sim v248) ----------
   -- With fight.fireShield on, the tank (in your group) wears your Imp's Fire Shield while the Imp is out. The boss lands a
@@ -2337,7 +2338,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     build = b; S.build = b
     stats = WL.computeStats(b, raceKey, cfg); tbl = WL.buildSpellTable(b, stats, cfg)
     hasteBase = (1 + stats.hastePct / 100) * (stats.speedMult or 1)   -- sim v268: x speedMult
-    DM.PF0 = stats.speedMult or 1; DM.PF1 = DM.PF0 * (BERSERK and 1 + BERSERK / 100 or 1)
+    DM.PF0 = (1 + stats.attackHastePct / 100) * (stats.speedMult or 1); DM.PF1 = DM.PF0 * (BERSERK and 1 + BERSERK / 100 or 1)
     S.maxMana = stats.maxMana; S.mana = min(S.mana, stats.maxMana)
   end
   finishSummon = function(to)

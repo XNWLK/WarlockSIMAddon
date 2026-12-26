@@ -492,8 +492,13 @@ function WL.computeStats(build, raceKey, cfg)
   local hastePct = add('hastePct', 'Gear', gear.hastePct or 0)
                + add('hastePct', 'Stat-weight test', ex.hastePct or 0)
                + oilStat('hastePct') + conStat('hastePct')
+  -- Sim v302 (a public study of combat logs, 2026-12): the part of it that is attack speed too (items, enchants, flask), not the
+  -- Spellstone's spell haste: your demon casts with all of hastePct and swings with this. The addon's own: gear.spellHastePct = the
+  -- Spellstone's share inside your sheet's haste (Reader.lua).
+  local attackHastePct = hastePct - (gear.spellHastePct or 0)
+  do local o = 0; for i = 1, #oils do o = o + (oils[i].hastePct or 0) end; attackHastePct = attackHastePct - o end
   -- Sim v268: cast speed as a factor of its own (the world buff's 15%), not in hastePct: Sim.lua multiplies your haste
-  -- factor by it (as Berserking's) and your demon's cast and swing speed (which take none of hastePct). 1 = none.
+  -- factor by it (as Berserking's) and your demon's cast and swing speed. 1 = none.
   local speedMult = 1
   for i = 1, #cons do local c = cons[i]; if c.speedPct and c.speedPct ~= 0 then speedMult = speedMult * (1 + add('speedPct', c.name, c.speedPct) / 100) end end
   local pierce = add('pierce', 'Gear', gear.pierce or 0) + add('pierce', 'Stat-weight test', ex.pierce or 0)
@@ -533,7 +538,7 @@ function WL.computeStats(build, raceKey, cfg)
   for i = 1, #oils do oilNames[i] = oils[i].name end
   return {
     lowCrit = lowCrit, race = raceKey, int = int, spi = spi, sta = sta, maxMana = maxMana, maxHealth = maxHealth,
-    sp = sp, dkSp = dkSp, schoolSp = schoolSp, hitPct = hitPct, hitPctUncapped = hitRaw, critPct = critPct, hastePct = hastePct, speedMult = speedMult, mp5 = mp5, mp5Tick = mp5Tick, gearCritPct = gearCritPct, pierce = pierce, spellPen = spellPen,
+    sp = sp, dkSp = dkSp, schoolSp = schoolSp, hitPct = hitPct, hitPctUncapped = hitRaw, critPct = critPct, hastePct = hastePct, attackHastePct = attackHastePct, speedMult = speedMult, mp5 = mp5, mp5Tick = mp5Tick, gearCritPct = gearCritPct, pierce = pierce, spellPen = spellPen,
     mult = mult, petActive = petActive, sacrificeActive = sacrificeActive,
     oilName = #oils > 0 and table.concat(oilNames, ' + ') or WL.OILS.none.name, breakdown = bd,
   }

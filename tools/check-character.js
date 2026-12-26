@@ -888,6 +888,18 @@ for _, x in ipairs({ { shadowPower = true }, { firePower = true }, { shadowPower
   st.consumables = {}; g = WL.gearFromSheet(sheet, st, nil)
   n = n + 1; if math.abs(g.shadowSp - 33 - (x.shadowPower and 40 or 0)) > 1e-3 or math.abs(g.fireSp - 12 - (x.firePower and 10 or 0)) > 1e-3 then bad[#bad + 1] = 'elixir of one school left in: ' .. g.shadowSp .. ' / ' .. g.fireSp end
 end
+-- sim v302: a Spellstone's 2% inside the sheet's haste (sheet.spellHaste, Reader.lua): your spells keep it, your demon's swings do not take it
+do
+  local function same(got, want, what) n = n + 1; if math.abs(got - want) > 1e-6 then bad[#bad + 1] = 'Spellstone on the sheet: ' .. what .. ': ' .. tostring(got) .. ' instead of ' .. want end end
+  local b = WL.copy(WL.BUILD_BY_KEY.demo_pact_succ_sb); b.oil = 'none'
+  local st = { raceKey = 'human', talents = b.talents, pet = b.pet, sacrifice = b.sacrifice, buffs = {} }
+  for _, c in ipairs({ { 5, 2, 5, 3 }, { 5, nil, 5, 5 }, { 1, 2, 1, 0 }, { 0, 2, 0, 0 } }) do   -- sheet haste, stone's share, haste, attack haste
+    local sheet = { int = 200, spi = 150, sta = 200, sp = 400, crit = 10, hit = 0, haste = c[1], mp5 = 0, spellHaste = c[2] }
+    local cfg = WL.copy(WL.DEFAULT_CONFIG); for _, x in pairs(cfg.consumables) do x.on = false end; for _, x in pairs(cfg.buffs) do x.on = false end
+    cfg.gear = WL.gearFromSheet(sheet, st); local s = WL.computeStats(b, 'human', cfg)
+    same(s.hastePct, c[3], 'your haste'); same(s.attackHastePct, c[4], 'attack haste')
+  end
+end
 return n .. '|' .. table.concat(bad, '\\n')
 `);
 const [n, bad] = out.split('|');
