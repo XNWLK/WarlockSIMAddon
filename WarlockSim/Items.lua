@@ -177,8 +177,17 @@ end
 -- after "Enchanted:", e.g. "+8 Intellect", "+30 Spell Damage and Healing", "Spell Power +18",
 -- "+18 Spell Damage and Healing / +1% Spell Hit", "Mana Regen 4 per 5 sec.". Each part (split at "/" and ",") is read in
 -- the game's own item wording first, then by its words. Returns the stats and whether every part was understood.
--- Agility and Armor are understood and give nothing (demons crit with your spell crit only).
+-- Agility and Armor are understood and give nothing (demons crit with your spell crit only), and so does run speed alone
+-- ("Speed", "Minor Speed Increase", "Movement Speed +8%"): the boots enchants, one of them in the website's Phase 1 gear.
+local SPEED_WORDS = { speed = true, minor = true, movement = true, run = true, running = true, increase = true, increased = true, slight = true, slightly = true, by = true }
+local function speedOnly(p)                                    -- every word is about run speed: "Casting Speed" and "... and +9 Stamina" are not
+  local w = p:lower()
+  if not w:find('speed', 1, true) then return false end
+  for x in w:gmatch('%a+') do if not SPEED_WORDS[x] then return false end end
+  return true
+end
 local function enchantWords(p, toPct)
+  if speedOnly(p) then return {}, true end
   local n, pct = p:match('(%d+%.?%d*)(%%?)')
   n = tonumber(n)
   if not n then return {}, false end

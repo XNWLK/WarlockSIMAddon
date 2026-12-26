@@ -3,6 +3,14 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.22.1
+
+A /reload is enough after updating. No DPS number changes.
+
+**Fixed**
+- Run speed enchants on boots ("Speed", "Minor Speed") are understood now. Item sims said "Could not be read" and the gear code said
+  "Enchant not understood" about them. They still add no DPS, as the sim has no use for run speed.
+
 ## v0.22.0
 
 A /reload is enough after updating.
