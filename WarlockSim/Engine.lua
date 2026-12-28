@@ -523,6 +523,8 @@ function WL.computeStats(build, raceKey, cfg)
   local function mul(school, source, pct)
     if pct and pct ~= 0 then mult[school] = mult[school] * (1 + pct / 100); add(school .. 'DmgPct', source, pct) end
   end
+  -- Sim v303: the bonus for an item's hit that is Shadow and Fire at once (Left Tusk of Umbrinoth, trHit in Sim.lua)
+  local sacPct = sacrificeActive and (build.sacrifice == 'imp' or build.sacrifice == 'succubus') and 15 or 0
   if sacrificeActive and build.sacrifice == 'imp' then mul('shadow', 'Demonic Sacrifice (Imp)', 15) end
   if sacrificeActive and build.sacrifice == 'succubus' then mul('fire', 'Demonic Sacrifice (Succubus)', 15) end
   if petActive and build.pet == 'succubus' then mul('shadow', 'Master Demonologist (Succubus)', tv('masterDemonologist', 'schoolPct')) end
@@ -539,7 +541,7 @@ function WL.computeStats(build, raceKey, cfg)
   return {
     lowCrit = lowCrit, race = raceKey, int = int, spi = spi, sta = sta, maxMana = maxMana, maxHealth = maxHealth,
     sp = sp, dkSp = dkSp, schoolSp = schoolSp, hitPct = hitPct, hitPctUncapped = hitRaw, critPct = critPct, hastePct = hastePct, attackHastePct = attackHastePct, speedMult = speedMult, mp5 = mp5, mp5Tick = mp5Tick, gearCritPct = gearCritPct, pierce = pierce, spellPen = spellPen,
-    mult = mult, petActive = petActive, sacrificeActive = sacrificeActive,
+    mult = mult, petActive = petActive, sacrificeActive = sacrificeActive, sacPct = sacPct,
     oilName = #oils > 0 and table.concat(oilNames, ' + ') or WL.OILS.none.name, breakdown = bd,
   }
 end

@@ -3,6 +3,14 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.22.3
+
+Left Tusk of Umbrinoth does more against Demons. Nothing changes for anyone else. A /reload is enough after updating.
+
+**Changed**
+- Left Tusk of Umbrinoth, from a combat log: it goes off about 2.6 times a minute of casting instead of 2, and the 15% of a
+  sacrificed Imp or Succubus counts for its hits, as they are Shadow and Fire at once. It still does nothing unless the boss is a Demon.
+
 ## v0.22.2
 
 Your haste speeds up your demon. A /reload is enough after updating.

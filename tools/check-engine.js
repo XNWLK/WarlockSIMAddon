@@ -761,6 +761,10 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
   // per enemy), Wild God's Blessing (+53 vs Beasts), Bark / Shard of the Scale (+33 vs Dragonkin each, + the set's 53)
   S('v272 Left Tusk of Umbrinoth against a Demon', [['gearBuilder', { on: true, slots: { trinket1: { id: 278990 } } }], ['fight.bossType', 'demon']],
     { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp', 'aff_succ_sb'], races: ['human', 'orc'], vs: [['fight.bossType', 'humanoid']], has: ['row:trinket:278990', 'curseHit', 'vsDiff'] }),
+  // sim v303: its hits are Shadow and Fire at once: an Imp's or a Succubus's sacrifice counts, no other item's does (Prism of Duality)
+  S('v303 Left Tusk of Umbrinoth and Prism of Duality: the sacrifice bonus, no Curse of the Elements', [['gearBuilder', { on: true, slots: { trinket1: { id: 278990 }, trinket2: { id: 278304 } } }], ['fight.bossType', 'demon'],
+    ['options.useCurseOfElements', false], ['debuffs.*.on', false]], { builds: ['wrack_ds', 'destro_incin_ds', 'demo_pact_succ_sb', 'destro_incin_imp'], races: ['human', 'troll'], fights: 8, stats: true,
+      has: ['row:trinket:278990', 'row:trinket:278304'] }),
   S('v272 Left Tusk of Umbrinoth against a Humanoid: nothing', [['gearBuilder', { on: true, slots: { trinket2: { id: 278990 } } }], ['fight.bossType', 'humanoid']],
     { builds: ['wrack_ds', 'destro_incin_ds'], races: ['gnome'], hasNot: ['row:trinket:278990'] }),
   S('v272 Left Tusk of Umbrinoth against Demons, 3 targets multi-DoT, 300 s', [['gearBuilder', { on: true, slots: { trinket1: { id: 278990 } } }],
@@ -1037,7 +1041,7 @@ function noteV248(seen, r) {
 }
 const LOG_KEYS = /^(early|use|tlSkip|boomPop|boomPopTap|boomPopCurse|buffX|manaCast|rofProc):|^(havocTap|brandFury|coeRefresh|coeRefreshX|rank|tranceRank|curseHit|curseHitX|havocHit)$/;
 // How many values of a character's stats and spell table differ (sim / addon).
-const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'attackHastePct', 'speedMult', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct'];
+const STAT_KEYS = ['int', 'spi', 'sta', 'maxMana', 'maxHealth', 'sp', 'hitPct', 'critPct', 'hastePct', 'attackHastePct', 'speedMult', 'mp5', 'pierce', 'spellPen', 'mp5Tick', 'gearCritPct', 'sacPct'];
 function tableDiffs(who, stats, table, o) {
   let n = 0;
   const note = s => { n++; if (!firstBad) firstBad = s; };

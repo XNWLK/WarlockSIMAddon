@@ -997,7 +997,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   local KM = 0                                                  -- Kings on a trinket's attributes
   for i = 1, #S.pre.buffs do KM = KM + (S.pre.buffs[i].statPct or 0) end
   KM = 1 + KM / 100
-  local COE_SCHOOLS = { shadow = true, fire = true, arcane = true, frost = true }   -- the schools Curse of the Elements raises
+  local COE_SCHOOLS = { shadow = true, fire = true, arcane = true, frost = true, shadowflame = true }   -- the schools Curse of the Elements raises
   local function trMult(o) return WL.fxMult(cfg, o) end
   TR.hitPct = function()                                        -- temporary spell hit now (your demon's melee gets 8/17 of it, sim v294)
     local h = 0
@@ -1092,6 +1092,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local coe
     if xt then coe = xDebLeft(ti, 'coe') > 0 else coe = buff('coe') end
     if coe and COE_SCHOOLS[sc or 'fire'] then amt = amt * (1 + coePct / 100) end   -- not on Holy / Nature
+    if u.sacBonus then amt = amt * (1 + stats.sacPct / 100) end   -- sim v303: Left Tusk of Umbrinoth - Shadow and Fire at once, Demonic Sacrifice counts once
     if sc == 'physical' then amt = amt * (1 - armorRed) end   -- Everlook Pathcarver: the boss's armor after debuffs
     local crit = Rcrit() * 100 < TR.itemCrit(ti)
     if crit then amt = amt * cb.critMultiplier end
