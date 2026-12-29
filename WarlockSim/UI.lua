@@ -261,6 +261,7 @@ local function spellIcon(id)
 end
 
 local WEIGHT_COLS = { { 'hitPct', 1, '1% hit' }, { 'critPct', 1, '1% crit' }, { 'hastePct', 1, '1% haste' }, { 'int', 10, '10 Intellect' }, { 'pierce', 10, '10 Pierce' } }
+local LAST_H = 15                                          -- the line "Recast DoTs until" of My DPS
 local function newView(parent, empty, withWeights)
   local v = { rows = {}, fit = ROWS, empty = empty }
   local f = CreateFrame('Frame', nil, parent)
@@ -306,6 +307,12 @@ local function newView(parent, empty, withWeights)
     head[#head + 1] = '1 SP ='
     v.wt.set(1, head)
     v.wt.frame:Hide()
+    v.last = CreateFrame('Button', nil, f)                -- from when on a DoT is not recast any more (res.dotEnd)
+    v.last:SetHeight(13)
+    v.last.text = Text(v.last, 'GameFontHighlightSmall'); v.last.text:SetAllPoints()
+    if v.last.text.SetWordWrap then v.last.text:SetWordWrap(false) end
+    tip(v.last, function(self) return self.tipText end)
+    v.last:Hide()
   end
   return v
 end
@@ -323,6 +330,25 @@ local function setRows(v, rows)                          -- rows: { { label, sha
       r:Show()
     else r:Hide() end
   end
+end
+
+-- The line "Recast DoTs until" and its tooltip, from a result's dotEnd (Sim.lua payCollector); nil without one.
+local function lastDots(rows)
+  if type(rows) ~= 'table' then return nil end
+  local function half(x) return floor(2 * x + 0.5) / 2 end
+  local function secs(x) return (string.format('%.1f', x):gsub('%.0$', '')) end
+  local line, list, range = {}, {}, false
+  for i = 1, #rows do
+    local r = rows[i]
+    local name, lo, hi = WL.SPELLS[r.spell].name, half(r.lo), half(r.hi)
+    if not r.trance then line[#line + 1] = name .. ' ' .. (hi - lo > 1 and secs(lo) .. '-' or '') .. secs(hi) .. ' s' end
+    if hi - lo > 1 then range = true end
+    list[#list + 1] = name .. (r.trance and ' (free Shadow Bolt from Nightfall ready)' or '') .. ': ' .. (hi - lo > 1 and secs(lo) .. ' to ' .. secs(hi) or 'about ' .. secs(hi)) .. ' s'
+  end
+  if #line == 0 then return nil end
+  return '|cffffd100Recast DoTs until:|r ' .. table.concat(line, ', ') .. ' left',
+    'Near the end a DoT cannot run its full time any more. Recasting it pays off only while the ticks that still land do at least as much damage as your next spell would in the same time. The sim plays by this; the helper bar uses a shorter form of it.\n\n|cffffd100Recast if the boss lives at least|r\n'
+    .. table.concat(list, '\n') .. (range and '\n\nA range: it depends on which spell is ready at that moment.' or '') .. '\n\nFor your character and the settings of this result.'
 end
 
 local function showSingle(v, res, build, raceKey, weights, notes, fromRank)
@@ -379,6 +405,10 @@ local function showSingle(v, res, build, raceKey, weights, notes, fromRank)
   for i = 1, #(notes or {}) do lines[#lines + 1] = '|cffffb060' .. notes[i] .. '|r' end
   if WL.char and (WL.char.level or 60) < 60 then lines[#lines + 1] = string.format('|cffffb060A level 60 number: you are level %d.|r', WL.char.level) end
   v.info:SetText(table.concat(lines, '\n'))
+  if v.last then
+    local line, more = lastDots(res.dotEnd)
+    v.last.text:SetText(line or ''); v.last.tipText = more; v.last:SetShown(line ~= nil)
+  end
   v.placeInfo(table1 and 2 * ROW_H + 8 or 0)
 end
 
@@ -437,13 +467,13 @@ local OLD_WORDS = { dps = 'press Sim', whatif = 'press the change again', builds
 local function showOld(v)
   local a = v.old and 0.45 or 1
   v.head:SetAlpha(a); v.info:SetAlpha(a); v.setup:SetAlpha(a)
-  if v.wt then v.wt.frame:SetAlpha(a) end
+  if v.wt then v.wt.frame:SetAlpha(a); v.last:SetAlpha(a) end
   for i = 1, ROWS do v.rows[i]:SetAlpha(a) end
   if v.old then v.sub:SetText('|cffff8040Settings, gear or buffs changed since: ' .. OLD_WORDS[v.page] .. ' for new numbers.|r   ' .. (v.sub:GetText() or '')) end
 end
 local function render(v)
   local r = v.current
-  if v.wt then v.wt.frame:Hide() end
+  if v.wt then v.wt.frame:Hide(); v.last:Hide() end
   v.placeInfo(0)
   if not r then
     v.head:SetText(v.empty[1]); v.sub:SetText(v.empty[2])
@@ -461,10 +491,16 @@ local function placeView(v, top, height)
   v.frame:ClearAllPoints()
   v.frame:SetPoint('TOPLEFT', 0, -top); v.frame:SetPoint('TOPRIGHT', 0, -top)
   v.frame:SetHeight(math.max(60, height))
-  v.fit = math.max(3, math.min(ROWS, floor((height - 38 - 70 - (v.wt and 2 * ROW_H + 8 or 0)) / 17)))
+  local under = v.wt and 2 * ROW_H + 8 + LAST_H or 0         -- the stat table and the DoT line
+  v.fit = math.max(3, math.min(ROWS, floor((height - 38 - 70 - under) / 17)))
+  if v.wt and height - (38 + v.fit * 17 + 4) - under < 40 then v.fit = 2 end   -- the smallest window with More choices open: room for the text below
   local below = 38 + v.fit * 17 + 4
   if v.wt then v.wt.frame:ClearAllPoints(); v.wt.frame:SetPoint('TOPLEFT', 0, -below) end
   v.placeInfo = function(extra)
+    if v.last and v.last:IsShown() then
+      v.last:ClearAllPoints(); v.last:SetPoint('TOPLEFT', 0, -below - extra); v.last:SetPoint('TOPRIGHT', 0, -below - extra)
+      extra = extra + LAST_H
+    end
     v.info:ClearAllPoints()
     v.info:SetPoint('TOPLEFT', 0, -below - extra); v.info:SetPoint('TOPRIGHT', 0, -below - extra)
   end

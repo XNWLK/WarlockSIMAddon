@@ -3,6 +3,17 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.23.0
+
+A /reload is enough after updating. No DPS number changes.
+
+**New**
+- *My DPS* says until when each of your DoTs is worth recasting near the end of a fight, for example "Recast DoTs until: Corruption
+  4 s, Bane of Agony 4 s, Siphon Life 8 s left". With less time left, your next spell usually does more damage. Two numbers
+  ("Immolate 3-8.5 s") mean that it depends on which spell is ready. The seconds are worked out for your
+  character and your Raid setup with every sim. Hover the line for the reason, and for the seconds when a free Shadow Bolt from
+  Nightfall is ready. The sim already played by this rule, now it tells you.
+
 ## v0.22.3
 
 Left Tusk of Umbrinoth does more against Demons. Nothing changes for anyone else. A /reload is enough after updating.

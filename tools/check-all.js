@@ -37,13 +37,13 @@ function treeNow() {
 }
 
 // About how long each takes (seconds, one at a time), only to start the longest first: the short ones then fill the gaps.
-const LONG = { 'check-ui.js': 85, 'check-ui.js 1': 36, 'check-ui.js 2': 14, 'check-ui.js 3': 41, 'check-helper.js': 45, 'check-character.js': 3, 'check-history.js': 10 }, ENGINE = 150;
+const LONG = { 'check-ui.js': 85, 'check-ui.js 1': 36, 'check-ui.js 2': 14, 'check-ui.js 3': 41, 'check-helper.js': 45, 'check-character.js': 3, 'check-dotend.js': 6, 'check-history.js': 10 }, ENGINE = 150;
 const job = (file, a, env) => ({ name: file + (a && a.length ? ' ' + a.join(' ') : ''), file, args: a || [], env: env || {} });
 const SIM_NAME = process.env.SIM_DIR ? 'SIM_DIR (' + process.env.SIM_DIR + ')' : 'sim commit ' + S.addonCommit();
 const DATA = path.join(os.tmpdir(), 'warlocksim-data-' + process.pid + '.lua');
 const uiParts = workers > 1 ? ['1', '2', '3'].map(p => job('check-ui.js', [p])) : [job('check-ui.js')];
 const data = Object.assign(job('gen-data.js', [S.addonCommit(), '--out', DATA]), { name: 'Data.lua', data: true });
-const plain = [job('check-api.js'), job('check-limits.js'), data, job('check-codes.js'), job('check-character.js'), job('check-items.js')].concat(uiParts, [job('check-helper.js'), job('check-history.js')]);
+const plain = [job('check-api.js'), job('check-limits.js'), data, job('check-codes.js'), job('check-character.js'), job('check-items.js'), job('check-dotend.js')].concat(uiParts, [job('check-helper.js'), job('check-history.js')]);
 
 const t0 = Date.now();
 const secs = s => (s >= 60 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : s.toFixed(1) + ' s');

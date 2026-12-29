@@ -2710,14 +2710,22 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       local gain = (min((others + 1) * per, cap) - min(others * per, cap)) / 100
       value = value + hit * up * fRate / now * gain
     end
-    return value >= cost
+    return value >= cost, f
   end
   -- Used by the rotation (dotNeeded, bane, multiDot): true = recast, nil = check off (the rotation uses the old rule).
   S.dotWorth = function(key, ti)
     if not DOT_END then return nil end
     local s = SPELLS[key]
     if not tbl[key] or S.t + castTime(key) + s.duration <= dur + EPS then return true end
-    return dotValueWorth(key, ti or 0)
+    return (dotValueWorth(key, ti or 0))
+  end
+  -- Sim v304: WL.simulate's look at this check near the end (opt.pay); it only reads.
+  if opt.payProbe and DOT_END then
+    S.payProbe = opt.payProbe
+    S.dotValueWorth = function(key, ti)                    -- as S.dotWorth: a DoT that still runs its full time is always recast
+      local worth, f = dotValueWorth(key, ti)
+      return worth or S.t + castTime(key) + SPELLS[key].duration <= dur + EPS, f
+    end
   end
   end
 
@@ -2727,6 +2735,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     return max(castTime(k), gcd())
   end
   local function pickAction(excludeFrom, fitBy)
+    if S.payProbe and dur - S.t < WL.PAY_WINDOW_S then S.payProbe(S, dur - S.t) end
     for i = 1, #ROT do
       if excludeFrom ~= nil and i >= excludeFrom then return nil end
       local a = ACTS[i]
@@ -3108,10 +3117,75 @@ local function petAggDone(a, n)
   return o
 end
 
+-- Sim v304 (its WL.dotEndTimes): from how much fight time left recasting a DoT is worth it, in seconds, for this build with these
+-- settings. The end-of-fight check compares damage, not seconds, so the seconds are read from it: over the last PAY_WINDOW_S of
+-- the first fights of a run, at every decision, "would a recast of this DoT pay off now?" from its own line of the priority. It
+-- only reads: the fights roll the same. A DoT that still runs its full time counts as worth it, as the rotation always recasts it
+-- (the sim's own rows leave that out: for a DoT weaker than the filler they can be later than what it plays). The sim plays fights of their own for it; here the run's own are used (the same ones: the
+-- first 30 to 120, fewer when the run ends early).
+-- Rows { spell, trance, lo, hi }: below lo it (nearly) never pays off, from hi on it (nearly) always does; in between it depends
+-- on what is ready. trance: a Shadow Trance (Nightfall) bolt is waiting. nil: the check is off, or no DoT is kept up.
+WL.PAY_WINDOW_S = 40
+local function payCollector(cfg, pre, tbl)
+  local order, at, got = nil, {}, {}
+  local o = { fights = max(30, min(120, floor(21600 / cfg.fight.duration + 0.5))) }
+  local function dots()                                    -- a DoT's first line in the priority
+    order = {}
+    for i = 1, #pre.rot do
+      local a = pre.acts[i]
+      local k = WL.DOT_ACTIONS[pre.rot[i]]
+      if not k and a and a.rule and a.rule.spell ~= 'baneOfDoom' and indexOf(WL.RULE_DOTS, a.rule.spell) then k = a.rule.spell end
+      if k and tbl[k] and not at[k] then at[k] = i; order[#order + 1] = k end
+    end
+  end
+  function o.probe(S, left)
+    if not order then dots() end
+    local idx, trance = S.actionIndex, S.buff('shadowTrance')
+    for q = 1, #order do
+      local k = order[q]
+      S.actionIndex = at[k]
+      local worth, filler = S.dotValueWorth(k, 0)
+      local id = (trance and filler and WL.isShadowBolt(filler)) and k .. '+' or k
+      local g = got[id]
+      if not g then g = { left = {}, worth = {} }; got[id] = g end
+      g.left[#g.left + 1] = left; g.worth[#g.worth + 1] = worth and 1 or 0
+    end
+    S.actionIndex = idx
+  end
+  -- the share "worth it" by time left, made to only go up (pool adjacent violators): lo = first at 15%, hi = first at 85%
+  local function ends(g)
+    local idx, left = {}, g.left
+    for i = 1, #left do idx[i] = i end
+    table.sort(idx, function(a, b) if left[a] ~= left[b] then return left[a] < left[b] end return a < b end)
+    local x, y, w, n = {}, {}, {}, 0                       -- blocks: first time left, how many worth it, how many
+    for i = 1, #idx do
+      n = n + 1; x[n], y[n], w[n] = left[idx[i]], g.worth[idx[i]], 1
+      while n > 1 and y[n - 1] / w[n - 1] >= y[n] / w[n] do y[n - 1] = y[n - 1] + y[n]; w[n - 1] = w[n - 1] + w[n]; n = n - 1 end
+    end
+    local function first(p) for i = 1, n do if y[i] / w[i] >= p then return x[i] end end return nil end
+    return first(0.15), first(0.85)
+  end
+  function o.rows()
+    local rows = {}
+    for q = 1, #(order or {}) do
+      for t = 1, 2 do
+        local g = got[t == 2 and order[q] .. '+' or order[q]]
+        if g and #g.left >= 20 then
+          local lo, hi = ends(g)
+          if hi then rows[#rows + 1] = { spell = order[q], trance = t == 2, lo = lo, hi = hi } end
+          if WL.onTick then WL.onTick() end
+        end
+      end
+    end
+    return #rows > 0 and rows or nil
+  end
+  return o
+end
+
 -- Monte-Carlo wrapper: averages `iterations` fights. opt.onFight(i, n) is called after each fight (progress).
 -- Addon only (not in the sim's engine): opt.stop(i, dps of fight i) -> true ends the run after fight i ("exact
 -- enough"); every average is then over the fights played. Without opt.stop the run is exactly the sim's.
--- opt.track (addon only too): handed to every fight, see there.
+-- opt.track (addon only too): handed to every fight, see there. opt.pay (addon only too): the result gets dotEnd (payCollector).
 function WL.simulate(build, raceKey, cfg, opt)
   opt = opt or {}
   local n = opt.iterations or cfg.fight.iterations
@@ -3125,9 +3199,10 @@ function WL.simulate(build, raceKey, cfg, opt)
   local exDmg, exTime, preDmg, preTime = 0, 0, 0, 0
   local onFight, stop, planned = opt.onFight, opt.stop, n
   local pre = {}                                         -- what all fights of this run share (runSetup): new for every run
+  local pay = opt.pay and not (cfg.options and cfg.options.dotEndCheck == false) and payCollector(cfg, pre, tbl) or nil
   for i = 0, planned - 1 do
     local fseed, fdur = WL.fightParams(cfg, i)
-    local r = WL.simulateOnce(build, raceKey, cfg, { stats = stats, table = tbl, seed = fseed, duration = fdur, track = opt.track, pre = pre })
+    local r = WL.simulateOnce(build, raceKey, cfg, { stats = stats, table = tbl, seed = fseed, duration = fdur, track = opt.track, pre = pre, payProbe = pay and i < pay.fights and pay.probe or nil })
     dpsList[i + 1] = r.dps; durSum = durSum + r.duration; lifeTaps = lifeTaps + r.lifeTaps; movingTaps = movingTaps + (r.movingTaps or 0)
     clipped = clipped + r.clipped; minMana = min(minMana, r.minMana); oom = oom + r.oom
     tapPct = tapPct + 100 * (r.tapTime or 0) / r.duration; idleSec = idleSec + r.idle; spiRegen = spiRegen + (r.manaFromSpirit or 0); sacMana = sacMana + (r.manaFromSac or 0)
@@ -3182,6 +3257,7 @@ function WL.simulate(build, raceKey, cfg, opt)
     dps = mean, dpsMedian = median, dpsSd = sd, dpsMin = sorted[1], dpsMax = sorted[n],
     dpsList = dpsList,                                  -- every fight's DPS in order (item comparisons pair them up)
     dpsErr = 1.96 * sd / math.sqrt(n),
+    dotEnd = pay and pay.rows() or nil,                 -- sim v304: the seconds behind the end-of-fight DoT check
     dpsPre = preTime ~= 0 and preDmg / preTime or nil, dpsExec = exTime ~= 0 and exDmg / exTime or nil,
     execPct = cfg.fight.executePct,
     bySpell = agg, avgDuration = durSum / n, lifeTaps = lifeTaps / n, movingTaps = movingTaps / n, minMana = minMana, clipped = clipped / n,

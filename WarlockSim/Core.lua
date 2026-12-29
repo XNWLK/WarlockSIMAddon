@@ -3,7 +3,7 @@
 local ADDON, WL = ...
 if WL.notWarlock then return end   -- not a Warlock: nothing of the addon loads (Class.lua)
 
-WL.VERSION = '0.22.3'
+WL.VERSION = '0.23.0'
 local copy = WL.copy
 local function now() return debugprofilestop and debugprofilestop() or (GetTime() * 1000) end
 function WL.print(msg)
@@ -894,7 +894,7 @@ function WL.simBuild(build, raceKey, cfg, label, notes)
   if known then return answerFromMemory(known, notes) end
   return startJob(label, n * (weights and (1 + #keys) or 1), function(j)
     local function onFight() j.done = j.done + 1 end
-    local res = WL.simulate(build, raceKey, cfg, { iterations = n, onFight = onFight, stop = WL.singleStop() })
+    local res = WL.simulate(build, raceKey, cfg, { iterations = n, onFight = onFight, stop = WL.singleStop(), pay = true })
     j.result.with, j.result.setup, j.result.wearing = with, setup, worn
     j.result.kind, j.result.res, j.result.build, j.result.notes, j.result.race = 'single', res, build, notes, raceKey
     if weights then

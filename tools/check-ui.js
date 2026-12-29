@@ -2719,6 +2719,19 @@ step('sim v302: a Spellstone on your weapon is in your haste, but not in the has
     C_TooltipInfo.GetInventoryItem = function() error('no') end; want(5, 'an error'); C_TooltipInfo.GetInventoryItem = nil; want(5, 'no such function')
   end)
   UnitSpellHaste, C_Item.GetWeaponEnchantInfo, C_TooltipInfo.GetInventoryItem, C_Item.GetItemNameByID = H, E, T, id; W.db.options.stone = stone; W.char = nil; W.doReadCharacter(); assert(ok, err)`);
+step('sim v304: My DPS says until when each DoT is worth recasting, and explains it on hover', `RT.on(); local W = WLX; local b, cfg = W.copy(W.BUILD_BY_KEY.wrack_ds), W.copy(W.DEFAULT_CONFIG); UT.open('dps')
+  local res = W.simulate(b, 'orc', cfg, { iterations = 120, pay = true }); assert(#res.dotEnd > 3, 'rows')
+  local function line() for _, x in ipairs(MOCK.frames) do if type(x.text) == 'table' and type(x.text.text) == 'string' and x.text.text:find('Recast DoTs until', 1, true) then return x end end end
+  W.showResult({ kind = 'single', res = res, build = b, race = 'orc' }); local x = line(); assert(x and x:IsVisible(), 'not shown')
+  local t = x.text.text; assert(t:find('Corruption %d+%.?%d* s') and t:find('Bane of Agony %d') and t:find('Siphon Life %d') and t:find(' left$') and not t:find('Nightfall', 1, true) and not t:find('%.0 s'), t); assert(#t < 95, 'too long: ' .. t)
+  x.scripts.OnEnter(x); local g = GameTooltip.text; x.scripts.OnLeave(x); assert(g:find('Recast if the boss lives at least', 1, true) and g:find('Corruption (free Shadow Bolt from Nightfall ready): ', 1, true), g)
+  local info; for _, y in ipairs(MOCK.frames) do if y.__kind == 'FontString' and type(y.text) == 'string' and y.text:find('Life Taps a fight', 1, true) and y:IsVisible() then info = y end end
+  local r2 = W.copy(res); r2.dotEnd = nil; W.showResult({ kind = 'single', res = r2, build = b, race = 'orc' }); assert(not x:IsVisible(), 'shown without seconds')
+  r2.dotEnd = { { spell = 'corruption', trance = false, lo = 3.6, hi = 6.1 }, { spell = 'immolate', trance = true, lo = 8, hi = 8.2 } }; W.showResult({ kind = 'single', res = r2, build = b, race = 'orc' }); assert(x:IsVisible() and x.text.text:find('Corruption 3.5-6 s left', 1, true) and not x.text.text:find('Immolate', 1, true), x.text.text)
+  x.scripts.OnEnter(x); g = GameTooltip.text; x.scripts.OnLeave(x); assert(g:find('Corruption: 3.5 to 6 s', 1, true) and g:find('Immolate (free Shadow Bolt from Nightfall ready): about 8 s', 1, true) and g:find('A range:', 1, true), g)
+  -- the Sim button brings it; the weights and other sims do not look
+  local sim, looked, n = W.simulate, 0, 0; W.simulate = function(a, c, d, o) n = n + 1; if o and o.pay then looked = looked + 1 end; return sim(a, c, d, o) end
+  local w, f = W.db.options.weights, W.db.options.fights; W.db.options.weights, W.db.options.fights = true, 10; assert(W.simBuild(b, 'orc', cfg, 'test', {})); RT.frames(400); W.simulate, W.db.options.weights, W.db.options.fights = sim, w, f; assert(looked == 1 and n > 3, looked .. ' of ' .. n); RT.off()`);
 done();
 function done() {
   console.log('\n' + host.limits());
