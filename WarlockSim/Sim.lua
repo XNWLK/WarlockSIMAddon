@@ -3121,7 +3121,7 @@ end
 -- settings. The end-of-fight check compares damage, not seconds, so the seconds are read from it: over the last PAY_WINDOW_S of
 -- the first fights of a run, at every decision, "would a recast of this DoT pay off now?" from its own line of the priority. It
 -- only reads: the fights roll the same. A DoT that still runs its full time counts as worth it, as the rotation always recasts it
--- (the sim's own rows leave that out: for a DoT weaker than the filler they can be later than what it plays). The sim plays fights of their own for it; here the run's own are used (the same ones: the
+-- (sim v305). The sim plays fights of their own for it; here the run's own are used (the same ones: the
 -- first 30 to 120, fewer when the run ends early).
 -- Rows { spell, trance, lo, hi }: below lo it (nearly) never pays off, from hi on it (nearly) always does; in between it depends
 -- on what is ready. trance: a Shadow Trance (Nightfall) bolt is waiting. nil: the check is off, or no DoT is kept up.

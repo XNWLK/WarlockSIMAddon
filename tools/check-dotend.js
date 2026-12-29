@@ -1,7 +1,6 @@
 // The seconds behind the end-of-fight DoT check (sim v304): the addon reads them from the fights a sim plays anyway (WL.simulate's
 // opt.pay, Sim.lua payCollector), the website plays the same fights for them (its WL.dotEndTimes). Both must give the same rows, and
-// looking must change nothing in the fights. One difference on purpose: a DoT that still runs its full time is always recast (both
-// engines play that), and only the addon counts it: put into the sim's look here (`full`).
+// looking must change nothing in the fights.
 //   node tools/check-dotend.js
 const path = require('path');
 const SIM = require('./sim-dir.js').simDir();               // the sim at the commit the addon is at
@@ -14,14 +13,6 @@ const set = (o, k, v) => { const p = k.split('.'), l = p.pop(); p.reduce((a, x) 
 const bad = [];
 let n = 0, rowsSeen = 0, tranceSeen = 0, ruleSeen = 0;
 const ok = (c, what) => { n++; if (!c) bad.push(what); };
-// the sim's look with the rule that a DoT which still runs its full time is recast
-const once = WL.simulateOnce;
-let fullCount = 0;
-WL.simulateOnce = (b, r, c, o) => once(b, r, c, !o || !o.payProbe ? o : Object.assign({}, o, { payProbe: (S, dotValue, table, left) => o.payProbe(S, (k, ti) => {
-  const v = dotValue(k, ti), fits = S.castTime(k) + WL.SPELLS[k].duration <= left + 1e-9;
-  if (fits && !v.worth) fullCount++;
-  return fits ? Object.assign({}, v, { worth: true }) : v;
-}, table, left) }));
 const near = (a, b) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6);
 // one sim of the addon: with opt.pay and without; its rows and whether the two are the same run
 host.run(`PAY = function(b, race, patch, n)
@@ -51,11 +42,10 @@ const T = [['fight.duration', 90]];
 WL.BUILDS.filter(b => !b.custom).forEach((b, i) => { ok(compare(b.key, b, ['orc', 'troll', 'undead', 'gnome', 'human'][i % 5], []).length > 0, b.key + ': no seconds'); compare(b.key + ', 90 s, haste', b, 'troll', T.concat([['gear.hastePct', 6]]), 40); });
 const w = WL.BUILDS.find(b => b.key === 'wrack_ds');
 compare('three targets', w, 'orc', T.concat([['fight.targets', 3], ['fight.multiDot', true]]), 30);
-// a DoT weaker than the filler: never later than a full DoT needs
+// a DoT weaker than the filler is recast as long as it runs its full time (sim v305): never later than that
 const inc = WL.BUILDS.find(b => b.key === 'destro_incin_ds');
 [['gear.pierce', 60], ['gear.fireSp', 100]].forEach(p => compare('a weak Corruption, ' + p[0], inc, 'orc', [p], 40).forEach(r => {
   ok(r[3] <= WL.SPELLS[r[0]].duration + 2.5, 'a weak ' + r[0] + ', ' + p[0] + ': ' + r[3] + ' s, more than its full time'); }));
-ok(fullCount > 0, 'no DoT that is weaker than the filler and still runs its full time');
 // a rule of the build's own for a DoT counts as its line
 const own = JSON.parse(JSON.stringify(w)); own.rules = [{ spell: 'corruption', when: { t: 'paysOff', spell: 'corruption' } }]; own.rotation = ['rule:0', 'wrack'];
 if (WL.validateBuild(own).length === 0) ruleSeen = compare('a rule for Corruption', own, 'orc', T, 30).length;
