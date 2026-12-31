@@ -2375,7 +2375,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- Master Demonologist part lowers it). Demonic Energies heals it for 8 / 15% of all damage you deal (not the demon's own,
   -- not Bane of Havoc's copy), Health Funnel and Devour Magic heal it too. At 0 health it dies: its attacks end and the build
   -- is rebuilt without a demon (as at a pet swap's sacrifice). fight.petResummon: it is summoned again at your next decision -
-  -- the summon of the mid-fight pet swap (10 s cast, - 6 s and half the mana with Fel Domination when it is ready, - Master
+  -- the summon of the mid-fight pet swap (10 s cast, - 5.5 s and half the mana with Fel Domination when it is ready, - Master
   -- Summoner), only if that cast ends at least 1 s before the boss dies. A summoned demon comes with full health and mana.
   -- Utility spells on autocast (each off unless its setting is on): Voidwalker Torment / Suffering (threat for the demon),
   -- Sacrifice below fight.petSacrificeBelow % health (a shield on you; the Voidwalker dies), Felhunter Tainted Blood / Spell

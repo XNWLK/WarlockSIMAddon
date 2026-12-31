@@ -3,6 +3,14 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.23.1
+
+A /reload is enough after updating. No DPS number changes.
+
+**Fixed**
+- *Raid setup*, the hover text about a demon that is summoned again: Fel Domination makes that cast 5.5 s shorter, not 6 s. The sim
+  already counted 5.5 s.
+
 ## v0.23.0
 
 A /reload is enough after updating. No DPS number changes.

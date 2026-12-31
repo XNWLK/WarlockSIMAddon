@@ -1702,7 +1702,7 @@ local function buildDemonRows(f, row, header, label, place)
     'Damage your demon takes each second (Physical, one hit a second; the Voidwalker\'s part of Master Demonologist lowers it).\n\n0 = it is not attacked and never dies (the sim\'s setting).')), 210)
   r = row(24, 'fightPet')
   place(r, keep(Check(r, 'Summon a dead demon again', function() return f().petResummon ~= false end, function(v) f().petResummon = v end,
-    'On (the sim\'s setting): a demon that died is summoned again at your next decision - a 10 s cast (Fel Domination when it is ready: 6 s shorter and less mana; Master Summoner makes it shorter and cheaper too), only if it ends at least 1 s before the boss dies.\n\nOff: it stays dead.')), 6)
+    'On (the sim\'s setting): a demon that died is summoned again at your next decision - a 10 s cast (Fel Domination when it is ready: 5.5 s shorter and half the mana; Master Summoner makes it shorter and cheaper too), only if it ends at least 1 s before the boss dies.\n\nOff: it stays dead.')), 6)
   r = row(24, 'fightPet')
   label(r, 'Voidwalker: Sacrifice below (%)', 8)
   place(r, keep(Edit(r, 36, function() return f().petSacrificeBelow or 0 end, function(v) f().petSacrificeBelow = math.max(0, math.min(100, v)) end,
