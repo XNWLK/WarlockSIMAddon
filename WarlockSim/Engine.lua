@@ -692,8 +692,13 @@ end
 -- combat.resistModel 'fitted' (fitted to Forever combat logs): the average share a = R / (|R| + 8 x your level + 19)
 -- (a > 0 resisted, a < 0 bonus damage from Spell Pierce); each hit rolls whole tenths: up to a = 10%: 0 / 1 / 2 tenths at
 -- 1 - 7.5a, 5a, 2.5a; past it every tenth within 20% of a at 0.5 - 2.5 x its distance (mirrored from 90%); a DoT tick
--- (periodic) rolls a tenth of a. 'classic': the mean 0.75 x R / 300, 25% resist chunks / 10% bonus steps around it.
-function WL.fittedShare(R, level) return R / (abs(R) + 8 * ((level and level ~= 0) and level or 60) + 19) end
+-- (periodic) rolls a tenth of a. Sim v307 (measured): resistance LEFT (R > 0) resists along a line, a = 0.75 x R / (5 x your level);
+-- the curve above is only for the Spell Pierce bonus (R < 0). 'classic': the mean 0.75 x R / 300, 25% resist chunks / 10% bonus steps around it.
+function WL.fittedShare(R, level)
+  local lv = (level and level ~= 0) and level or 60
+  if R > 0 then return min(1, 0.75 * R / (5 * lv)) end
+  return R / (abs(R) + 8 * lv + 19)
+end
 function WL.tenthsDist(a)                                      -- a >= 0 -> { { tenths, p } }
   if not (a > 1e-12) then return { { tenths = 0, p = 1 } } end
   if a <= 0.1 then return { { tenths = 0, p = 1 - 7.5 * a }, { tenths = 1, p = 5 * a }, { tenths = 2, p = 2.5 * a } } end
@@ -767,7 +772,7 @@ end
 WL.PIERCE_MIN_SHARE = 0.01
 function WL.pierceBonusOn(cfg, R)
   local lv = cfg.combat.casterLevel
-  return R < 0 and WL.fittedShare(-R, (lv and lv ~= 0) and lv or 60) >= WL.PIERCE_MIN_SHARE
+  return R < 0 and -WL.fittedShare(R, (lv and lv ~= 0) and lv or 60) >= WL.PIERCE_MIN_SHARE
 end
 -- Sim v268 (a public combat-log study, Forever 2026-12-15): each point of Spell Pierce beyond the target's resistance (-R,
 -- R from WL.effectiveResist) gives a BINARY spell (WL.RESIST_RULES binary) +1/6% hit, at every target level, the Pierce
@@ -1292,7 +1297,7 @@ function WL.setEquipFx(cfg)
   end
   return out
 end
--- Life Tap's extra mana in % from the sets you wear (WL.SET_FX tapAt, Demonheart Raiment 5: 20); added to Improved Life Tap's.
+-- Life Tap's extra mana in % from the sets you wear (WL.SET_FX tapAt, Demonheart Raiment 5: 20).
 function WL.gearTapPct(cfg)
   local n, pct = WL.setPiecesWorn(cfg), 0
   if next(n) == nil then return 0 end
@@ -1302,6 +1307,21 @@ function WL.gearTapPct(cfg)
   end
   return pct
 end
+-- Life Tap's mana factor: Improved Life Tap x the sets' (sim v307, measured: both = 1.44; before: added, 1.40).
+function WL.tapMult(cfg, build)
+  return (1 + WL.talentValue(build, 'improvedLifeTap', 'manaPct') / 100) * (1 + WL.gearTapPct(cfg) / 100)
+end
+-- Sim v307 (measured): Bane of Havoc's copy of a hit loses the health the enemy's level adds, by the levels it is above you.
+WL.LEVEL_COPY = { [0] = 1, 0.971, 0.943, 0.916 }
+function WL.levelCopyFactor(cfg)
+  local lr = cfg.combat.levelResist
+  return WL.LEVEL_COPY[max(0, min(3, floor((lr and lr.levelDiff or 0) + 0.5)))]
+end
+-- Sim v307 (measured: about 78,000 Firebolts): a demon picks its next spell only every 0.81 s, counted from the pull. A Firebolt
+-- of more than 1.62 s goes out every 2.43 s, a shorter one every 1.62 s; Lash of Pain every 12.15 s. petStepAt: the first step at
+-- or after t.
+WL.PET_STEP_S = 0.81
+function WL.petStepAt(t) return WL.PET_STEP_S > 0 and math.ceil(t / WL.PET_STEP_S - 1e-6) * WL.PET_STEP_S or t end
 -- Sim v285: the seconds the sets you wear take off a spell's cast time, before haste and on top of Bane (WL.SET_FX castAt, the
 -- PvP sets: Immolate 0.2 with 3 epic or 4 blue pieces).
 function WL.gearCastRed(cfg, key)

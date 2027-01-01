@@ -546,12 +546,12 @@ function trashRun(build, mode, seed, extra) {
   // your demon's mana: Life Tap for it only below two of its spells, with the real cost
   start('demo_pact_fire', { petMana: true });
   yes('Life Tap for the demon', J(`go(1); local cost = WLX.cfg.pets.imp.spell.cost
-    local function tap(m) A.p.petMana = m; A.p.petCast = A.now + 99; H.readGame(H.ctx, F, A.now)
-      local P = { t = 30, now = 30, rNow = 90, hpNow = 80, slope = -1, mana = 500, tapMana = 0, manaStart = 5000, dots = {}, cds = {}, buffs = {}, brandCharges = 0, shards = 3, lastSpend = 0,
+    local function tap(m, own) A.p.petMana = m; A.p.petCast = A.now + 99; H.readGame(H.ctx, F, A.now)
+      local P = { t = 30, now = 30, rNow = 90, hpNow = 80, slope = -1, mana = own or 500, tapMana = 0, manaStart = 5000, dots = {}, cds = {}, buffs = {}, brandCharges = 0, shards = 3, lastSpend = 0,
         petMana = H.ctx.petCost and F.petMana, petMax = F.petMax, petManaPct = F.petManaPct }
       local S = H.newS(H.ctx, P); H.sync(S, P); local k = WLX.actionOf('lifeTapPet', H.ctx.build).pick(S); H.effects(H.ctx, P, 'lifeTap', 30); return k, P.petMana end
-    local full, after = tap(2 * cost + 60); local low = tap(2 * cost - 60)
-    return WLX.jsonEncode({ cost = H.ctx.petCost == cost, full = full == nil, low = low == 'lifeTap', share = after > 2 * cost + 60 })`));
+    local full, after = tap(2 * cost + 60); local low = tap(2 * cost - 60); local _, whole = tap(2 * cost + 60, H.ctx.stats.maxMana)   -- your own bar full: the demon gets its share all the same (sim v307)
+    return WLX.jsonEncode({ cost = H.ctx.petCost == cost, full = full == nil, low = low == 'lifeTap', share = after > 2 * cost + 60, whole = whole == after })`));
   start('demo_pact_fire', { petMana: true, auto: true, length: 60 });
   { const r = play(400).result; if (!r || (r.casts.lifeTap || 0) > 6) fail('Life Tap for the demon: ' + (r ? r.casts.lifeTap + ' Life Taps in a minute' : 'the fight never ended')); }
 

@@ -737,10 +737,10 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
     { builds: ['wrack_ds', 'demo_pact_fire', 'sm_ruin_classic'], races: ['human', 'orc'], vs: [['fight.bossType', 'humanoid']], has: ['vsDiff'] }),
   S('v251 Scale of the Gods 2 against Dragonkin (one piece: nothing)', [['gearBuilder', { on: true, slots: { trinket1: { id: 278476 }, trinket2: { id: 17064 } } }], ['fight.bossType', 'dragonkin']],
     { builds: ['destro_incin_imp', 'wrack_ds'], races: ['gnome', 'undead'], vs: [['gearBuilder', { on: true, slots: { trinket2: { id: 17064 } } }]], has: ['vsDiff'] }),
-  // sim v251: Demonheart Raiment 5 = Life Tap + 20% mana, added to Improved Life Tap's; vs: the same fights in 4 pieces
+  // sim v251: Demonheart Raiment 5 = Life Tap + 20% mana (sim v307: x Improved Life Tap's, 1.44 with both); vs: the same fights in 4 pieces
   S('v251 Demonheart Raiment 5: Life Tap +20% mana, no Improved Life Tap, little mana', [['gearBuilder', V251_DH(5)], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
     { builds: ['wrack_ds', 'demo_pact_succ_sb', 'destro_incin_imp'], races: ['human', 'undead'], mod: b => { b.talents.improvedLifeTap = 0; }, vs: [['gearBuilder', V251_DH(4)]], has: ['vsDiff'] }),
-  S('v251 Demonheart Raiment 6 with Improved Life Tap 2/2 (x 1.4), Demonic Energies', [['gearBuilder', V251_DH(6)], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
+  S('v251 Demonheart Raiment 6 with Improved Life Tap 2/2 (x 1.44), Demonic Energies', [['gearBuilder', V251_DH(6)], ['gear.int', 20], ['gear.mp5', 0], ['fight.duration', 240]],
     { builds: ['wrack_ds', 'aff_succ_sb', 'destro_incin_ds'], races: ['orc', 'gnome'], mod: b => { b.talents.improvedLifeTap = 2; }, vs: [['gearBuilder', V251_DH(4)]], has: ['vsDiff'] }),
   // sim v251: Soulrip Staff (82-114 Shadow, 2 a minute on cast time, x3 against Undead) and Prism of Duality (123-185 Nature or
   // Arcane at random - Curse of the Elements only on the Arcane ones -, x3 against Elves, curses roll, once per enemy; sim v270: no curse rolls it, nor Bane of Doom - noRoll)
@@ -863,6 +863,24 @@ S('spell penetration + pierce + resist',[['gear.spellPen', 50], ['gear.pierce', 
   // sim v268: your demon's Firebolt cast and swings follow your Berserking (Troll) and the world buff; v302: your haste as well
   S('v268 demon speed: Berserking', [['gear.hastePct', 5]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_succubus', 'sm_ruin_classic'], races: ['troll', 'human'],
     has: ['use:Berserking', 'row:pet:firebolt', 'row:pet:melee'] }),
+  // sim v307: a demon picks its next spell on 0.81 s steps only (vsFx: without the steps), Firebolt just over and under two steps
+  S('v307 demon steps: no haste, 150 s', [['gear.hastePct', 0], ['fight.duration', 150]], { builds: ['destro_incin_imp', 'demo_pact_fire', 'demo_pact_succ_sb'], races: ['human', 'troll'], vsFx: V307_STEPS, has: ['vsDiff', 'row:pet:firebolt', 'row:pet:lashOfPain'] }),
+  S('v307 demon steps: 23.4% haste, just short of the faster Firebolt', [['gear.hastePct', 23.4]], { builds: ['destro_incin_imp', 'demo_pact_fire'], races: ['human', 'troll'], vsFx: V307_STEPS, has: ['vsDiff'] }),
+  S('v307 demon steps: 23.6% haste, out of mana', [['gear.hastePct', 23.6], ['pets.imp.mana', 300], ['fight.duration', 240]], { builds: ['destro_incin_imp', 'demo_pact_fire'], races: ['orc', 'troll'], vsFx: V307_STEPS, has: ['vsDiff'] }),
+  // sim v307: the demon gets its share of a whole Life Tap, also of what your full bar wasted (taps while moving, a demon short of mana)
+  S('v307 Demonic Energies: Life Taps into a full mana bar', [['fight.moveEvery', 12], ['fight.moveDuration', 4], ['fight.lifeTapWhileMoving', true], ['pets.imp.mana', 300], ['pets.imp.mp5PerOwnerInt', 0.1], ['fight.duration', 200]],
+    { builds: ['demo_pact_fire'], races: ['human', 'orc', 'undead'], fights: 8, mod: b => { b.ranks = null; b.talents.demonicEnergies = 2; }, has: ['petOom'] }),
+  // sim v307: Bane of Havoc's copy by the enemy's level (vsFx: the full copy)
+  S('v307 Bane of Havoc: level 61', [['fight.targets', 2], ['combat.levelResist.levelDiff', 1]], { mod: b => { b.talents.baneOfHavoc = 1; }, builds: ['destro_incin_ds', 'destro_incin_succ'], vsFx: V307_COPY, has: ['vsDiff', 'row:baneOfHavoc'] }),
+  S('v307 Bane of Havoc: level 62, 3 targets', [['fight.targets', 3], ['combat.levelResist.levelDiff', 2]], { mod: b => { b.talents.baneOfHavoc = 1; }, builds: ['destro_incin_ds', 'destro_incin_succ'], vsFx: V307_COPY, has: ['vsDiff', 'row:baneOfHavoc'] }),
+  S('v307 Bane of Havoc: level 60', [['fight.targets', 2], ['combat.levelResist.levelDiff', 0]], { mod: b => { b.talents.baneOfHavoc = 1; }, builds: ['destro_incin_ds', 'destro_incin_succ'], vsFx: V307_COPY, has: ['vsSame', 'row:baneOfHavoc'], hasNot: ['vsDiff'] }),
+  // sim v307: Spire of Hakkar rolls neither on a curse nor on Rain of Fire's cast (vsFx: it does)
+  S('v307 Spire of Hakkar: Curse of the Elements on 3 enemies, Bane of Havoc', [['gearBuilder', { on: true, slots: { mainHand: { id: 10844 } } }], ['options.useCurseOfElements', true], ['fight.targets', 3], ['fight.multiDot', true]],
+    { mod: b => { b.talents.baneOfHavoc = 1; }, builds: ['destro_incin_ds', 'destro_incin_succ'], fights: 12, vsFx: V307_DMGONLY, has: ['vsDiff', 'row:trinket:10844'] }),
+  S('v307 Spire of Hakkar: Rain of Fire on 3 enemies', [['gearBuilder', { on: true, slots: { mainHand: { id: 10844 } } }], ['fight.targets', 3]],
+    { builds: ['destro_incin_succ', 'demo_pact_fire'], fights: 12, rotation: r => r.slice(0, -1).concat(['rainOfFire', r[r.length - 1]]), vsFx: V307_DMGONLY, has: ['vsDiff', 'row:trinket:10844'] }),
+  // sim v307: resistance left resists along a line, up to everything; the Spell Pierce bonus keeps its curve
+  S('v307 resistance: 75 and 400 at level 60', [['combat.targetResist.shadow', 75], ['combat.targetResist.fire', 400]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_ds'] }),
   // sim v302: your haste reaches your demon: Firebolt takes all of it, swings what is attack speed (not the Spellstone's 2%)
   S('v302 demon haste: 20% and a Spellstone', [['gear.hastePct', 20], ['consumables.majorSpellstone.on', true]], { builds: ['destro_incin_imp', 'demo_pact_succ_sb', 'wrack_succubus', 'demo_pact_fire'], races: ['troll', 'human'],
     stats: true, has: ['row:pet:firebolt', 'row:pet:melee'] }),
@@ -940,6 +958,10 @@ function GEAR_SCENE(id, slot, fx) {
 function V285_SET(sid, n) { const s = {}; WL.SET_FX[sid].pieces.slice(0, n).forEach((id, i) => { s[['head', 'shoulder', 'chest', 'hands', 'legs', 'feet'][i]] = { id }; }); return { on: true, slots: s }; }
 // sim v250: switch the Draconic Infused Emblem's oneBuff in the sim's data (vsFx); returns the undo
 function emblemOneBuff() { const p = WL.TRINKET_FX[22268].proc, was = p.oneBuff; p.oneBuff = !was; return () => { p.oneBuff = was; }; }
+// sim v307: switch one of its rules off in the sim (vsFx); each returns the undo
+function V307_STEPS() { const was = WL.PET_STEP_S; WL.PET_STEP_S = 0; return () => { WL.PET_STEP_S = was; }; }
+function V307_COPY() { const was = WL.LEVEL_COPY; WL.LEVEL_COPY = [1, 1, 1, 1]; return () => { WL.LEVEL_COPY = was; }; }
+function V307_DMGONLY() { const p = WL.ITEM_FX[10844].proc; p.dmgOnly = false; return () => { p.dmgOnly = true; }; }
 
 const builds = WL.BUILDS.slice();
 (WL.RETIRED_BUILDS || []).forEach(b => builds.push(b));

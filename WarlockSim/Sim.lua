@@ -122,7 +122,7 @@ local function runSetup(pre, build, cfg)
     if a and (a.filler or a.preFiller) then acts.hasFill = true end
   end
   pre.trk, pre.epr, pre.ifx, pre.rot, pre.acts = trk, WL.equippedEnchantFx(cfg), ifx, rot, acts
-  pre.cons, pre.tap, pre.trEq = WL.activeConsumables(cfg), WL.gearTapPct(cfg), WL.trinketEquipFx(cfg)
+  pre.cons, pre.tap, pre.trEq = WL.activeConsumables(cfg), WL.tapMult(cfg, build), WL.trinketEquipFx(cfg)
   pre.buffs = WL.activeBuffs(cfg)                          -- last: it says that the table is complete
   return pre
 end
@@ -302,8 +302,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- reach (spell table e.reach: range with Grim Reach / Destructive Reach, Hellfire's radius, Rain of Fire's range + radius) is
   -- at least that: DM.inRange in canCastNow, so the priority falls through to the next action as it does for movement. 0 = off.
   DM.DIST = WL.fightDistance(cfg)
-  -- Life Tap's mana factor (sim v251: Improved Life Tap's % + the sets' tapAt %, Demonheart Raiment 5, added together)
-  DM.TAP = 1 + (tv('improvedLifeTap', 'manaPct') + S.pre.tap) / 100
+  -- Life Tap's mana factor (sim v307: Improved Life Tap x the sets' tapAt, Demonheart Raiment 5); Bane of Havoc's by the enemy's level
+  DM.TAP, DM.LEVEL_F = S.pre.tap, WL.levelCopyFactor(cfg)
   DM.inRange = function(k)
     if DM.DIST == 0 then return true end
     local e = tbl[k]
@@ -938,7 +938,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     local grd = DM.GRD and DM.GRD[key]                     -- sim v250: the Arcanite Dragonling's damage (a guardian)
     if HAV ~= 0 and not pet and not grd and target ~= HAV_T and buff('havoc') then
       local h = row('baneOfHavoc')
-      copied = amount * HAV; h.dmg = h.dmg + copied; h.hits = h.hits + 1; res.total = res.total + copied
+      copied = amount * HAV * DM.LEVEL_F; h.dmg = h.dmg + copied; h.hits = h.hits + 1; res.total = res.total + copied
     end
     if S.targetHpPct < executePct then res.exDmg = res.exDmg + (amount + copied) end
     if TR.onDamage and not pet and not grd and sub(key, 1, 8) ~= 'trinket:' then TR.onDamage() end
@@ -1126,11 +1126,12 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   -- areaCast (sim v224): an extra target of an area channel's cast; only an item with areaCastPerTarget rolls on it.
   -- aoe (sim v237): Rain of Fire's cast, on the boss and on each enemy in its area, priced on WL.AREA_CAST_S (1 s, below
   -- minCast; before: max(minCast, 0) = 1.5 s).
-  TR.itemOnLand = function(ti, castT, areaCast, aoe)
+  -- noDmg (sim v307): a curse without damage; an item with dmgOnly (Spire of Hakkar) rolls on neither that nor Rain of Fire's cast.
+  TR.itemOnLand = function(ti, castT, areaCast, aoe, noDmg)
     for i = 1, #IFX do
       local x = IFX[i]
       local p, st = x.fx.proc, ifs[x.id]
-      if p.kind == 'ppmCast' and not (S.t < st.icdUntil - EPS) and not (areaCast and not p.areaCastPerTarget)
+      if p.kind == 'ppmCast' and not (p.dmgOnly and (aoe or noDmg)) and not (S.t < st.icdUntil - EPS) and not (areaCast and not p.areaCastPerTarget)
         and TR.itemRoll(p, castT, aoe) then
         st.icdUntil = S.t + p.icd
         if p.mana and p.mana ~= 0 then                       -- also when its hit is resisted (sim v224: Kindling Stave has none)
@@ -1612,7 +1613,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if Rhit() * 100 >= DM.binHit(key, ti, TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end   -- sim v268: + a binary spell's Spell Pierce hit
     if binResisted(key, ti) then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return false end   -- a binary spell fully resisted
     r.landed = r.landed + 1
-    if #IFX > 0 then TR.itemOnLand(ti, TR.landCT) end    -- Blade of Eternal Darkness (sim v202)
+    if #IFX > 0 then TR.itemOnLand(ti, TR.landCT, false, false, s.kind == 'utility') end    -- Blade of Eternal Darkness (sim v202)
     if key == 'baneOfAgony' then S.ampUp = false end    -- Amplify Curse spent on a landed Bane
     if s.kind == 'utility' then
       if key == 'curseOfElements' then
@@ -1709,7 +1710,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     if Rhit() * 100 >= DM.binHit(key, nil, TRX and TR.hitNow() or stats.hitPct) and not CHH[key] then r.misses = r.misses + 1; return false end   -- sim v268: + a binary spell's Spell Pierce hit
     if binResisted(key, nil) then r.misses = r.misses + 1; r.resisted = (r.resisted or 0) + 1; return false end   -- a binary spell fully resisted
     r.landed = r.landed + 1
-    if #IFX > 0 then TR.itemOnLand(0, TR.landCT) end     -- Blade of Eternal Darkness (sim v202)
+    if #IFX > 0 then TR.itemOnLand(0, TR.landCT, false, false, s.kind == 'utility') end     -- Blade of Eternal Darkness (sim v202)
     if key == 'baneOfAgony' then S.ampUp = false end    -- Amplify Curse spent on a landed Bane
     if s.kind == 'utility' then
       if key == 'curseOfElements' then
@@ -2055,8 +2056,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
     S.busyUntil = S.t; S.gcdReady = S.t + gcd()
     res.tapTime = (res.tapTime or 0) + gcd()
     if moving then res.movingTaps = (res.movingTaps or 0) + 1 end
-    if P and tv('demonicEnergies') ~= 0 then
-      petRegen(); P.mana = min(P.maxMana, P.mana + (S.mana - before) * tv('demonicEnergies', 'tapPct') / 100)
+    if P and tv('demonicEnergies') ~= 0 then             -- sim v307: its share of the whole tap, also of what your full mana bar wasted
+      petRegen(); P.mana = min(P.maxMana, P.mana + gain * tv('demonicEnergies', 'tapPct') / 100)
       DM.petWake()
     end
     scheduleDecide(S.gcdReady)
@@ -2224,6 +2225,8 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
   end
   petAct = function()
     if not P or not P.c.spell or S.t >= dur - EPS then return end
+    local step = WL.petStepAt(S.t)                        -- sim v307: only on a step of 0.81 s
+    if step > S.t + 1e-6 then push({ seq = 0, t = step, o = 2, type = 'petAct', gen = P.gen }); return end
     petRegen()
     if DM.FS and P.key == 'imp' and P.fsUntil <= S.t + EPS and DM.fireShieldCast() then return end   -- sim v248
     local sp = P.c.spell
@@ -2811,7 +2814,7 @@ function WL.simulateOnce(build, raceKey, cfg, opt)
       if TR.MCL and tbl.baneOfHavoc.cost > 0 then TR.onManaCast() end   -- sim v237
       if tbl.baneOfHavoc.cost > 0 then S.lastSpend = S.t end
       local r = row('baneOfHavoc'); r.casts = r.casts + 1; r.castTime = r.castTime + hg
-      if #IFX > 0 then TR.itemOnLand(HAV_T, 0) end         -- a curse on target 2 (sim v202)
+      if #IFX > 0 then TR.itemOnLand(HAV_T, 0, false, false, true) end         -- a curse on target 2 (sim v202)
       if TR.C then TR.landCT = 0; TR.onCurse('baneOfHavoc', HAV_T) end   -- sim v229: a harmful cast (Draconic Infused Emblem); sim v238: an instant on target 2
       S.busyUntil = S.t; S.gcdReady = S.t + hg; scheduleDecide(S.gcdReady); return
     end

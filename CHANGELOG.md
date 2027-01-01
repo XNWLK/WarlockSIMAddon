@@ -3,6 +3,22 @@
 What changed in each version, newest first. Download a version from the
 [Releases page](https://github.com/XNWLK/WarlockSIMAddon/releases).
 
+## v0.24.0
+
+A /reload is enough after updating. DPS numbers change: Fire Demo drops the most (about 29 DPS at the default settings), the other
+builds hardly move. All of it comes from measured Forever combat logs, as on the website (sim v307).
+
+**Changed**
+- Your demon picks its next spell only every 0.81 s. An Imp's Firebolt goes out every 2.43 s, and every 1.62 s from about 23.5% haste
+  on (your haste and the world buff together). Just below that, haste is worth far more than usual; the hover text of *Stat weights*
+  says so.
+- Life Tap: Improved Life Tap and the Demonheart Raiment (5) bonus multiply: +44% mana with both, not +40%.
+- Demonic Energies gives your demon its share of the whole Life Tap, also of mana your own full bar could not take.
+- Bane of Havoc copies a little less on enemies above your level: 2.9% less at level 61, 5.7% at 62, 8.4% at 63.
+- An enemy's resistance that is left resists more of your damage: 75 resistance takes 18.75% (before: 13.1%).
+- Procs: Spire of Hakkar 2 a minute and never on a curse without damage or Rain of Fire's cast, Farraki Kris 1.8, Prism of Duality
+  2.65, Left Tusk of Umbrinoth 2.15.
+
 ## v0.23.1
 
 A /reload is enough after updating. No DPS number changes.
